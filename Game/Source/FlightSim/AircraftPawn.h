@@ -89,13 +89,6 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Aircraft")
 	double FanRpmAtFullN1 = 2355.0;
 
-	/**
-	 * Geoid height at the level's origin (EGM96, metres; -32 at San Francisco). JSBSim's altitude is
-	 * height above the WGS84 ellipsoid; the readout subtracts this to show height above sea level.
-	 */
-	UPROPERTY(EditAnywhere, Category = "Aircraft")
-	double GeoidHeightM = -32.0;
-
 	/** Flap lever detents (degrees). */
 	UPROPERTY(EditAnywhere, Category = "Aircraft")
 	TArray<double> FlapDetentsDeg = {0, 1, 5, 15, 20, 25, 30};

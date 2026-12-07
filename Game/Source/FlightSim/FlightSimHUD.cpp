@@ -1,5 +1,8 @@
 #include "FlightSimHUD.h"
 
+#include "FlightSimGameMode.h"
+#include "GeoData.h"
+
 #include "AircraftPawn.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -33,11 +36,21 @@ void AFlightSimHUD::DrawHUD()
 	const FBox2D Att(C - FVector2D(170, 150) * S, C + FVector2D(170, 150) * S);
 	DrawAttitude(Plane, Att);
 	DrawSpeedTape(St.CalibratedAirSpeedKts, FBox2D(FVector2D(Att.Min.X - 100 * S, Att.Min.Y), FVector2D(Att.Min.X - 12 * S, Att.Max.Y)));
-	DrawAltitudeTape(St.AltitudeASLFt - Plane->GeoidHeightM * 3.28084, St.AltitudeRateFtps * 60.0,
+	// JSBSim's altitude is above the WGS84 ellipsoid; the geoid turns it into height above sea level.
+	DrawAltitudeTape(St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.AltitudeRateFtps * 60.0,
 		FBox2D(FVector2D(Att.Max.X + 12 * S, Att.Min.Y), FVector2D(Att.Max.X + 112 * S, Att.Max.Y)));
 	DrawHeadingTape(FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0),
 		FBox2D(FVector2D(Att.Min.X, Att.Max.Y + 42 * S), FVector2D(Att.Max.X, Att.Max.Y + 88 * S)));
 	DrawEnginePanel(Plane, FVector2D(Canvas->ClipX - 330 * S, Canvas->ClipY - 330 * S));
+
+	if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
+	{
+		const FString Credits = Mode->Attribution();
+		if (!Credits.IsEmpty())
+		{
+			Text(Credits, FLinearColor(1, 1, 1, 0.7f), Canvas->ClipX / 2, Canvas->ClipY - 22 * S, GEngine->GetSmallFont(), true);
+		}
+	}
 }
 
 void AFlightSimHUD::DrawAttitude(const AAircraftPawn* Plane, const FBox2D& Box)

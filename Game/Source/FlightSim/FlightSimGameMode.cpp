@@ -1,14 +1,39 @@
 #include "FlightSimGameMode.h"
 
 #include "AircraftPawn.h"
-#include "FlightSimHUD.h"
+#include "AirportActor.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Cesium3DTileset.h"
+#include "CesiumGeoreference.h"
+#include "CesiumIonServer.h"
+#include "CesiumUrlTemplateRasterOverlay.h"
 #include "EngineUtils.h"
+#include "FlightSimHUD.h"
+#include "GeoData.h"
+#include "GeoReferencingSystem.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/CommandLine.h"
+#include "OpenTerrainServer.h"
+#include "TimerManager.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogFlightSimWorld, Log, All);
+
+namespace
+{
+	constexpr double AirportRadiusM = 40000;   // build runways this close
+	constexpr double DropRadiusM = 60000;      // and remove them past this
+}
 
 AFlightSimGameMode::AFlightSimGameMode()
 {
 	DefaultPawnClass = nullptr;
 	HUDClass = AFlightSimHUD::StaticClass();
+}
+
+FString AFlightSimGameMode::Attribution() const
+{
+	return bOpenWorld ? TEXT("Imagery: Esri, Maxar, Earthstar Geographics | Terrain: AWS Terrain Tiles (Mapzen) | Airports: OurAirports") : FString();
 }
 
 void AFlightSimGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
@@ -22,4 +47,210 @@ void AFlightSimGameMode::HandleStartingNewPlayer_Implementation(APlayerControlle
 		}
 	}
 	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+}
+
+void AFlightSimGameMode::StartPlay()
+{
+	// Everything here must be in place before actors begin play: JSBSim reads its start position
+	// and finds the runway with its first ground trace.
+	SetUpWorld();
+	Super::StartPlay();
+}
+
+void AFlightSimGameMode::EndPlay(const EEndPlayReason::Type Reason)
+{
+	GetWorldTimerManager().ClearTimer(AirportTimer);
+	if (Terrain)
+	{
+		Terrain->Stop();
+		Terrain.Reset();
+	}
+	Super::EndPlay(Reason);
+}
+
+void AFlightSimGameMode::SetUpWorld()
+{
+	UWorld* World = GetWorld();
+	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(World);
+	FAirportDatabase& Db = FAirportDatabase::Get();
+
+	FString Icao = TEXT("KSFO"), Ident = TEXT("28L");
+	FParse::Value(FCommandLine::Get(), TEXT("Airport="), Icao);
+	FParse::Value(FCommandLine::Get(), TEXT("Runway="), Ident);
+	FAirport* Airport = Db.Find(Icao);
+	if (!Airport)
+	{
+		UE_LOG(LogFlightSimWorld, Error, TEXT("Airport %s is not in Data/runways.json; using KSFO"), *Icao);
+		Airport = Db.Find(TEXT("KSFO"));
+	}
+	if (!Airport || !Geo)
+	{
+		UE_LOG(LogFlightSimWorld, Error, TEXT("No airport data or no georeference; leaving the level as it is"));
+		return;
+	}
+	FRunway* Rwy = nullptr;
+	int32 End = 0;
+	for (FRunway& R : Airport->Runways)
+	{
+		for (int32 E = 0; E < 2; ++E)
+		{
+			if (R.Ends[E].Ident.Equals(Ident, ESearchCase::IgnoreCase))
+			{
+				Rwy = &R;
+				End = E;
+			}
+		}
+	}
+	if (!Rwy)
+	{
+		Rwy = &Airport->Runways[0];
+		for (FRunway& R : Airport->Runways)
+		{
+			Rwy = R.LengthM > Rwy->LengthM ? &R : Rwy;
+		}
+		UE_LOG(LogFlightSimWorld, Warning, TEXT("%s has no runway %s; using %s"), *Airport->Icao, *Ident, *Rwy->Ends[0].Ident);
+	}
+
+	Terrain = MakeShared<FOpenTerrainServer>();
+	const bool bServing = Terrain->Start();
+	const UCesiumIonServer* Ion = UCesiumIonServer::GetDefaultServer();
+	bOpenWorld = bServing && (FParse::Param(FCommandLine::Get(), TEXT("OpenWorld")) || !Ion || Ion->DefaultIonAccessToken.IsEmpty());
+
+	// Both georeferences go to the threshold, so the aircraft starts near Unreal's origin.
+	for (FRunway& R : Airport->Runways)
+	{
+		Terrain->ResolveBlocking(R);
+	}
+	const FRunwayEnd& Start = Rwy->Ends[End];
+	const double StartH = Rwy->HeightM[End];
+	Geo->SetOriginLongitudeLatitudeHeight(FVector(Start.Lon, Start.Lat, StartH));
+	if (AGeoReferencingSystem* Epic = AGeoReferencingSystem::GetGeoReferencingSystem(World))
+	{
+		Epic->OriginLatitude = Start.Lat;
+		Epic->OriginLongitude = Start.Lon;
+		Epic->OriginAltitude = StartH;
+		Epic->ApplySettings();
+	}
+
+	if (bOpenWorld)
+	{
+		for (TActorIterator<ACesium3DTileset> It(World); It; ++It)
+		{
+			if (It->GetTilesetSource() == ETilesetSource::FromCesiumIon)
+			{
+				It->Destroy();
+			}
+		}
+		ACesium3DTileset* Globe = World->SpawnActor<ACesium3DTileset>();
+		Globe->SetTilesetSource(ETilesetSource::FromUrl);
+		Globe->SetUrl(Terrain->LayerUrl());
+		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, TEXT("EsriWorldImagery"));
+		Imagery->TemplateUrl = TEXT("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{reverseY}/{x}");
+		Imagery->MaximumLevel = 19;
+		Globe->AddInstanceComponent(Imagery);
+		Imagery->RegisterComponent();
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Open world: terrain %s with Esri World Imagery"), *Terrain->LayerUrl());
+	}
+	else
+	{
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Cesium ion world"));
+	}
+
+	SpawnAirport(*Airport);
+
+	// Line the aircraft up 70 m in from the runway end, so all of it is on the pavement.
+	if (TActorIterator<AAircraftPawn> It(World); It)
+	{
+		const FVector Nose = AAirportActor::RunwayPoint(*Rwy, End, 70, 0, 0, Geo);
+		const FVector Dir = AAirportActor::RunwayPoint(*Rwy, End, 170, 0, 0, Geo) - Nose;
+		It->SetActorLocationAndRotation(Nose, FRotator(0, FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X)), 0));
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft on %s runway %s (%.6f, %.6f, %.1f m), heading %.1f"), *Airport->Icao,
+			*Start.Ident, Start.Lat, Start.Lon, StartH, Rwy->HeadingDeg() + (End ? 180.0 : 0.0));
+	}
+
+	GetWorldTimerManager().SetTimer(AirportTimer, this, &AFlightSimGameMode::UpdateAirports, 2.0f, true, 1.0f);
+
+	// -RunwayShot: watch from a still camera 60 m above the runway, behind the threshold markings,
+	// so the flight test's screenshots show the paint (from the aircraft's camera, blur hides it).
+	if (FParse::Param(FCommandLine::Get(), TEXT("RunwayShot")))
+	{
+		const FVector Eye = AAirportActor::RunwayPoint(*Rwy, End, -40, 0, 60, Geo);
+		const FVector Look = AAirportActor::RunwayPoint(*Rwy, End, 160, 0, 0, Geo);
+		ACameraActor* Cam = World->SpawnActor<ACameraActor>(Eye, (Look - Eye).Rotation());
+		FPostProcessSettings& PP = Cam->GetCameraComponent()->PostProcessSettings;
+		PP.bOverride_MotionBlurAmount = PP.bOverride_AutoExposureMinBrightness = PP.bOverride_AutoExposureMaxBrightness = true;
+		PP.MotionBlurAmount = 0;
+		PP.AutoExposureMinBrightness = 12.0f;
+		PP.AutoExposureMaxBrightness = 15.0f;
+		FTimerHandle Once;
+		GetWorldTimerManager().SetTimer(Once, FTimerDelegate::CreateWeakLambda(this, [this, Cam]
+		{
+			if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+			{
+				PC->SetViewTarget(Cam);
+			}
+		}), 0.5f, false);
+	}
+}
+
+AAirportActor* AFlightSimGameMode::SpawnAirport(const FAirport& Airport)
+{
+	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
+	AAirportActor* A = GetWorld()->SpawnActor<AAirportActor>();
+	A->Build(Airport, Geo);
+	// Cesium ion's terrain isn't flattened under our runways, so there they only give collision.
+	A->SetActorHiddenInGame(!bOpenWorld);
+	Airports.Add(Airport.Icao, A);
+	UE_LOG(LogFlightSimWorld, Log, TEXT("Built %s (%s), %d runways"), *Airport.Icao, *Airport.Name, Airport.Runways.Num());
+	return A;
+}
+
+void AFlightSimGameMode::UpdateAirports()
+{
+	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (!Geo || !Pawn || !Terrain)
+	{
+		return;
+	}
+	const FVector Llh = Geo->TransformUnrealPositionToLongitudeLatitudeHeight(Pawn->GetActorLocation());
+	for (auto It = Airports.CreateIterator(); It; ++It)
+	{
+		const FAirport* A = FAirportDatabase::Get().Find(It.Key());
+		if (!It.Value() || !A || Geo::DistanceM(Llh.Y, Llh.X, A->Lat, A->Lon) > DropRadiusM)
+		{
+			if (It.Value())
+			{
+				It.Value()->Destroy();
+			}
+			It.RemoveCurrent();
+		}
+	}
+	for (FAirport* A : FAirportDatabase::Get().Near(Llh.Y, Llh.X, AirportRadiusM))
+	{
+		if (Airports.Contains(A->Icao) || Resolving.Contains(A->Icao))
+		{
+			continue;
+		}
+		TArray<FRunway*> Runways;
+		for (FRunway& R : A->Runways)
+		{
+			Runways.Add(&R);
+		}
+		Resolving.Add(A->Icao);
+		TWeakObjectPtr<AFlightSimGameMode> Weak(this);
+		const FString Icao = A->Icao;
+		Terrain->ResolveAsync(Runways, [Weak, Icao]
+		{
+			if (AFlightSimGameMode* Self = Weak.Get())
+			{
+				Self->Resolving.Remove(Icao);
+				if (const FAirport* Found = FAirportDatabase::Get().Find(Icao))
+				{
+					Self->SpawnAirport(*Found);
+				}
+			}
+		});
+	}
 }

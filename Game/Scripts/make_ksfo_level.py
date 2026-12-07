@@ -1,11 +1,12 @@
 """Builds /Game/Maps/KSFO: a Cesium globe anchored at San Francisco International with the 777 on
-the threshold of runway 28L.
+the threshold of runway 28L. At play the game mode moves the origin and the aircraft to the
+airport and runway chosen on the command line, and builds the runways (FlightSimGameMode.cpp).
 
 usage: UnrealEditor-Cmd Game/FlightSim.uproject -run=pythonscript -script=Game/Scripts/make_ksfo_level.py
 
 Cesium World Terrain (ion asset 1) and Google Photorealistic 3D Tiles (ion asset 2275207) stream
 from Cesium ion, which needs an access token: set one in Project Settings > Plugins > Cesium, or
-with the Cesium panel's Connect button.
+with the Cesium panel's Connect button. Without one the game mode swaps them for open data.
 """
 import unreal
 
@@ -59,15 +60,6 @@ epic.set_editor_property('origin_location_in_projected_crs', False)
 epic.set_editor_property('origin_latitude', LAT)
 epic.set_editor_property('origin_longitude', LON)
 epic.set_editor_property('origin_altitude', H)
-
-# JSBSim finds the ground with line traces. Until the Cesium tiles stream in (and with no ion token
-# they never do) there is nothing to hit, so an invisible 8 km slab at the runway's height keeps
-# the aircraft on the airport. Where the tiles stand higher, the traces hit them first.
-floor = spawn(unreal.StaticMeshActor, 'KSFO collision floor', loc=unreal.Vector(0, 0, -50))
-floor.static_mesh_component.set_static_mesh(unreal.load_asset('/Engine/BasicShapes/Cube'))
-floor.set_actor_scale3d(unreal.Vector(8000, 8000, 1))
-floor.set_actor_hidden_in_game(True)
-floor.static_mesh_component.set_collision_profile_name('BlockAll')
 
 # Unreal at the Cesium origin: +X east, +Y south, +Z up. A true heading h points along
 # (sin h, -cos h), so the yaw is h - 90. The aircraft's nose sits on the threshold.

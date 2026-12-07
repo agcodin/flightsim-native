@@ -4,7 +4,17 @@
 #include "GameFramework/GameModeBase.h"
 #include "FlightSimGameMode.generated.h"
 
-/** Puts each new player in the first aircraft placed in the level instead of spawning a pawn. */
+class AAirportActor;
+class FOpenTerrainServer;
+
+/**
+ * Sets up the world and puts each new player in the first aircraft placed in the level.
+ *
+ * At start it lines the aircraft up on -Airport= (ICAO, default KSFO) runway -Runway= (default
+ * 28L, else the longest), moving both georeferences there. Without a Cesium ion token (or with
+ * -OpenWorld) the globe is open data: terrain from FOpenTerrainServer and Esri World Imagery.
+ * Airports within 40 km of the aircraft get runways built as it flies.
+ */
 UCLASS()
 class FLIGHTSIM_API AFlightSimGameMode : public AGameModeBase
 {
@@ -13,6 +23,23 @@ class FLIGHTSIM_API AFlightSimGameMode : public AGameModeBase
 public:
 	AFlightSimGameMode();
 
+	/** Data credits for the HUD; empty when Cesium ion supplies the world (it shows its own). */
+	FString Attribution() const;
+
+	virtual void StartPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+
 protected:
 	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
+
+private:
+	void SetUpWorld();
+	void UpdateAirports();
+	AAirportActor* SpawnAirport(const struct FAirport& Airport);
+
+	TSharedPtr<FOpenTerrainServer> Terrain;
+	TMap<FString, TObjectPtr<AAirportActor>> Airports;
+	TSet<FString> Resolving;
+	FTimerHandle AirportTimer;
+	bool bOpenWorld = false;
 };

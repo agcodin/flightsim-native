@@ -1,0 +1,603 @@
+#include "OpenTerrainServer.h"
+
+#include "GeoData.h"
+#include "Async/Async.h"
+#include "HAL/FileManager.h"
+#include "HttpManager.h"
+#include "HttpModule.h"
+#include "HttpPath.h"
+#include "HttpServerModule.h"
+#include "HttpServerRequest.h"
+#include "HttpServerResponse.h"
+#include "IHttpRouter.h"
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
+#include "Interfaces/IHttpResponse.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "SocketSubsystem.h"
+#include "Sockets.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogOpenTerrain, Log, All);
+
+namespace
+{
+	constexpr int32 MaxLevel = 15;     // deepest terrain level served; Cesium refines past it by upsampling
+	constexpr int32 Grid = 65;         // vertices per tile edge
+	constexpr int32 CacheTiles = 800;  // decoded terrarium tiles kept in memory (256 KB each)
+	constexpr double MaxLat = 85.05112878;
+	IImageWrapperModule* ImageWrappers = nullptr;
+
+	int32 TerrariumZoom(int32 Level) { return FMath::Clamp(Level, 0, 15); }
+
+	/** Global terrarium pixel coordinates (pixel centres at .5) of a point at zoom K. */
+	FVector2D TerrariumPixel(int32 K, double Lat, double Lon)
+	{
+		const double N = double(1 << K) * 256.0;
+		const double Phi = FMath::DegreesToRadians(FMath::Clamp(Lat, -MaxLat, MaxLat));
+		const double X = (Lon + 180.0) / 360.0 * N;
+		const double Y = (1.0 - FMath::Loge(FMath::Tan(Phi) + 1.0 / FMath::Cos(Phi)) / PI) / 2.0 * N;
+		return FVector2D(X - 0.5, Y - 0.5);
+	}
+
+	/** Metres above sea level, bilinear between terrarium pixels; 0 where a tile is missing. */
+	double SampleMsl(const FOpenTerrainServer::FTileMap& Tiles, int32 K, double Lat, double Lon)
+	{
+		const int32 N = (1 << K) * 256;
+		const FVector2D P = TerrariumPixel(K, Lat, Lon);
+		const int32 X0 = FMath::FloorToInt32(P.X), Y0 = FMath::FloorToInt32(P.Y);
+		auto Pixel = [&](int32 X, int32 Y) -> double
+		{
+			X = ((X % N) + N) % N;
+			Y = FMath::Clamp(Y, 0, N - 1);
+			const TSharedPtr<const FOpenTerrainServer::FHeights>* T = Tiles.Find(FOpenTerrainServer::Key(K, X / 256, Y / 256));
+			return T && T->IsValid() ? (**T)[(Y % 256) * 256 + X % 256] : 0.0;
+		};
+		const double Fx = P.X - X0, Fy = P.Y - Y0;
+		return FMath::Lerp(FMath::Lerp(Pixel(X0, Y0), Pixel(X0 + 1, Y0), Fx), FMath::Lerp(Pixel(X0, Y0 + 1), Pixel(X0 + 1, Y0 + 1), Fx), Fy);
+	}
+
+	/** The terrarium tiles needed to sample everywhere in a lat/lon box at zoom K. */
+	TArray<uint64> TerrariumKeys(int32 K, double South, double West, double North, double East)
+	{
+		const int32 NT = 1 << K;
+		const FVector2D A = TerrariumPixel(K, North, West), B = TerrariumPixel(K, South, East);
+		TArray<uint64> Keys;
+		for (int32 Ty = FMath::Clamp(FMath::FloorToInt32((A.Y - 1) / 256), 0, NT - 1); Ty <= FMath::Clamp(FMath::FloorToInt32((B.Y + 2) / 256), 0, NT - 1); ++Ty)
+		{
+			for (int32 Tx = FMath::FloorToInt32((A.X - 1) / 256); Tx <= FMath::FloorToInt32((B.X + 2) / 256); ++Tx)
+			{
+				Keys.AddUnique(FOpenTerrainServer::Key(K, ((Tx % NT) + NT) % NT, Ty));
+			}
+		}
+		return Keys;
+	}
+
+	FVector Ecef(double Lat, double Lon, double H)
+	{
+		constexpr double A = 6378137.0, E2 = 6.69437999014e-3;
+		const double P = FMath::DegreesToRadians(Lat), L = FMath::DegreesToRadians(Lon);
+		const double Nr = A / FMath::Sqrt(1 - E2 * FMath::Square(FMath::Sin(P)));
+		return FVector((Nr + H) * FMath::Cos(P) * FMath::Cos(L), (Nr + H) * FMath::Cos(P) * FMath::Sin(L), (Nr * (1 - E2) + H) * FMath::Sin(P));
+	}
+
+	/** A runway as the terrain builder sees it: two ends and the surface height along it. */
+	struct FFlatRunway
+	{
+		double Lat0, Lon0, H0, Lat1, Lon1, H1, HalfWidth;
+	};
+
+	struct FWriter
+	{
+		TArray<uint8> Bytes;
+		template <typename T> void Put(T V) { Bytes.Append(reinterpret_cast<const uint8*>(&V), sizeof(T)); }
+	};
+
+	/** Cesium's quantized-mesh-1.0 tile with oct-encoded vertex normals. */
+	TArray<uint8> BuildTile(int32 Z, int32 X, int32 Y, const FOpenTerrainServer::FTileMap& Tiles, const TArray<FFlatRunway>& Runways)
+	{
+		const double Size = 180.0 / double(1 << Z);
+		const double West = -180.0 + X * Size, South = -90.0 + Y * Size;
+		const int32 K = TerrariumZoom(Z);
+		const int32 NV = Grid * Grid;
+
+		TArray<double> Height;
+		TArray<FVector> Pos;
+		Height.SetNumUninitialized(NV);
+		Pos.SetNumUninitialized(NV);
+		const double Mpd = Geo::EarthRadiusM * PI / 180.0;
+		for (int32 J = 0; J < Grid; ++J)
+		{
+			for (int32 I = 0; I < Grid; ++I)
+			{
+				const double Lat = South + Size * J / (Grid - 1), Lon = West + Size * I / (Grid - 1);
+				double H = FMath::Max(SampleMsl(Tiles, K, Lat, Lon), 0.0) + FGeoid::Height(Lat, Lon);
+				for (const FFlatRunway& R : Runways)
+				{
+					// Runway-aligned metres: T along from end 0, D across.
+					const double CosLat = FMath::Cos(FMath::DegreesToRadians((R.Lat0 + R.Lat1) / 2));
+					const FVector2D Axis((R.Lon1 - R.Lon0) * CosLat * Mpd, (R.Lat1 - R.Lat0) * Mpd);
+					const double Len = Axis.Size();
+					const FVector2D U = Axis / Len, Q((Lon - R.Lon0) * CosLat * Mpd, (Lat - R.Lat0) * Mpd);
+					const double T = FVector2D::DotProduct(Q, U), D = FMath::Abs(FVector2D::CrossProduct(U, Q));
+					// Flat over the runway strip, blending back to the terrain over 150 m.
+					const double Out = FMath::Max3(0.0, -60.0 - T, T - Len - 60.0);
+					const double Side = FMath::Max(0.0, D - R.HalfWidth - 30.0);
+					const double E = FMath::Sqrt(Out * Out + Side * Side);
+					if (E < 150.0)
+					{
+						const double Target = FMath::Lerp(R.H0, R.H1, FMath::Clamp(T / Len, 0.0, 1.0)) - 0.3;
+						H = FMath::Lerp(H, Target, 1.0 - FMath::SmoothStep(0.0, 150.0, E));
+					}
+				}
+				Height[J * Grid + I] = H;
+				Pos[J * Grid + I] = Ecef(Lat, Lon, H);
+			}
+		}
+
+		double MinH = Height[0], MaxH = Height[0];
+		FBox Box(ForceInit);
+		for (int32 V = 0; V < NV; ++V)
+		{
+			MinH = FMath::Min(MinH, Height[V]);
+			MaxH = FMath::Max(MaxH, Height[V]);
+			Box += Pos[V];
+		}
+		const FVector Centre = Ecef(South + Size / 2, West + Size / 2, (MinH + MaxH) / 2);
+		const FVector SphereCentre = Box.GetCenter();
+		double Radius = 0;
+		for (const FVector& P : Pos)
+		{
+			Radius = FMath::Max(Radius, FVector::Dist(P, SphereCentre));
+		}
+
+		// Horizon occlusion point in ellipsoid-scaled space (Cesium's EllipsoidalOccluder).
+		const FVector Scale(1 / 6378137.0, 1 / 6378137.0, 1 / 6356752.3142451793);
+		const FVector Dir = (SphereCentre * Scale).GetSafeNormal();
+		double Magnitude = 0;
+		for (const FVector& P : Pos)
+		{
+			const FVector S = P * Scale;
+			const double M = FMath::Max(1.0, S.Size());
+			const FVector SD = S.GetSafeNormal();
+			const double CosA = FVector::DotProduct(SD, Dir), SinA = FVector::CrossProduct(SD, Dir).Size();
+			const double CosB = 1 / M, SinB = FMath::Sqrt(M * M - 1) * CosB;
+			const double Den = CosA * CosB - SinA * SinB;
+			Magnitude = FMath::Max(Magnitude, Den > 1e-9 ? 1 / Den : 1e9);
+		}
+		const FVector Horizon = Dir * Magnitude;
+
+		// Triangles, counter-clockwise from above, then vertices renumbered in order of first use
+		// as high-water-mark encoding needs.
+		TArray<int32> Tri;
+		Tri.Reserve((Grid - 1) * (Grid - 1) * 6);
+		for (int32 J = 0; J < Grid - 1; ++J)
+		{
+			for (int32 I = 0; I < Grid - 1; ++I)
+			{
+				const int32 A = J * Grid + I, B = A + 1, C = A + Grid + 1, D = A + Grid;
+				Tri.Append({ A, B, C, A, C, D });
+			}
+		}
+		TArray<int32> NewIndex, Order;
+		NewIndex.Init(-1, NV);
+		for (int32 V : Tri)
+		{
+			if (NewIndex[V] < 0)
+			{
+				NewIndex[V] = Order.Add(V);
+			}
+		}
+
+		FWriter W;
+		W.Put(Centre.X); W.Put(Centre.Y); W.Put(Centre.Z);
+		W.Put(float(MinH)); W.Put(float(MaxH));
+		W.Put(SphereCentre.X); W.Put(SphereCentre.Y); W.Put(SphereCentre.Z); W.Put(Radius);
+		W.Put(Horizon.X); W.Put(Horizon.Y); W.Put(Horizon.Z);
+
+		W.Put(uint32(NV));
+		auto ZigZag = [](int32 N) { return uint16((N << 1) ^ (N >> 31)); };
+		for (int32 Pass = 0; Pass < 3; ++Pass)
+		{
+			int32 Prev = 0;
+			for (int32 V : Order)
+			{
+				const int32 I = V % Grid, J = V / Grid;
+				int32 Q;
+				if (Pass == 0) Q = FMath::RoundToInt32(I * 32767.0 / (Grid - 1));
+				else if (Pass == 1) Q = FMath::RoundToInt32(J * 32767.0 / (Grid - 1));
+				else Q = MaxH > MinH ? FMath::RoundToInt32((Height[V] - MinH) / (MaxH - MinH) * 32767.0) : 0;
+				W.Put(ZigZag(Q - Prev));
+				Prev = Q;
+			}
+		}
+
+		W.Put(uint32(Tri.Num() / 3));
+		int32 Highest = 0;
+		for (int32 V : Tri)
+		{
+			const int32 N = NewIndex[V];
+			W.Put(uint16(Highest - N));
+			if (N == Highest)
+			{
+				++Highest;
+			}
+		}
+
+		auto Edge = [&](TFunctionRef<int32(int32)> Vertex)
+		{
+			W.Put(uint32(Grid));
+			for (int32 S = 0; S < Grid; ++S)
+			{
+				W.Put(uint16(NewIndex[Vertex(S)]));
+			}
+		};
+		Edge([](int32 S) { return S * Grid; });                       // west
+		Edge([](int32 S) { return S; });                              // south
+		Edge([](int32 S) { return S * Grid + Grid - 1; });            // east
+		Edge([](int32 S) { return (Grid - 1) * Grid + S; });          // north
+
+		W.Put(uint8(1));
+		W.Put(uint32(NV * 2));
+		for (int32 V : Order)
+		{
+			const int32 I = V % Grid, J = V / Grid;
+			const FVector E = Pos[J * Grid + FMath::Min(I + 1, Grid - 1)] - Pos[J * Grid + FMath::Max(I - 1, 0)];
+			const FVector N = Pos[FMath::Min(J + 1, Grid - 1) * Grid + I] - Pos[FMath::Max(J - 1, 0) * Grid + I];
+			FVector Nrm = FVector::CrossProduct(E, N).GetSafeNormal();
+			if (Nrm.IsNearlyZero())
+			{
+				Nrm = Pos[V].GetSafeNormal();
+			}
+			FVector2D Oct = FVector2D(Nrm.X, Nrm.Y) / (FMath::Abs(Nrm.X) + FMath::Abs(Nrm.Y) + FMath::Abs(Nrm.Z));
+			if (Nrm.Z < 0)
+			{
+				Oct = FVector2D((1 - FMath::Abs(Oct.Y)) * (Oct.X >= 0 ? 1 : -1), (1 - FMath::Abs(Oct.X)) * (Oct.Y >= 0 ? 1 : -1));
+			}
+			W.Put(uint8(FMath::RoundToInt32((FMath::Clamp(Oct.X, -1.0, 1.0) * 0.5 + 0.5) * 255)));
+			W.Put(uint8(FMath::RoundToInt32((FMath::Clamp(Oct.Y, -1.0, 1.0) * 0.5 + 0.5) * 255)));
+		}
+		return MoveTemp(W.Bytes);
+	}
+
+	FString LayerJson()
+	{
+		FString Available;
+		for (int32 Z = 0; Z <= MaxLevel; ++Z)
+		{
+			Available += FString::Printf(TEXT("%s[{\"startX\":0,\"startY\":0,\"endX\":%d,\"endY\":%d}]"),
+				Z ? TEXT(",") : TEXT(""), (2 << Z) - 1, (1 << Z) - 1);
+		}
+		return FString::Printf(TEXT("{\"tilejson\":\"2.1.0\",\"name\":\"FlightSim open terrain\",\"version\":\"1.0.0\","
+			"\"format\":\"quantized-mesh-1.0\",\"scheme\":\"tms\",\"projection\":\"EPSG:4326\","
+			"\"bounds\":[-180,-90,180,90],\"minzoom\":0,\"maxzoom\":%d,\"extensions\":[\"octvertexnormals\"],"
+			"\"tiles\":[\"{z}/{x}/{y}.terrain?v={version}\"],\"available\":[%s]}"), MaxLevel, *Available);
+	}
+}
+
+bool FOpenTerrainServer::Start()
+{
+	ImageWrappers = &FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
+	FHttpServerModule& Http = FHttpServerModule::Get();
+	// The listener only binds in StartAllListeners and just logs a failure, so find a free port
+	// first. A port the last run closed moments ago can still be taken for a while.
+	ISocketSubsystem* Sockets = ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM);
+	for (int32 P = 8517; P < 8527 && !Router; ++P)
+	{
+		FSocket* Probe = Sockets->CreateSocket(NAME_Stream, TEXT("terrain port probe"), FNetworkProtocolTypes::IPv4);
+		TSharedRef<FInternetAddr> Addr = Sockets->CreateInternetAddr();
+		bool bValid = false;
+		Addr->SetIp(TEXT("127.0.0.1"), bValid);
+		Addr->SetPort(P);
+		const bool bFree = Probe && Probe->Bind(*Addr);
+		if (Probe)
+		{
+			Probe->Close();
+			Sockets->DestroySocket(Probe);
+		}
+		if (bFree)
+		{
+			Router = Http.GetHttpRouter(P, /*bFailOnBindFailure=*/true);
+			Port = P;
+		}
+	}
+	if (!Router)
+	{
+		UE_LOG(LogOpenTerrain, Error, TEXT("No free port for the terrain server"));
+		return false;
+	}
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	Route = Router->BindRoute(FHttpPath(TEXT("/terrain")), EHttpServerRequestVerbs::VERB_GET,
+		FHttpRequestHandler::CreateLambda([Weak](const FHttpServerRequest& Req, const FHttpResultCallback& Done)
+		{
+			const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
+			return Self && Self->HandleTerrain(Req, Done);
+		}));
+	Http.StartAllListeners();
+	UE_LOG(LogOpenTerrain, Log, TEXT("Serving terrain at %s"), *LayerUrl());
+	return true;
+}
+
+void FOpenTerrainServer::Stop()
+{
+	if (Router && Route)
+	{
+		Router->UnbindRoute(Route);
+	}
+	Route.Reset();
+	Router.Reset();
+}
+
+bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHttpResultCallback& Done)
+{
+	const FString Path = Req.RelativePath.GetPath();
+	if (Path.EndsWith(TEXT("layer.json")))
+	{
+		Done(FHttpServerResponse::Create(LayerJson(), TEXT("application/json")));
+		return true;
+	}
+	TArray<FString> Parts;
+	Path.Replace(TEXT(".terrain"), TEXT("")).ParseIntoArray(Parts, TEXT("/"));
+	const int32 Z = Parts.Num() == 3 ? FCString::Atoi(*Parts[0]) : -1;
+	const int32 X = Parts.Num() == 3 ? FCString::Atoi(*Parts[1]) : -1;
+	const int32 Y = Parts.Num() == 3 ? FCString::Atoi(*Parts[2]) : -1;
+	if (Z < 0 || Z > MaxLevel || X < 0 || Y < 0 || X >= (2 << Z) || Y >= (1 << Z))
+	{
+		Done(FHttpServerResponse::Error(EHttpServerResponseCodes::NotFound));
+		return true;
+	}
+
+	const double Size = 180.0 / double(1 << Z);
+	const double West = -180.0 + X * Size, South = -90.0 + Y * Size;
+	TArray<uint64> Keys = TerrariumKeys(TerrariumZoom(Z), South, West, South + Size, West + Size);
+	// Runways only change the tiles detailed enough to show them.
+	TArray<FRunway*> Runways;
+	if (Z >= 9)
+	{
+		Runways = FAirportDatabase::Get().RunwaysIn(South, West, South + Size, West + Size, 400);
+		for (const FRunway* R : Runways)
+		{
+			for (const FRunwayEnd& E : R->Ends)
+			{
+				if (!R->bResolved)
+				{
+					Keys.Append(TerrariumKeys(12, E.Lat, E.Lon, E.Lat, E.Lon));
+				}
+			}
+		}
+	}
+
+	// Fetch everything, then (once every tile is in memory together) build on a worker thread.
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	TSharedRef<TFunction<void()>> Attempt = MakeShared<TFunction<void()>>();
+	*Attempt = [Weak, Keys, Runways, Z, X, Y, Done, Attempt]() mutable
+	{
+		const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
+		if (!Self)
+		{
+			Done(FHttpServerResponse::Error(EHttpServerResponseCodes::ServiceUnavail));
+			*Attempt = nullptr;  // breaks the self-reference; nothing in this closure is touched after
+			return;
+		}
+		TArray<uint64> Missing = Keys.FilterByPredicate([&](uint64 K) { return !Self->Tiles.Contains(K); });
+		if (!Missing.IsEmpty())
+		{
+			TSharedRef<int32> Left = MakeShared<int32>(Missing.Num());
+			for (uint64 K : Missing)
+			{
+				Self->Request(K, [Left, Attempt] { if (--*Left == 0) (*Attempt)(); });
+			}
+			return;
+		}
+		FTileMap Snapshot;
+		for (uint64 K : Keys)
+		{
+			Snapshot.Add(K, Self->Tiles[K]);
+		}
+		TArray<FFlatRunway> Flat;
+		for (FRunway* R : Runways)
+		{
+			if (!R->bResolved)
+			{
+				FAirportDatabase::Resolve(*R, [&](double La, double Lo) { return SampleMsl(Snapshot, 12, La, Lo); });
+			}
+			Flat.Add({ R->Ends[0].Lat, R->Ends[0].Lon, R->HeightM[0], R->Ends[1].Lat, R->Ends[1].Lon, R->HeightM[1], R->WidthM / 2 });
+		}
+		++Self->Served;
+		Async(EAsyncExecution::ThreadPool, [Snapshot = MoveTemp(Snapshot), Flat = MoveTemp(Flat), Z, X, Y, Done]() mutable
+		{
+			TArray<uint8> Bytes = BuildTile(Z, X, Y, Snapshot, Flat);
+			AsyncTask(ENamedThreads::GameThread, [Bytes = MoveTemp(Bytes), Done]() mutable
+			{
+				Done(FHttpServerResponse::Create(MoveTemp(Bytes), TEXT("application/vnd.quantized-mesh")));
+			});
+		});
+		*Attempt = nullptr;  // breaks the self-reference; must stay the last statement
+	};
+	(*Attempt)();
+	return true;
+}
+
+FString FOpenTerrainServer::CachePath(uint64 K) const
+{
+	return FPaths::ProjectSavedDir() / FString::Printf(TEXT("TerrainCache/%d/%d/%d.png"), int32(K >> 48), int32((K >> 24) & 0xFFFFFF), int32(K & 0xFFFFFF));
+}
+
+TSharedPtr<const FOpenTerrainServer::FHeights> FOpenTerrainServer::Decode(const TArray<uint8>& Png)
+{
+	TSharedPtr<IImageWrapper> Image = ImageWrappers->CreateImageWrapper(EImageFormat::PNG);
+	TArray<uint8> Rgba;
+	if (!Image || !Image->SetCompressed(Png.GetData(), Png.Num()) || Image->GetWidth() != 256 || Image->GetHeight() != 256
+		|| !Image->GetRaw(ERGBFormat::RGBA, 8, Rgba))
+	{
+		return nullptr;
+	}
+	TSharedPtr<FHeights> H = MakeShared<FHeights>();
+	H->SetNumUninitialized(256 * 256);
+	for (int32 P = 0; P < 256 * 256; ++P)
+	{
+		(*H)[P] = Rgba[P * 4] * 256.0f + Rgba[P * 4 + 1] + Rgba[P * 4 + 2] / 256.0f - 32768.0f;
+	}
+	return H;
+}
+
+void FOpenTerrainServer::Store(uint64 K, TSharedPtr<const FHeights> Heights)
+{
+	if (!Heights)
+	{
+		UE_LOG(LogOpenTerrain, Warning, TEXT("Terrain tile %s failed; it will read as sea level"), *CachePath(K));
+	}
+	if (!Tiles.Contains(K))
+	{
+		TileOrder.Add(K);
+	}
+	Tiles.Add(K, Heights);
+	while (TileOrder.Num() > CacheTiles)
+	{
+		Tiles.Remove(TileOrder[0]);
+		TileOrder.RemoveAt(0);
+	}
+	TArray<TFunction<void()>> Callbacks;
+	Waiting.RemoveAndCopyValue(K, Callbacks);
+	for (TFunction<void()>& F : Callbacks)
+	{
+		F();
+	}
+}
+
+void FOpenTerrainServer::Request(uint64 K, TFunction<void()> OnReady)
+{
+	if (Tiles.Contains(K))
+	{
+		OnReady();
+		return;
+	}
+	if (TArray<TFunction<void()>>* W = Waiting.Find(K))
+	{
+		W->Add(MoveTemp(OnReady));
+		return;
+	}
+	Waiting.Add(K).Add(MoveTemp(OnReady));
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	const FString File = CachePath(K);
+	auto Finish = [Weak, K](TSharedPtr<const FHeights> H)
+	{
+		AsyncTask(ENamedThreads::GameThread, [Weak, K, H]
+		{
+			if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+			{
+				Self->Store(K, H);
+			}
+		});
+	};
+	if (IFileManager::Get().FileExists(*File))
+	{
+		Async(EAsyncExecution::ThreadPool, [File, Finish]
+		{
+			TArray<uint8> Png;
+			FFileHelper::LoadFileToArray(Png, *File);
+			Finish(Decode(Png));
+		});
+		return;
+	}
+	const FString Url = FString::Printf(TEXT("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/%d/%d/%d.png"),
+		int32(K >> 48), int32((K >> 24) & 0xFFFFFF), int32(K & 0xFFFFFF));
+	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Http = FHttpModule::Get().CreateRequest();
+	Http->SetURL(Url);
+	Http->SetVerb(TEXT("GET"));
+	Http->OnProcessRequestComplete().BindLambda([File, Finish](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk)
+	{
+		if (!bOk || !Resp || Resp->GetResponseCode() != 200)
+		{
+			Finish(nullptr);
+			return;
+		}
+		TArray<uint8> Png = Resp->GetContent();
+		Async(EAsyncExecution::ThreadPool, [Png = MoveTemp(Png), File, Finish]
+		{
+			TSharedPtr<const FHeights> H = Decode(Png);
+			if (H)
+			{
+				FFileHelper::SaveArrayToFile(Png, *File);
+			}
+			Finish(H);
+		});
+	});
+	Http->ProcessRequest();
+}
+
+double FOpenTerrainServer::SampleMslBlocking(double Lat, double Lon, double TimeoutS)
+{
+	const TArray<uint64> Keys = TerrariumKeys(12, Lat, Lon, Lat, Lon);
+	TSharedRef<int32> Left = MakeShared<int32>(Keys.Num());
+	for (uint64 K : Keys)
+	{
+		Request(K, [Left] { --*Left; });
+	}
+	// Nothing ticks yet at startup, so pump HTTP and the game thread's task queue by hand.
+	const double End = FPlatformTime::Seconds() + TimeoutS;
+	while (*Left > 0 && FPlatformTime::Seconds() < End)
+	{
+		FHttpModule::Get().GetHttpManager().Tick(0.01f);
+		FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
+		FPlatformProcess::Sleep(0.01f);
+	}
+	if (*Left > 0)
+	{
+		UE_LOG(LogOpenTerrain, Warning, TEXT("Timed out fetching terrain at %.4f, %.4f"), Lat, Lon);
+	}
+	return SampleMsl(Tiles, 12, Lat, Lon);
+}
+
+void FOpenTerrainServer::ResolveBlocking(FRunway& Rwy)
+{
+	if (!Rwy.bResolved)
+	{
+		FAirportDatabase::Resolve(Rwy, [this](double La, double Lo) { return SampleMslBlocking(La, Lo); });
+	}
+}
+
+void FOpenTerrainServer::ResolveAsync(TArray<FRunway*> Runways, TFunction<void()> Done)
+{
+	TArray<uint64> Keys;
+	for (const FRunway* R : Runways)
+	{
+		for (const FRunwayEnd& E : R->Ends)
+		{
+			if (!R->bResolved && E.ElevationFt == 0)
+			{
+				for (uint64 K : TerrariumKeys(12, E.Lat, E.Lon, E.Lat, E.Lon))
+				{
+					Keys.AddUnique(K);
+				}
+			}
+		}
+	}
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	auto Finish = [Weak, Runways, Done]
+	{
+		const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
+		if (!Self)
+		{
+			return;
+		}
+		for (FRunway* R : Runways)
+		{
+			if (!R->bResolved)
+			{
+				FAirportDatabase::Resolve(*R, [&](double La, double Lo) { return SampleMsl(Self->Tiles, 12, La, Lo); });
+			}
+		}
+		Done();
+	};
+	if (Keys.IsEmpty())
+	{
+		Finish();
+		return;
+	}
+	TSharedRef<int32> Left = MakeShared<int32>(Keys.Num());
+	for (uint64 K : Keys)
+	{
+		Request(K, [Left, Finish] { if (--*Left == 0) Finish(); });
+	}
+}

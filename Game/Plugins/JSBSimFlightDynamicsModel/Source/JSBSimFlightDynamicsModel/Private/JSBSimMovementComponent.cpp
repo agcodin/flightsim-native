@@ -281,9 +281,12 @@ double UJSBSimMovementComponent::GetAGLevel(const FVector& StartECEFLocation, FV
 
   //DrawDebugLine(GetWorld(), LineCheckStart, LineCheckEnd , FColor::Blue, false, -1, 0, 3);
 
-  // Do Query
+  // Do Query. FlightSim patch: runways (object channel GameTraceChannel1, "Runway" in
+  // DefaultEngine.ini) come first, so streamed terrain still at a coarse level of detail, which
+  // can bulge above the pavement, never lifts the ground under an aircraft on a runway.
   double HAT = 0.0;
-  if (GetWorld()->LineTraceSingleByObjectType(HitResult, LineCheckStart, LineCheckEnd, ObjectParams, CollisionParams))
+  if (GetWorld()->LineTraceSingleByObjectType(HitResult, LineCheckStart, LineCheckEnd, FCollisionObjectQueryParams(ECC_GameTraceChannel1), CollisionParams)
+      || GetWorld()->LineTraceSingleByObjectType(HitResult, LineCheckStart, LineCheckEnd, ObjectParams, CollisionParams))
   {
     //DrawDebugLine(GetWorld(), HitResult.ImpactPoint, HitResult.ImpactPoint + HitResult.ImpactNormal*100.0, FColor::Orange, false, -1, 0, 3);
 

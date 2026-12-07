@@ -1,0 +1,214 @@
+#include "GeoData.h"
+
+#include "Dom/JsonObject.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogGeoData, Log, All);
+
+static constexpr double FtToM = 0.3048;
+
+double FGeoid::Height(double LatDeg, double LonDeg)
+{
+	// 361 rows (-90..90) x 721 columns (0..360) of int16 decimetres.
+	static TArray<int16> Grid = []
+	{
+		TArray<uint8> Bytes;
+		TArray<int16> G;
+		const FString Path = FPaths::ProjectDir() / TEXT("Data/egm96_30min.bin");
+		if (FFileHelper::LoadFileToArray(Bytes, *Path) && Bytes.Num() == 361 * 721 * 2)
+		{
+			G.SetNumUninitialized(361 * 721);
+			FMemory::Memcpy(G.GetData(), Bytes.GetData(), Bytes.Num());
+		}
+		else
+		{
+			UE_LOG(LogGeoData, Error, TEXT("No geoid table at %s; heights will be off by up to 100 m"), *Path);
+		}
+		return G;
+	}();
+	if (Grid.IsEmpty())
+	{
+		return 0;
+	}
+	const double R = FMath::Clamp((LatDeg + 90.0) * 2.0, 0.0, 360.0);
+	const double C = FMath::Fmod(FMath::Fmod(LonDeg, 360.0) + 360.0, 360.0) * 2.0;
+	const int32 R0 = FMath::Min(int32(R), 359), C0 = FMath::Min(int32(C), 719);
+	const double Fr = R - R0, Fc = C - C0;
+	auto At = [&](int32 Row, int32 Col) { return Grid[Row * 721 + Col] * 0.1; };
+	return FMath::Lerp(FMath::Lerp(At(R0, C0), At(R0, C0 + 1), Fc), FMath::Lerp(At(R0 + 1, C0), At(R0 + 1, C0 + 1), Fc), Fr);
+}
+
+double FRunway::HeadingDeg() const
+{
+	return Geo::BearingDeg(Ends[0].Lat, Ends[0].Lon, Ends[1].Lat, Ends[1].Lon);
+}
+
+FAirportDatabase& FAirportDatabase::Get()
+{
+	static FAirportDatabase Db;
+	return Db;
+}
+
+FAirportDatabase::FAirportDatabase()
+{
+	const FString Path = FPaths::ProjectDir() / TEXT("Data/runways.json");
+	FString Text;
+	TSharedPtr<FJsonObject> Root;
+	if (!FFileHelper::LoadFileToString(Text, *Path) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root) || !Root)
+	{
+		UE_LOG(LogGeoData, Error, TEXT("Could not read the airport list at %s"), *Path);
+		return;
+	}
+	for (const auto& Pair : Root->Values)
+	{
+		const TSharedPtr<FJsonObject> A = Pair.Value->AsObject();
+		FAirport Airport;
+		Airport.Icao = Pair.Key;
+		Airport.Name = A->GetStringField(TEXT("name"));
+		Airport.City = A->GetStringField(TEXT("city"));
+		for (const TSharedPtr<FJsonValue>& V : A->GetArrayField(TEXT("rwy")))
+		{
+			const TArray<TSharedPtr<FJsonValue>>& F = V->AsArray();
+			if (F.Num() < 12)
+			{
+				continue;
+			}
+			FRunway R;
+			for (int32 E = 0; E < 2; ++E)
+			{
+				FRunwayEnd& End = R.Ends[E];
+				End.Ident = F[E * 5]->AsString();
+				End.Lat = F[E * 5 + 1]->AsNumber();
+				End.Lon = F[E * 5 + 2]->AsNumber();
+				End.ElevationFt = F[E * 5 + 3]->AsNumber();
+				End.DisplacedM = F[E * 5 + 4]->AsNumber() * FtToM;
+			}
+			R.WidthM = FMath::Max(F[11]->AsNumber(), 60.0) * FtToM;
+			// The listed length can include stopways; the ends' positions are what get drawn.
+			R.LengthM = Geo::DistanceM(R.Ends[0].Lat, R.Ends[0].Lon, R.Ends[1].Lat, R.Ends[1].Lon);
+			if (R.LengthM > 500 && R.LengthM < 6000)
+			{
+				Airport.Runways.Add(MoveTemp(R));
+			}
+		}
+		if (Airport.Runways.IsEmpty())
+		{
+			continue;
+		}
+		for (const FRunway& R : Airport.Runways)
+		{
+			Airport.Lat += (R.Ends[0].Lat + R.Ends[1].Lat) / (2.0 * Airport.Runways.Num());
+			Airport.Lon += (R.Ends[0].Lon + R.Ends[1].Lon) / (2.0 * Airport.Runways.Num());
+		}
+		const int32 Index = Airports.Add(MoveTemp(Airport));
+		const FAirport& Added = Airports[Index];
+		ByIcao.Add(Added.Icao, Index);
+		ByCell.Add(Cell(FMath::FloorToInt32(Added.Lat), FMath::FloorToInt32(Added.Lon)), Index);
+	}
+	UE_LOG(LogGeoData, Log, TEXT("Loaded %d airports"), Airports.Num());
+}
+
+const FAirport* FAirportDatabase::Find(const FString& Icao) const
+{
+	const int32* I = ByIcao.Find(Icao.ToUpper());
+	return I ? &Airports[*I] : nullptr;
+}
+
+FAirport* FAirportDatabase::Find(const FString& Icao)
+{
+	const int32* I = ByIcao.Find(Icao.ToUpper());
+	return I ? &Airports[*I] : nullptr;
+}
+
+TArray<FAirport*> FAirportDatabase::Near(double Lat, double Lon, double RadiusM)
+{
+	TArray<FAirport*> Out;
+	const int32 DLat = FMath::CeilToInt32(RadiusM / 111000.0);
+	const int32 DLon = FMath::Min(180, FMath::CeilToInt32(RadiusM / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(Lat))))));
+	for (int32 La = FMath::FloorToInt32(Lat) - DLat; La <= FMath::FloorToInt32(Lat) + DLat; ++La)
+	{
+		if (La < -90 || La >= 90)
+		{
+			continue;
+		}
+		for (int32 Lo = FMath::FloorToInt32(Lon) - DLon; Lo <= FMath::FloorToInt32(Lon) + DLon; ++Lo)
+		{
+			for (auto It = ByCell.CreateKeyIterator(Cell(La, Lo)); It; ++It)
+			{
+				FAirport& A = Airports[It.Value()];
+				if (Geo::DistanceM(Lat, Lon, A.Lat, A.Lon) <= RadiusM)
+				{
+					Out.Add(&A);
+				}
+			}
+		}
+	}
+	return Out;
+}
+
+TArray<FRunway*> FAirportDatabase::RunwaysIn(double South, double West, double North, double East, double MarginM)
+{
+	TArray<FRunway*> Out;
+	const double MidLat = (South + North) / 2, MidLon = (West + East) / 2;
+	// Airports sit within ~5 km of their runways, so search a circle around the box.
+	const double Radius = Geo::DistanceM(South, West, North, East) / 2 + MarginM + 8000;
+	const double MLat = MarginM / 111000.0;
+	const double MLon = MarginM / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(MidLat))));
+	for (FAirport* A : Near(MidLat, MidLon, Radius))
+	{
+		for (FRunway& R : A->Runways)
+		{
+			const double S = FMath::Min(R.Ends[0].Lat, R.Ends[1].Lat), N = FMath::Max(R.Ends[0].Lat, R.Ends[1].Lat);
+			const double W = FMath::Min(R.Ends[0].Lon, R.Ends[1].Lon), E = FMath::Max(R.Ends[0].Lon, R.Ends[1].Lon);
+			if (N + MLat >= South && S - MLat <= North && E + MLon >= West && W - MLon <= East)
+			{
+				Out.Add(&R);
+			}
+		}
+	}
+	return Out;
+}
+
+void FAirportDatabase::Resolve(FRunway& Rwy, TFunctionRef<double(double, double)> TerrainHeightMsl)
+{
+	for (int32 E = 0; E < 2; ++E)
+	{
+		const FRunwayEnd& End = Rwy.Ends[E];
+		const double Msl = End.ElevationFt != 0 ? End.ElevationFt * FtToM : TerrainHeightMsl(End.Lat, End.Lon);
+		Rwy.HeightM[E] = Msl + FGeoid::Height(End.Lat, End.Lon);
+	}
+	Rwy.bResolved = true;
+}
+
+namespace Geo
+{
+	double DistanceM(double Lat0, double Lon0, double Lat1, double Lon1)
+	{
+		const double P0 = FMath::DegreesToRadians(Lat0), P1 = FMath::DegreesToRadians(Lat1);
+		const double DP = P1 - P0, DL = FMath::DegreesToRadians(Lon1 - Lon0);
+		const double A = FMath::Square(FMath::Sin(DP / 2)) + FMath::Cos(P0) * FMath::Cos(P1) * FMath::Square(FMath::Sin(DL / 2));
+		return 2 * EarthRadiusM * FMath::Asin(FMath::Min(1.0, FMath::Sqrt(A)));
+	}
+
+	double BearingDeg(double Lat0, double Lon0, double Lat1, double Lon1)
+	{
+		const double P0 = FMath::DegreesToRadians(Lat0), P1 = FMath::DegreesToRadians(Lat1);
+		const double DL = FMath::DegreesToRadians(Lon1 - Lon0);
+		const double Y = FMath::Sin(DL) * FMath::Cos(P1);
+		const double X = FMath::Cos(P0) * FMath::Sin(P1) - FMath::Sin(P0) * FMath::Cos(P1) * FMath::Cos(DL);
+		return FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Y, X)) + 360.0, 360.0);
+	}
+
+	void Offset(double Lat, double Lon, double HeadingDeg, double DistM, double& OutLat, double& OutLon)
+	{
+		const double D = DistM / EarthRadiusM, H = FMath::DegreesToRadians(HeadingDeg);
+		const double P0 = FMath::DegreesToRadians(Lat), L0 = FMath::DegreesToRadians(Lon);
+		const double P1 = FMath::Asin(FMath::Sin(P0) * FMath::Cos(D) + FMath::Cos(P0) * FMath::Sin(D) * FMath::Cos(H));
+		const double L1 = L0 + FMath::Atan2(FMath::Sin(H) * FMath::Sin(D) * FMath::Cos(P0), FMath::Cos(D) - FMath::Sin(P0) * FMath::Sin(P1));
+		OutLat = FMath::RadiansToDegrees(P1);
+		OutLon = FMath::RadiansToDegrees(L1);
+	}
+}

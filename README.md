@@ -1,7 +1,9 @@
 # FlightSim Native
 
 A desktop flight simulator built on Unreal Engine 5.8, with Cesium for Unreal streaming the globe
-(terrain, imagery, Google Photorealistic 3D Tiles) and JSBSim flying the aircraft. It is the
+and JSBSim flying the aircraft. The globe works without any account, from open terrain data, Esri
+satellite imagery and runways generated for 10,600 airports, and switches to Cesium World Terrain and
+Google Photorealistic 3D Tiles when the project has a Cesium ion token. It is the
 successor to the browser sim in `~/flightsim`, which stays as it is.
 
 Every aircraft model here is built from published dimensions by our own Blender scripts, so no
@@ -18,6 +20,7 @@ third-party 3D model licence applies. The first is the Boeing 777-300ER.
 - `Game/`: the Unreal 5.8 project (`FlightSim.uproject`) with the JSBSim plugin in `Game/Plugins` and the aircraft pawn in `Game/Source/FlightSim`
 - `tools/stage_jsbsim.sh`: copies JSBSim's headers, library and our `FDM/` files into the plugin
 - `tools/install_cesium.sh`: downloads, checks and unpacks Cesium for Unreal into `Game/Plugins`, with the Xcode 27 fix
+- `Game/Data/`: the airport list (`runways.json`, from `tools/make_runways.py`) and the EGM96 geoid table (`egm96_30min.bin`, from `tools/make_geoid.py`)
 
 ## Building the 777 model
 
@@ -125,13 +128,17 @@ Weights and thrust already match the 777-300ER: 370,000 lb empty, 145.5 t of fue
 
 JSBSim's plugin places the aircraft through Epic's GeoReferencingSystem, so the KSFO level has one
 with the same origin as the Cesium georeference. `make_ksfo_level.py` checks that both map Unreal
-points to the same ECEF position. JSBSim's altitude is height above the WGS84 ellipsoid, so the
-readout subtracts the geoid height at the origin (`GeoidHeightM`, -32 m at San Francisco). The plugin
+points to the same ECEF position. At play the game mode moves both origins to the chosen runway.
+JSBSim's altitude is height above the WGS84 ellipsoid, so the readout subtracts the EGM96 geoid
+height under the aircraft (-32 m at San Francisco, -17 m at Denver). The plugin
 counted any negative altitude as a crash, which ended every flight at SFO on the first frame, so
 `JSBSimMovementComponent.cpp` now checks only height above ground.
 
-JSBSim finds the ground with line traces. Until Cesium's tiles stream in there is nothing to hit, so
-the level has an invisible 8 km slab at the runway's height around the airport.
+JSBSim finds the ground with a line trace from 15 m above the aircraft. Generated runways have
+collision on their own object channel (`Runway`, in `DefaultEngine.ini`), and the plugin's trace now
+tries that channel before anything else. Without that, terrain still streaming in at a coarse level
+of detail can bulge a few metres above the pavement, and the first hit lifted the ground under the
+wheels by 9 m, which the crash check took for a crash.
 
 A headless check flies a scripted take-off from 28L and logs the state once a second:
 
@@ -144,7 +151,8 @@ grep "TEST t\|BONES" ~/Library/Logs/FlightSim/FlightSim.log
 It holds the brakes off, sets flaps 5 and full thrust, keeps the runway heading with the rudder,
 rotates at 155 kt, raises the gear once climbing, then puts in right aileron and right rudder near
 the end to check their directions. Add `-FlightTestShots` (without `-NullRHI`) for a screenshot every
-6 s, or `-FlightTestRTO` for a rejected take-off from 120 kt with full brakes, speedbrake and
+6 s, `-RunwayShot` to take those from a still camera over the threshold markings,
+`-Airport=KDEN -Runway=34L` to start somewhere else, or `-FlightTestRTO` for a rejected take-off from 120 kt with full brakes, speedbrake and
 reversers, which logs the stopping distance (about 1,140 m from brake release).
 
 Without anyone on the rudder the inherited FDM can wander a few degrees off the runway heading above
@@ -153,6 +161,33 @@ Without anyone on the rudder the inherited FDM can wander a few degrees off the 
 Rendering needs Xcode's Metal toolchain (839 MB from Apple), which Xcode 27 no longer installs by
 default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
 `Game/Saved/Screenshots/MacEditor`.
+
+## The world and airports
+
+`FlightSimGameMode` sets the world up before anything begins play.
+
+- **Start.** `-Airport=` takes an ICAO code (default KSFO) and `-Runway=` a runway end (default 28L,
+  else the airport's longest runway). The aircraft is lined up 70 m in from that end, and both
+  georeferences move to the threshold so flying starts near Unreal's origin.
+- **Terrain.** With no Cesium ion token, or with `-OpenWorld`, the ion tilesets are replaced by a
+  tileset loading `http://127.0.0.1:8517/terrain/layer.json`. `OpenTerrainServer.cpp` serves Cesium
+  quantized-mesh tiles (65 x 65 vertices, levels 0 to 15, with vertex normals) from inside the game.
+  It builds them from AWS Terrain Tiles, Mapzen's open terrarium elevation PNGs, which it caches in
+  `Game/Saved/TerrainCache`. Heights below sea level are clamped to the sea, and the geoid is added
+  to give the ellipsoid heights Cesium expects. If the port is taken it tries the next nine.
+- **Imagery.** Esri World Imagery tiles drape over that terrain through a URL template overlay.
+- **Runways.** `AirportActor.cpp` builds every runway of 3,000 ft or more from OurAirports' data.
+  Each gets a paved surface with collision and FAA-style paint, which means threshold keys, the
+  number and L/C/R letter, centreline dashes, aiming points, touchdown zone bars and edge lines.
+  The paint follows the Earth's curve between the two ends. The terrain server flattens the ground
+  30 cm under each runway and blends back to the real terrain over 150 m. Runway ends that
+  OurAirports gives no elevation for (a quarter of them) take one from the terrain.
+- **Nearby airports.** Every two seconds the game mode builds the airports within 40 km of the
+  aircraft and removes those beyond 60 km. Starting at SFO brings in Oakland, Moffett, Hayward and
+  Half Moon Bay.
+
+Taxiways, aprons and buildings are not generated yet. OurAirports has no taxiway data, so they
+will need OpenStreetMap. The HUD credits the open data along the bottom of the screen.
 
 ## Cesium for Unreal
 
@@ -169,10 +204,11 @@ Unreal compiles plugins that live in a project, and one Cesium editor file fails
 
 `Game/Scripts/make_ksfo_level.py` builds `/Game/Maps/KSFO` (the startup map): a Cesium
 georeference on the threshold of runway 28L at San Francisco, Epic's georeference at the same
-origin, a sun and sky, Cesium World Terrain, Google Photorealistic 3D Tiles, a collision floor and
-the 777, ready to fly. Run the aircraft import first. The two tilesets stream
-from Cesium ion and stay empty until the project has a Cesium ion access token: open the Cesium
-panel in the editor and press Connect, or paste a token in Project Settings > Plugins > Cesium.
+origin, a sun and sky, Cesium World Terrain, Google Photorealistic 3D Tiles and the 777. Run the
+aircraft import and `Game/Scripts/make_materials.py` (the runways' vertex colour material) first.
+The two tilesets stream from Cesium ion, which needs an access token. Without one the game uses the
+open world above. To use ion, open the Cesium panel in the editor and press Connect, or paste a
+token in Project Settings > Plugins > Cesium.
 The Google tiles also need adding to your ion account from its Asset Depot (asset 2275207).
 
 ## Licences
@@ -181,3 +217,10 @@ The Google tiles also need adding to your ion account from its Asset Depot (asse
 - Cesium for Unreal: Apache-2.0.
 - Unreal Engine: Epic's EULA.
 - Aircraft models and textures: made here.
+- Airports: OurAirports, public domain.
+- Geoid: EGM96 from the US National Geospatial-Intelligence Agency, public domain, read from the
+  copy in macOS's GeoServices framework.
+- Terrain: AWS Terrain Tiles (Mapzen terrarium), open data built from SRTM, GMTED, ETOPO1 and
+  others; see the dataset's attribution page.
+- Imagery: Esri World Imagery (Esri, Maxar, Earthstar Geographics), under Esri's terms of use,
+  which require the credit the HUD shows. Read them again before any public or commercial release.

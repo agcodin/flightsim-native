@@ -1,0 +1,65 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "HttpRouteHandle.h"
+
+class IHttpRouter;
+struct FRunway;
+
+/**
+ * Serves Cesium quantized-mesh terrain from 127.0.0.1, so the globe needs no Cesium ion token.
+ *
+ * Heights come from AWS Terrain Tiles (Mapzen's terrarium PNGs, open data; mostly SRTM and
+ * GMTED), cached under Saved/TerrainCache. Each 65 x 65 terrain tile is built in a worker thread:
+ * sea-level heights clamped at 0 plus the EGM96 geoid, with the ground under every runway in
+ * Game/Data/runways.json flattened 30 cm below the runway's own surface.
+ */
+class FLIGHTSIM_API FOpenTerrainServer : public TSharedFromThis<FOpenTerrainServer>
+{
+public:
+	/** Starts listening; false if no port in 8517..8526 is free. */
+	bool Start();
+	void Stop();
+	~FOpenTerrainServer() { Stop(); }
+
+	/** The layer.json for a Cesium3DTileset with TilesetSource FromUrl. */
+	FString LayerUrl() const { return FString::Printf(TEXT("http://127.0.0.1:%d/terrain/layer.json"), Port); }
+
+	/**
+	 * Height above sea level from a zoom 12 terrarium tile (about 30 m pixels), fetching it if need
+	 * be and waiting up to TimeoutS. For startup, before the world begins to tick.
+	 */
+	double SampleMslBlocking(double Lat, double Lon, double TimeoutS = 15.0);
+
+	/** Gives a runway its ellipsoid heights, blocking on terrain for ends with no elevation. */
+	void ResolveBlocking(FRunway& Rwy);
+
+	/** Resolves runways in the background (fetching terrain for ends without an elevation), then calls Done on the game thread. */
+	void ResolveAsync(TArray<FRunway*> Runways, TFunction<void()> Done);
+
+	int32 TilesServed() const { return Served; }
+
+	using FHeights = TArray<float>;                  // 256 x 256 metres above sea level
+	using FTileMap = TMap<uint64, TSharedPtr<const FHeights>>;
+
+	/** Terrarium tile keys for a zoom, x and y. */
+	static uint64 Key(int32 Z, int32 X, int32 Y) { return (uint64(Z) << 48) | (uint64(X) << 24) | uint64(Y); }
+
+private:
+	bool HandleTerrain(const struct FHttpServerRequest& Request, const TFunction<void(TUniquePtr<struct FHttpServerResponse>&&)>& OnComplete);
+
+	/** Calls OnReady on the game thread once the tile is in Tiles (as heights, or null if it failed). */
+	void Request(uint64 Key, TFunction<void()> OnReady);
+	void Store(uint64 Key, TSharedPtr<const FHeights> Heights);
+	static TSharedPtr<const FHeights> Decode(const TArray<uint8>& Png);
+	FString CachePath(uint64 Key) const;
+
+	TSharedPtr<IHttpRouter> Router;
+	FHttpRouteHandle Route;
+	int32 Port = 0;
+	int32 Served = 0;
+
+	FTileMap Tiles;
+	TArray<uint64> TileOrder;                         // oldest first, for eviction
+	TMap<uint64, TArray<TFunction<void()>>> Waiting;  // tiles being fetched
+};

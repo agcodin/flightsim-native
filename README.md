@@ -110,15 +110,34 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Speedbrake | `/` | |
 | Brakes, parking brake | B (hold), P | |
 | Chase / nose camera | V | |
+| Autopilot on / off (holds the present heading, altitude and speed) | Z | |
+| Approach to the runway ahead (localizer, glideslope, autoland) | X | |
+| Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
 `AFlightSimHUD` draws a primary flight display in the lower left (attitude with pitch ladder and
 bank scale, speed and altitude tapes, vertical speed and heading) and an engine and configuration
-panel in the lower right (N1, thrust levers, flaps, gear, speedbrake, parking brake).
+panel in the lower right (N1, thrust levers, flaps, gear, speedbrake, parking brake). Above the
+attitude window a mode line shows what the autopilot is doing, with active modes in green, armed
+ones in white and targets in magenta. When a runway is selected and still ahead, magenta diamonds
+on the window's bottom and right edges show where the localizer and glideslope beams are. Two
+dots is full scale, 2.5 degrees for the localizer and 0.7 for the glideslope.
 
-The pedals steer the nosewheel through its full 70° only up to 10 kt, fading to 7° by 40 kt, so
-taxiing turns tightly and the take-off roll doesn't swerve. The plugin's steering command is now its
-own (`Commands.Steer`) instead of the rudder's, so the game can scale it. The reversers turn each
+The autopilot flies the elevator, ailerons and rudder, and its autothrottle flies the thrust
+levers. Z engages both, holding the heading, altitude (to 100 ft) and speed of that moment. The
+heading mode banks up to 25 degrees. Altitude hold climbs or descends at up to about 2,000 fpm by
+asking for a vertical speed and holding it with pitch. Moving the stick disconnects the
+autopilot, and the thrust keys disconnect the autothrottle. X looks for the runway end that best
+lines up ahead among the airports built nearby, within 40 km and 60 degrees of the heading, and
+arms the approach to it. The localizer is flown at once, by banking towards a rate of closing on
+the centreline, which makes an intercept of up to about 20 degrees. The glideslope is captured
+when the aircraft is between 10 m below and 30 m above it with the localizer nearly centred, so
+the normal way in is level and below it, as in a real ILS approach. From there it is autoland. The
+autopilot flares at 15 m, keeping the pitch under 7.5 degrees, and cuts the thrust at 6 m. On the
+ground it raises the speedbrake, lowers the nose, brakes and steers the centreline, and it hands
+back at 30 kt.
+
+![Intercepting the localizer for 28L, glideslope armed](docs/screens/ils_intercept_hud.png) The reversers turn each
 engine's thrust 2 rad, which gives 42% of forward thrust backwards.
 
 The FDM's structural frame is offset to our mesh in the pawn (`StructuralFrameOrigin`), and its
@@ -155,16 +174,21 @@ the end to check their directions. Add `-FlightTestShots` (without `-NullRHI`) f
 `-Airport=KDEN -Runway=34L` to start somewhere else, or `-FlightTestRTO` for a rejected take-off from 120 kt with full brakes, speedbrake and
 reversers, which logs the stopping distance (about 1,140 m from brake release).
 
+`-FlightTestAutopilot` checks the modes after a take-off. From 1,000 ft the autopilot climbs to
+5,000 ft at 230 kt while turning 90 degrees right, then turns back through 180. It levels within a
+few feet of 5,000 and holds 230 kt.
+
 `-Approach=5` starts the aircraft 5 nm out on a 3 degree final instead (`-ApproachSpeed=`, default
 160 kt), with the gear down, flaps 30, and JSBSim's trim setting pitch and thrust for the glide path.
-With `-FlightTest` the landing is flown by a simple autopilot to the point 305 m past the threshold.
-It holds vertical speed with pitch for the glide path, speed with the thrust levers and the
-centreline with bank. At 15 m it flares to a sink rate that shrinks with height, and the thrust
-comes off at 6 m. After touchdown the speedbrake goes up and the nose comes down, then the
-reversers run to 60 kt and the brakes stop the aircraft while the rudder steers the centreline.
+With `-FlightTest` the autopilot's approach mode lands it, aiming at the point 305 m past the
+threshold, and the test adds reversers to 60 kt and the brakes to a stop.
+`-ApproachOffset=-2000` starts 2 km left of the centreline instead, 300 m below the glideslope
+and turned 30 degrees towards it, which tests the intercept and the capture.
 It logs `LAND` once a second and then `TOUCHDOWN` and `LANDED` lines. On 28L at SFO the main
-gear touches down about 360 m past the threshold at roughly 400 fpm and 158 kt, 0.4 m off the
-centreline, and the aircraft stops about 1,270 m later with 1,750 m of runway left.
+gear touches down about 360 m past the threshold at roughly 230 fpm, 158 kt and 6 degrees of
+pitch, 0.4 m off the centreline. The aircraft stops about 1,240 m later with 1,780 m of runway
+left. From the offset start it rolls out on the localizer within about 70 s, captures the
+glideslope 12.9 km out and touches down 0.5 m off the centreline.
 
 | Short final over the bay | Crossing the threshold in the flare |
 | --- | --- |

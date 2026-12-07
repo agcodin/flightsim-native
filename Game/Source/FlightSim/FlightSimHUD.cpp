@@ -42,6 +42,8 @@ void AFlightSimHUD::DrawHUD()
 	DrawHeadingTape(FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0),
 		FBox2D(FVector2D(Att.Min.X, Att.Max.Y + 42 * S), FVector2D(Att.Max.X, Att.Max.Y + 88 * S)));
 	DrawEnginePanel(Plane, FVector2D(Canvas->ClipX - 330 * S, Canvas->ClipY - 330 * S));
+	DrawIls(Plane, Att);
+	DrawAutopilot(Plane, Att);
 
 	if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
 	{
@@ -51,6 +53,65 @@ void AFlightSimHUD::DrawHUD()
 			Text(Credits, FLinearColor(1, 1, 1, 0.7f), Canvas->ClipX / 2, Canvas->ClipY - 22 * S, GEngine->GetSmallFont(), true);
 		}
 	}
+}
+
+void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
+{
+	const FAutopilot& AP = Plane->GetAutopilot();
+	const FBox2D Box(FVector2D(Att.Min.X - 100 * S, Att.Min.Y - 84 * S), FVector2D(Att.Max.X + 112 * S, Att.Min.Y - 38 * S));
+	Frame(Box, Panel);
+	UFont* Font = GEngine->GetSmallFont();
+	const double Y = Box.Min.Y + 6 * S, Y2 = Box.Min.Y + 24 * S;
+	const double W = Box.GetSize().X / 4;
+	auto Column = [&](int32 I, const FString& Active, const FString& Armed, const FString& Target)
+	{
+		const double X = Box.Min.X + W * (I + 0.5);
+		Text(Active, Green, X, Y, Font, true);
+		Text(Armed.IsEmpty() ? Target : Armed + TEXT("  ") + Target, Armed.IsEmpty() ? Magenta : White, X, Y2, Font, true);
+	};
+	Column(0, AP.bAutoThrottle ? (AP.bFlare ? TEXT("RETARD") : TEXT("SPD")) : FString(), FString(),
+		AP.bAutoThrottle ? FString::Printf(TEXT("%.0f KT"), AP.SpeedKts) : FString());
+	const bool bLoc = AP.bOn && AP.bApproach;
+	Column(1, !AP.bOn ? FString() : AP.bRollout ? TEXT("ROLLOUT") : bLoc ? TEXT("LOC") : TEXT("HDG"), FString(),
+		AP.bOn && !bLoc ? FString::Printf(TEXT("%03.0f"), AP.HeadingDeg) : FString());
+	Column(2, !AP.bOn ? FString() : AP.bFlare ? TEXT("FLARE") : AP.bGlideslope ? TEXT("G/S") : TEXT("ALT"),
+		AP.bOn && AP.bApproach && !AP.bGlideslope ? TEXT("G/S") : FString(),
+		AP.bOn && !AP.bGlideslope ? FString::Printf(TEXT("%.0f FT"), AP.AltitudeFt) : FString());
+	Column(3, AP.bOn ? TEXT("AP") : FString(), FString(), AP.bOn && AP.bApproach ? Plane->GetApproachRunway().Name : FString());
+}
+
+void AFlightSimHUD::DrawIls(const AAircraftPawn* Plane, const FBox2D& Att)
+{
+	double Loc, Gs;
+	if (!Plane->GetIlsDeviation(Loc, Gs))
+	{
+		return;
+	}
+	// Five dots each way's scale (two either side of the centre); the diamond shows where the beam
+	// is, so it sits left when the aircraft is right of the localizer and low when above the slope.
+	const FVector2D Bottom(Att.GetCenter().X, Att.Max.Y - 16 * S), Right(Att.Max.X - 16 * S, Att.GetCenter().Y);
+	const double Dot = 30 * S;
+	for (int32 K = -2; K <= 2; ++K)
+	{
+		if (K != 0)
+		{
+			DrawRect(White, Bottom.X + K * Dot - 2 * S, Bottom.Y - 2 * S, 4 * S, 4 * S);
+			DrawRect(White, Right.X - 2 * S, Right.Y + K * Dot - 2 * S, 4 * S, 4 * S);
+		}
+	}
+	DrawLine(Bottom.X, Bottom.Y - 8 * S, Bottom.X, Bottom.Y + 8 * S, White, 1.5f * S);
+	DrawLine(Right.X - 8 * S, Right.Y, Right.X + 8 * S, Right.Y, White, 1.5f * S);
+	auto Diamond = [&](const FVector2D& C)
+	{
+		const double R = 7 * S;
+		DrawLine(C.X - R, C.Y, C.X, C.Y - R, Magenta, 2.5f * S);
+		DrawLine(C.X, C.Y - R, C.X + R, C.Y, Magenta, 2.5f * S);
+		DrawLine(C.X + R, C.Y, C.X, C.Y + R, Magenta, 2.5f * S);
+		DrawLine(C.X, C.Y + R, C.X - R, C.Y, Magenta, 2.5f * S);
+	};
+	Diamond(Bottom + FVector2D(-FMath::Clamp(Loc, -2.5, 2.5) * Dot, 0));
+	Diamond(Right + FVector2D(0, FMath::Clamp(Gs, -2.5, 2.5) * Dot));
+	Text(Plane->GetApproachRunway().Name, Magenta, Att.Min.X + 8 * S, Att.Min.Y + 6 * S, GEngine->GetSmallFont());
 }
 
 void AFlightSimHUD::DrawAttitude(const AAircraftPawn* Plane, const FBox2D& Box)

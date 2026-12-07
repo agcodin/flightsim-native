@@ -38,6 +38,27 @@ struct FPositionClip
 	void Apply(UAircraftMeshComponent* Mesh, double P) const;
 };
 
+/** A runway end to fly to, for the approach mode, the ILS display and the flight tests. */
+struct FApproachRunway
+{
+	FVector Threshold = FVector::ZeroVector;   // world space, on the surface
+	FVector Along = FVector::ForwardVector, Up = FVector::UpVector;
+	double HeadingDeg = 0;                     // true
+	double LengthM = 0;                        // from the threshold to the far end
+	FString Name;                              // "KSFO 28L"
+	bool bValid = false;
+};
+
+/** The autopilot's targets and modes, for the flight display. */
+struct FAutopilot
+{
+	bool bOn = false;            // flies the elevator, ailerons and rudder
+	bool bAutoThrottle = false;  // holds SpeedKts with the thrust levers
+	bool bApproach = false;      // APP: localizer at once, glideslope once it is reached from below
+	bool bGlideslope = false, bFlare = false, bRollout = false;
+	double HeadingDeg = 0, AltitudeFt = 0, SpeedKts = 0;
+};
+
 /**
  * An airliner flown by JSBSim. The skeletal mesh's clips (flaps, spoilers, gear, ailerons, elevator,
  * rudder and fans) are scrubbed from JSBSim's surface and gear positions each frame.
@@ -60,13 +81,18 @@ public:
 
 	/** Starts on final instead of on the runway: airborne at SpeedKts on a 3 degree path, gear down, flaps 30. Call before BeginPlay. */
 	void SetApproachStart(double SpeedKts);
-	/**
-	 * The runway the aircraft starts on or flies to, for -FlightTest: its threshold (world space, on
-	 * the surface), unit vectors along it and up, its true heading and the length left past the threshold.
-	 */
 	/** Auto exposure limits (EV100) for both cameras: held to daylight by day, opened up at night. */
 	void SetExposureRange(double MinEV, double MaxEV);
-	void SetTestRunway(const FVector& Threshold, const FVector& Along, const FVector& Up, double HeadingDeg, double LengthM);
+	/** The runway the ILS display and the approach mode use (the start runway, or the one X picks). */
+	void SetApproachRunway(const FApproachRunway& Runway) { Approach = Runway; }
+	const FApproachRunway& GetApproachRunway() const { return Approach; }
+	const FAutopilot& GetAutopilot() const { return AP; }
+	/**
+	 * ILS deviations in dots (two dots is full scale: 2.5 degrees for the localizer, 0.7 for the
+	 * glideslope), positive when the aircraft is right of or above the beam. False with no runway
+	 * or once past the threshold.
+	 */
+	bool GetIlsDeviation(double& LocalizerDots, double& GlideslopeDots) const;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft")
 	TObjectPtr<UAircraftMeshComponent> Mesh;
@@ -125,6 +151,19 @@ private:
 	void OnCameraToggle();
 	void OnReverseToggle();
 	bool IsOnGround() const;
+	// Autopilot: Z engages it (holding the present heading, altitude and speed, with the
+	// autothrottle), X arms the approach to the runway ahead, and these keys move the targets.
+	void OnAutopilotToggle();
+	void OnApproachToggle();
+	void OnApHeading(const FInputActionValue& V) { ApHeadingInput = V.Get<float>(); }
+	void OnApAltitude(const FInputActionValue& V) { ApAltitudeInput = V.Get<float>(); }
+	void OnApSpeed(const FInputActionValue& V) { ApSpeedInput = V.Get<float>(); }
+	void EngageAutopilot();
+	void UpdateAutopilot(float DeltaSeconds);
+
+	/** The main gear's position in the approach runway's frame: metres past the threshold, right of the centreline, above the surface. */
+	struct FRunwayPosition { double Along, Cross, Height; };
+	FRunwayPosition RunwayPosition() const;
 
 	void BuildInput();
 	void UpdateControls(float DeltaSeconds);
@@ -143,6 +182,12 @@ private:
 	TMap<FName, FPositionClip> Sampled;
 
 	float PitchInput = 0, RollInput = 0, YawInput = 0, ThrottleInput = 0;
+	float ApHeadingInput = 0, ApAltitudeInput = 0, ApSpeedInput = 0;
+	FApproachRunway Approach;
+	FAutopilot AP;
+	double PitchHold = 0, ThrottleHold = 0;   // the autopilot's pitch and thrust integrators
+	double CrossRate = 0, LastCross = 0;      // metres a second towards the right of the centreline
+	bool bApFirstTick = false, bNoseDown = false;
 	bool bBrakesHeld = false, bLookHeld = false;
 	bool bReverse = false, bReverseApplied = false;
 	double Elevator = 0, Aileron = 0, Rudder = 0, Throttle = 0;
@@ -163,19 +208,17 @@ private:
 	// -FlightTestTaxi: taxi at 15 kt, a full tiller turn, then a stop.
 	bool bTestTaxi = false;
 	double TaxiTurnKts = 10;
+	// -FlightTestAutopilot: the take-off, then heading, altitude and speed hold from 1,000 ft.
+	bool bTestAutopilot = false;
+	double ApTurnTime = 0;
 	double TestHeading = -1;
 	FVector TestStart = FVector::ZeroVector;
 	double NextShot = 2.0;
 
-	// -Approach: a scripted landing instead. Glide path and localiser by autopilot down to a flare
-	// at 15 m, then speedbrake, reversers, brakes and rudder to a stop on the centreline.
+	// -Approach: a scripted landing instead, flown by the autopilot's approach mode (autoland),
+	// with reversers to 60 kt and the brakes to a stop.
 	bool bApproach = false;
 	double ApproachSpeedKts = 160;
-	FVector RwyThreshold = FVector::ZeroVector, RwyAlong = FVector::ForwardVector, RwyUp = FVector::UpVector;
-	double RwyHeadingDeg = 0, RwyLengthM = 0;
-	bool bHaveRunway = false;
-	double PitchHold = 0, ThrottleHold = 0;
-	double CrossRate = 0, LastCross = 0;
-	bool bTouchedDown = false, bNoseDown = false;
+	bool bTouchedDown = false;
 	double TouchdownAlong = 0, MaxCross = 0, LandedTime = 0;
 };

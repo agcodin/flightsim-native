@@ -27,6 +27,12 @@ public:
 	/** Data credits for the HUD; empty when Cesium ion supplies the world (it shows its own). */
 	FString Attribution() const;
 
+	/**
+	 * The runway end the aircraft at Location heading HeadingDeg is best lined up for: one of the
+	 * built airports' within 40 km ahead, facing within 60 degrees of the heading. False if none.
+	 */
+	bool FindApproachRunway(const FVector& Location, double HeadingDeg, struct FApproachRunway& Out) const;
+
 	virtual void StartPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
@@ -37,6 +43,8 @@ private:
 	void SetUpWorld();
 	void UpdateAirports();
 	AAirportActor* SpawnAirport(const struct FAirport& Airport);
+	/** A runway end as an approach target. The runway must be resolved. */
+	static FApproachRunway MakeApproach(const struct FAirport& Airport, const struct FRunway& Rwy, int32 End, const class ACesiumGeoreference* Geo);
 
 	TSharedPtr<FOpenTerrainServer> Terrain;
 	TMap<FString, TObjectPtr<AAirportActor>> Airports;

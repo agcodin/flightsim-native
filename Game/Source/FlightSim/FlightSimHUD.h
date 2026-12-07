@@ -8,7 +8,7 @@ class AAircraftPawn;
 
 /**
  * A primary flight display in the lower left (attitude with pitch ladder and bank scale, speed and
- * altitude tapes, vertical speed, heading tape) and an engine and configuration panel in the lower
+ * altitude tapes, vertical speed, heading tape, autopilot modes and ILS deviation) and an engine and configuration panel in the lower
  * right, drawn straight onto the canvas from the player's aircraft.
  */
 UCLASS()
@@ -25,6 +25,10 @@ private:
 	void DrawAltitudeTape(double Feet, double FeetPerMin, const FBox2D& Box);
 	void DrawHeadingTape(double Deg, const FBox2D& Box);
 	void DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D& Origin);
+	/** Autopilot modes and targets above the attitude window, green when active and white when armed. */
+	void DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att);
+	/** Localizer and glideslope scales on the attitude window's bottom and right edges. */
+	void DrawIls(const AAircraftPawn* Plane, const FBox2D& Att);
 
 	/** A line clipped to Box, so tapes and the attitude scene stay inside their windows. */
 	void ClippedLine(FVector2D A, FVector2D B, const FBox2D& Box, const FLinearColor& Color, float Thickness);

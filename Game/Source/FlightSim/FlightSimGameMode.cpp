@@ -165,13 +165,11 @@ void AFlightSimGameMode::SetUpWorld()
 	if (TActorIterator<AAircraftPawn> It(World); It)
 	{
 		AAircraftPawn* Pawn = *It;
-		const double HeadingDeg = FMath::Fmod(Rwy->HeadingDeg() + (End ? 180.0 : 0.0) + 360.0, 360.0);
+		const FApproachRunway Runway = MakeApproach(*Airport, *Rwy, End, Geo);
+		const double HeadingDeg = Runway.HeadingDeg;
 		const double Thr = Start.DisplacedM;
-		const FVector Threshold = AAirportActor::RunwayPoint(*Rwy, End, Thr, 0, 0, Geo);
-		const FVector Along = (AAirportActor::RunwayPoint(*Rwy, End, Thr + 100, 0, 0, Geo) - Threshold).GetSafeNormal();
-		const FVector Up = (AAirportActor::RunwayPoint(*Rwy, End, Thr, 0, 100, Geo) - Threshold).GetSafeNormal();
-		const FRotator Facing(0, FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X)), 0);
-		Pawn->SetTestRunway(Threshold, Along, Up, HeadingDeg, Rwy->LengthM - Thr);
+		const FRotator Facing(0, FMath::RadiansToDegrees(FMath::Atan2(Runway.Along.Y, Runway.Along.X)), 0);
+		Pawn->SetApproachRunway(Runway);
 		Pawn->SetExposureRange(ExposureMin, ExposureMax);
 		// The georeference keeps JSBSim's ground trace and the terrain server agreeing when the
 		// trace finds nothing yet (over water, or before tiles stream in).
@@ -189,8 +187,13 @@ void AFlightSimGameMode::SetUpWorld()
 		{
 			const double D = ApproachNm * 1852.0;
 			const double GearAlong = Thr + 305.0 - D;
-			const FVector Nose = AAirportActor::RunwayPoint(*Rwy, End, GearAlong + 37.1, 0, D * FMath::Tan(FMath::DegreesToRadians(3.0)), Geo);
-			Pawn->SetActorLocationAndRotation(Nose, Facing);
+			// -ApproachOffset=M starts M metres right of the centreline (negative: left), 300 m below
+			// the glide path and turned 30 degrees towards it, to test the intercept and capture.
+			double Offset = 0;
+			FParse::Value(FCommandLine::Get(), TEXT("ApproachOffset="), Offset);
+			const double Below = Offset != 0 ? 300.0 : 0.0;
+			const FVector Nose = AAirportActor::RunwayPoint(*Rwy, End, GearAlong + 37.1, Offset, D * FMath::Tan(FMath::DegreesToRadians(3.0)) - Below, Geo);
+			Pawn->SetActorLocationAndRotation(Nose, Facing + FRotator(0, Offset > 0 ? -30.0 : Offset < 0 ? 30.0 : 0.0, 0));
 			Pawn->SetApproachStart(ApproachKts);
 			UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft on a %.1f nm final to %s runway %s at %.0f kt, heading %.1f"),
 				ApproachNm, *Airport->Icao, *Start.Ident, ApproachKts, HeadingDeg);
@@ -245,6 +248,52 @@ void AFlightSimGameMode::SetUpWorld()
 			}
 		}), 0.5f, false);
 	}
+}
+
+FApproachRunway AFlightSimGameMode::MakeApproach(const FAirport& Airport, const FRunway& Rwy, int32 End, const ACesiumGeoreference* Geo)
+{
+	FApproachRunway R;
+	const double Thr = Rwy.Ends[End].DisplacedM;
+	R.Threshold = AAirportActor::RunwayPoint(Rwy, End, Thr, 0, 0, Geo);
+	R.Along = (AAirportActor::RunwayPoint(Rwy, End, Thr + 100, 0, 0, Geo) - R.Threshold).GetSafeNormal();
+	R.Up = (AAirportActor::RunwayPoint(Rwy, End, Thr, 0, 100, Geo) - R.Threshold).GetSafeNormal();
+	R.HeadingDeg = FMath::Fmod(Rwy.HeadingDeg() + (End ? 180.0 : 0.0) + 360.0, 360.0);
+	R.LengthM = Rwy.LengthM - Thr;
+	R.Name = Airport.Icao + TEXT(" ") + Rwy.Ends[End].Ident;
+	R.bValid = true;
+	return R;
+}
+
+bool AFlightSimGameMode::FindApproachRunway(const FVector& Location, double HeadingDeg, FApproachRunway& Out) const
+{
+	const ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
+	double Best = TNumericLimits<double>::Max();
+	for (const auto& Pair : Airports)
+	{
+		const FAirport* A = FAirportDatabase::Get().Find(Pair.Key);
+		for (int32 Ri = 0; A && Ri < A->Runways.Num(); ++Ri)
+		{
+			for (int32 E = 0; E < 2 && A->Runways[Ri].bResolved; ++E)
+			{
+				const FApproachRunway R = MakeApproach(*A, A->Runways[Ri], E, Geo);
+				const FVector To = R.Threshold - Location;
+				const double Ahead = FVector::DotProduct(To, R.Along) / 100.0;   // metres before the threshold
+				const double Off = FMath::Abs(FVector::DotProduct(To, FVector::CrossProduct(R.Up, R.Along))) / 100.0;
+				if (FMath::Abs(FMath::FindDeltaAngleDegrees(HeadingDeg, R.HeadingDeg)) > 60.0 || Ahead < 500.0 || Ahead > 40000.0 || Off > 0.5 * Ahead + 1000.0)
+				{
+					continue;
+				}
+				// Prefer the runway most nearly straight ahead, then the nearer one.
+				const double Score = Off + 0.1 * Ahead;
+				if (Score < Best)
+				{
+					Best = Score;
+					Out = R;
+				}
+			}
+		}
+	}
+	return Best < TNumericLimits<double>::Max();
 }
 
 void AFlightSimGameMode::SetUpTimeOfDay(double Lon)

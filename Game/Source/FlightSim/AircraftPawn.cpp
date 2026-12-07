@@ -12,6 +12,8 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+#include "FlightSimGameMode.h"
+#include "GeoData.h"
 #include "JSBSimMovementComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/PackageName.h"
@@ -152,6 +154,7 @@ void AAircraftPawn::BeginPlay()
 	bTestRTO = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestRTO"));
 	bTestHandsOff = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestHandsOff"));
 	bTestTaxi = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestTaxi"));
+	bTestAutopilot = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestAutopilot"));
 	FParse::Value(FCommandLine::Get(), TEXT("TaxiTurnKts="), TaxiTurnKts);
 
 	Super::BeginPlay();
@@ -216,15 +219,6 @@ void AAircraftPawn::SetExposureRange(double MinEV, double MaxEV)
 	}
 }
 
-void AAircraftPawn::SetTestRunway(const FVector& Threshold, const FVector& Along, const FVector& Up, double HeadingDeg, double LengthM)
-{
-	RwyThreshold = Threshold;
-	RwyAlong = Along;
-	RwyUp = Up;
-	RwyHeadingDeg = HeadingDeg;
-	RwyLengthM = LengthM;
-	bHaveRunway = true;
-}
 
 void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
@@ -257,6 +251,11 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["ParkingBrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnParkingBrakeToggle);
 	Input->BindAction(Actions["Camera"], ETriggerEvent::Started, this, &AAircraftPawn::OnCameraToggle);
 	Input->BindAction(Actions["Reverse"], ETriggerEvent::Started, this, &AAircraftPawn::OnReverseToggle);
+	Input->BindAction(Actions["Autopilot"], ETriggerEvent::Started, this, &AAircraftPawn::OnAutopilotToggle);
+	Input->BindAction(Actions["ApproachMode"], ETriggerEvent::Started, this, &AAircraftPawn::OnApproachToggle);
+	Axis("ApHeading", &AAircraftPawn::OnApHeading);
+	Axis("ApAltitude", &AAircraftPawn::OnApAltitude);
+	Axis("ApSpeed", &AAircraftPawn::OnApSpeed);
 }
 
 void AAircraftPawn::BuildInput()
@@ -301,6 +300,16 @@ void AAircraftPawn::BuildInput()
 	Map(Action("Speedbrake", EV::Boolean), EKeys::Slash);
 	Map(Action("Camera", EV::Boolean), EKeys::V);
 	Map(Action("Reverse", EV::Boolean), EKeys::T);
+	Map(Action("Autopilot", EV::Boolean), EKeys::Z);
+	Map(Action("ApproachMode", EV::Boolean), EKeys::X);
+	// Autopilot targets while held: heading (comma and full stop), altitude (minus and equals),
+	// speed (semicolon and apostrophe).
+	UInputAction* ApHdg = Action("ApHeading", EV::Axis1D);
+	Map(ApHdg, EKeys::Period); Map(ApHdg, EKeys::Comma, true);
+	UInputAction* ApAlt = Action("ApAltitude", EV::Axis1D);
+	Map(ApAlt, EKeys::Equals); Map(ApAlt, EKeys::Hyphen, true);
+	UInputAction* ApSpd = Action("ApSpeed", EV::Axis1D);
+	Map(ApSpd, EKeys::Apostrophe); Map(ApSpd, EKeys::Semicolon, true);
 	// The mouse looks around only while the right button is held, so stray movement (and the burst
 	// a window gets when it opens) leaves the camera alone. The right stick always looks.
 	Map(Action("MouseLook", EV::Axis2D), EKeys::Mouse2D);
@@ -395,6 +404,7 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	{
 		UpdateFlightTest(DeltaSeconds);
 	}
+	UpdateAutopilot(DeltaSeconds);
 	UpdateControls(DeltaSeconds);
 	UpdateAnimation(DeltaSeconds);
 	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
@@ -404,11 +414,30 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 {
 	if (!bFlightTest)
 	{
+		// The stick or the thrust keys take over from the autopilot and autothrottle.
+		if (AP.bOn && (FMath::Abs(PitchInput) > 0.1f || FMath::Abs(RollInput) > 0.1f))
+		{
+			AP.bOn = false;
+			UE_LOG(LogAircraft, Display, TEXT("Autopilot disconnected by the stick"));
+		}
+		if (AP.bAutoThrottle && FMath::Abs(ThrottleInput) > 0.1f)
+		{
+			AP.bAutoThrottle = false;
+		}
 		// Keys give -1, 0 or 1; slew toward them so the surfaces move like a held stick, not a switch.
-		Elevator = FMath::FInterpConstantTo(Elevator, -PitchInput, DeltaSeconds, 1.5);
-		Aileron = FMath::FInterpConstantTo(Aileron, RollInput, DeltaSeconds, 2.0);
-		Rudder = FMath::FInterpConstantTo(Rudder, YawInput, DeltaSeconds, 1.5);
-		Throttle = FMath::Clamp(Throttle + ThrottleInput * 0.4 * DeltaSeconds, 0.0, 1.0);
+		if (!AP.bOn)
+		{
+			Elevator = FMath::FInterpConstantTo(Elevator, -PitchInput, DeltaSeconds, 1.5);
+			Aileron = FMath::FInterpConstantTo(Aileron, RollInput, DeltaSeconds, 2.0);
+			Rudder = FMath::FInterpConstantTo(Rudder, YawInput, DeltaSeconds, 1.5);
+		}
+		if (!AP.bAutoThrottle)
+		{
+			Throttle = FMath::Clamp(Throttle + ThrottleInput * 0.4 * DeltaSeconds, 0.0, 1.0);
+		}
+		AP.HeadingDeg = FMath::Fmod(AP.HeadingDeg + ApHeadingInput * 20.0 * DeltaSeconds + 360.0, 360.0);
+		AP.AltitudeFt = FMath::Clamp(AP.AltitudeFt + ApAltitudeInput * 1000.0 * DeltaSeconds, 0.0, 43000.0);
+		AP.SpeedKts = FMath::Clamp(AP.SpeedKts + ApSpeedInput * 10.0 * DeltaSeconds, 120.0, 340.0);
 	}
 	FFlightControlCommands& C = FDM->Commands;
 	C.Elevator = Elevator;
@@ -486,7 +515,7 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 		TestStart = GetActorLocation();
 	}
 	TestTime += DeltaSeconds;
-	if (bApproach && bHaveRunway)
+	if (bApproach && Approach.bValid)
 	{
 		UpdateLandingTest(DeltaSeconds);
 		return;
@@ -494,7 +523,7 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 	const FAircraftState& S = FDM->AircraftState;
 	const double Pitch = S.LocalEulerAngles.Pitch, Roll = S.LocalEulerAngles.Roll;
 	const double PitchRate = FMath::RadiansToDegrees(S.EulerRates.Y), RollRate = FMath::RadiansToDegrees(S.EulerRates.X);
-	FlapDetent = 2;
+	FlapDetent = AP.bOn ? FlapDetent : 2;
 	FDM->Commands.ParkingBrake = 0;
 	if (bTestRTO)
 	{
@@ -575,6 +604,36 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 	{
 		FDM->Commands.GearDown = 0.0;
 	}
+	if (bTestAutopilot)
+	{
+		// Past 1,000 ft: flaps up, then the autopilot climbs to 5,000 ft at 230 kt turning right
+		// 90 degrees, and 60 s later turns back left through 180.
+		if (!AP.bOn && S.AltitudeAGLFt > 1000.0)
+		{
+			AP.HeadingDeg = FMath::Fmod(TestHeading + 90.0, 360.0);
+			AP.AltitudeFt = 5000;
+			AP.SpeedKts = 230;
+			EngageAutopilot();
+			ApTurnTime = TestTime + 60.0;
+		}
+		if (AP.bOn)
+		{
+			FlapDetent = 0;
+			if (ApTurnTime > 0 && TestTime > ApTurnTime)
+			{
+				AP.HeadingDeg = FMath::Fmod(AP.HeadingDeg + 180.0, 360.0);
+				ApTurnTime = -1;
+			}
+			if (TestTime >= NextLog)
+			{
+				UE_LOG(LogAircraft, Display, TEXT("AP t=%.0f hdg %.0f/%.0f alt %.0f/%.0f ft IAS %.0f/%.0f roll %+.0f VS %+.0f"),
+					TestTime, S.LocalEulerAngles.Yaw, AP.HeadingDeg, S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084, AP.AltitudeFt,
+					S.CalibratedAirSpeedKts, AP.SpeedKts, Roll, S.AltitudeRateFtps * 60.0);
+			}
+		}
+		LogTest();
+		return;
+	}
 	const double T0 = TestDuration - 25.0;
 	if (TestTime > T0 && TestTime < T0 + 5.0)
 	{
@@ -587,106 +646,249 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 	LogTest();
 }
 
-void AAircraftPawn::UpdateLandingTest(float DeltaSeconds)
+AAircraftPawn::FRunwayPosition AAircraftPawn::RunwayPosition() const
 {
+	// Adds back the earth's curvature below the runway's tangent plane, 8 m at 10 km.
+	const FVector Right = FVector::CrossProduct(Approach.Up, Approach.Along);
+	const FVector Gear = GetActorLocation() - 3711.0 * GetActorForwardVector() - Approach.Threshold;
+	FRunwayPosition P;
+	P.Along = FVector::DotProduct(Gear, Approach.Along) / 100.0;
+	P.Cross = FVector::DotProduct(Gear, Right) / 100.0;
+	P.Height = FVector::DotProduct(Gear, Approach.Up) / 100.0 + (FMath::Square(P.Along) + FMath::Square(P.Cross)) / (2.0 * 6371000.0);
+	return P;
+}
+
+bool AAircraftPawn::GetIlsDeviation(double& LocalizerDots, double& GlideslopeDots) const
+{
+	if (!Approach.bValid)
+	{
+		return false;
+	}
+	const FRunwayPosition P = RunwayPosition();
+	if (P.Along > 0 || P.Along < -40000)
+	{
+		return false;
+	}
+	// The localizer antenna is 300 m beyond the far end, the glideslope's beam meets the runway
+	// 305 m past the threshold.
+	LocalizerDots = FMath::RadiansToDegrees(FMath::Atan2(P.Cross, Approach.LengthM + 300.0 - P.Along)) / 1.25;
+	GlideslopeDots = (FMath::RadiansToDegrees(FMath::Atan2(P.Height, 305.0 - P.Along)) - 3.0) / 0.35;
+	return true;
+}
+
+void AAircraftPawn::OnAutopilotToggle()
+{
+	if (AP.bOn)
+	{
+		AP = FAutopilot{ false, false, false, false, false, false, AP.HeadingDeg, AP.AltitudeFt, AP.SpeedKts };
+		UE_LOG(LogAircraft, Display, TEXT("Autopilot off"));
+		return;
+	}
+	if (IsOnGround())
+	{
+		return;
+	}
+	const FAircraftState& S = FDM->AircraftState;
+	AP.HeadingDeg = FMath::RoundToDouble(FMath::Fmod(S.LocalEulerAngles.Yaw + 360.0, 360.0));
+	AP.AltitudeFt = FMath::RoundToDouble((S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084) / 100.0) * 100.0;
+	AP.SpeedKts = FMath::RoundToDouble(S.CalibratedAirSpeedKts);
+	EngageAutopilot();
+}
+
+void AAircraftPawn::EngageAutopilot()
+{
+	AP.bOn = AP.bAutoThrottle = true;
+	PitchHold = FDM->AircraftState.LocalEulerAngles.Pitch;
+	ThrottleHold = Throttle;
+	bApFirstTick = true;
+	UE_LOG(LogAircraft, Display, TEXT("Autopilot on: heading %.0f, %.0f ft, %.0f kt%s"), AP.HeadingDeg, AP.AltitudeFt, AP.SpeedKts,
+		AP.bApproach ? *(TEXT(", approach to ") + Approach.Name) : TEXT(""));
+}
+
+void AAircraftPawn::OnApproachToggle()
+{
+	if (AP.bApproach)
+	{
+		AP.bApproach = AP.bGlideslope = AP.bFlare = false;
+		return;
+	}
+	const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>();
+	FApproachRunway Found;
+	if (!Mode || !Mode->FindApproachRunway(GetActorLocation(), FDM->AircraftState.LocalEulerAngles.Yaw, Found))
+	{
+		UE_LOG(LogAircraft, Display, TEXT("No runway ahead for an approach"));
+		return;
+	}
+	Approach = Found;
+	AP.bApproach = true;
+	if (!AP.bOn)
+	{
+		OnAutopilotToggle();
+	}
+	UE_LOG(LogAircraft, Display, TEXT("Approach armed: %s"), *Approach.Name);
+}
+
+void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
+{
+	if (!AP.bOn)
+	{
+		return;
+	}
 	const FAircraftState& S = FDM->AircraftState;
 	const double Pitch = S.LocalEulerAngles.Pitch, Roll = S.LocalEulerAngles.Roll;
+	const double Heading = FMath::Fmod(S.LocalEulerAngles.Yaw + 360.0, 360.0);
 	const double PitchRate = FMath::RadiansToDegrees(S.EulerRates.Y), RollRate = FMath::RadiansToDegrees(S.EulerRates.X);
 	const double YawRate = FMath::RadiansToDegrees(S.EulerRates.Z);
-
-	// Where the main gear is in the runway's frame: metres past the threshold, right of the
-	// centreline, and above the surface (adding back the earth's curvature below the tangent plane).
-	const FVector Right = FVector::CrossProduct(RwyUp, RwyAlong);
-	const FVector Gear = GetActorLocation() - 3711.0 * GetActorForwardVector() - RwyThreshold;
-	const double Along = FVector::DotProduct(Gear, RwyAlong) / 100.0;
-	const double Cross = FVector::DotProduct(Gear, Right) / 100.0;
-	const double Flat = FMath::Sqrt(FMath::Square(Along) + FMath::Square(Cross));
-	const double Height = FVector::DotProduct(Gear, RwyUp) / 100.0 + Flat * Flat / (2.0 * 6371000.0);
-	if (TestTime > DeltaSeconds)
-	{
-		CrossRate = FMath::Lerp(CrossRate, (Cross - LastCross) / FMath::Max(DeltaSeconds, 1e-3), 0.2);
-	}
-	else
-	{
-		PitchHold = Pitch;
-	}
-	LastCross = Cross;
-	MaxCross = bTouchedDown ? FMath::Max(MaxCross, FMath::Abs(Cross)) : MaxCross;
-
 	const double GroundSpeed = S.GroundSpeedKts * 0.514444;
 	const double SinkRate = -S.AltitudeRateFtps * 0.3048;
+	const bool bApp = AP.bApproach && Approach.bValid;
+	const FRunwayPosition P = bApp ? RunwayPosition() : FRunwayPosition{ 0, 0, 1e6 };
+	if (bApp)
+	{
+		CrossRate = bApFirstTick ? 0.0 : FMath::Lerp(CrossRate, (P.Cross - LastCross) / FMath::Max(DeltaSeconds, 1e-3), 0.2);
+		LastCross = P.Cross;
+	}
+	bApFirstTick = false;
+
 	const bool bMainsOn = FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel && G.IsBogey && !G.Name.Contains(TEXT("NOSE")); });
-
-	if (!bTouchedDown && bMainsOn)
+	if (bApp && AP.bFlare && bMainsOn && !AP.bRollout)
 	{
-		bTouchedDown = true;
-		TouchdownAlong = Along;
-		UE_LOG(LogAircraft, Display, TEXT("TOUCHDOWN t=%.1f %.0f m past the threshold, sink %.0f fpm, IAS %.0f kt, %.1f m off the centreline, pitch %.1f"),
-			TestTime, Along, SinkRate / 0.3048 * 60.0, S.CalibratedAirSpeedKts, Cross, Pitch);
+		AP.bRollout = true;
+		bNoseDown = false;
 	}
 
-	if (!bTouchedDown)
+	if (AP.bRollout)
 	{
-		// Glide path: 3 degrees to a point 305 m past the threshold, flown by commanding a vertical
-		// speed and holding it with pitch. Below 15 m the flare trades that for a sink rate that
-		// shrinks with height, and the thrust comes off at 6 m.
-		const double Tan3 = FMath::Tan(FMath::DegreesToRadians(3.0));
-		const double PathHeight = FMath::Max(0.0, 305.0 - Along) * Tan3;
-		const bool bFlare = Height < 15.0;
-		const double SinkCmd = bFlare ? FMath::Max(0.5, 0.25 * Height)
-			: FMath::Clamp(GroundSpeed * Tan3 - 0.15 * (PathHeight - Height), 0.0, 8.0);
-		const double SinkErr = SinkRate - SinkCmd;   // positive: sinking too fast
-		PitchHold = FMath::Clamp(PitchHold + (bFlare ? 1.0 : 0.4) * SinkErr * DeltaSeconds, -5.0, 10.0);
-		const double PitchCmd = FMath::Clamp(PitchHold + (bFlare ? 2.0 : 1.0) * SinkErr, -5.0, 10.0);
-		Elevator = FMath::Clamp(-0.12 * (PitchCmd - Pitch) + 0.15 * PitchRate, -1.0, 1.0);
-
-		// Speed on the thrust levers, all off in the flare.
-		const double SpeedErr = ApproachSpeedKts - S.CalibratedAirSpeedKts;
-		ThrottleHold = FMath::Clamp(ThrottleHold + 0.01 * SpeedErr * DeltaSeconds, 0.0, 1.0);
-		Throttle = Height < 6.0 ? 0.0 : FMath::Clamp(ThrottleHold + 0.05 * SpeedErr, 0.0, 1.0);
-
-		// Localiser: a cross-track rate that closes on the centreline, flown with bank.
-		const double CrossRateCmd = FMath::Clamp(-0.08 * Cross, -8.0, 8.0);
-		const double RollCmd = Height < 15.0 ? 0.0 : FMath::Clamp(1.5 * (CrossRateCmd - CrossRate), -20.0, 20.0);
-		Aileron = FMath::Clamp(0.05 * (RollCmd - Roll) - 0.1 * RollRate, -1.0, 1.0);
-		Rudder = FMath::Clamp(-0.1 * YawRate, -1.0, 1.0);
-	}
-	else
-	{
-		// Roll-out: lower the nose, then speedbrake, reversers to 60 kt and brakes, steering for
-		// the centreline with the rudder and nosewheel.
-		Throttle = 0;
+		// Lower the nose, raise the speedbrake, brake once the nosewheel is down and steer the
+		// centreline with the rudder and nosewheel. Hand back at 30 kt.
 		FDM->Commands.SpeedBrake = 1.0;
 		PitchHold = FMath::Max(-1.0, FMath::Min(PitchHold, Pitch) - 1.5 * DeltaSeconds);
 		Elevator = bNoseDown ? 0.0 : FMath::Clamp(-0.12 * (PitchHold - Pitch) + 0.15 * PitchRate, -1.0, 1.0);
 		bNoseDown |= FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel && G.Name.Contains(TEXT("NOSE")); });
-		if (bNoseDown)
+		bBrakesHeld = bNoseDown;
+		if (!bReverse)
 		{
-			if (!bReverse && S.GroundSpeedKts > 60.0)
-			{
-				OnReverseToggle();
-			}
-			else if (bReverse && S.GroundSpeedKts <= 60.0)
-			{
-				OnReverseToggle();
-			}
-			Throttle = bReverse ? 0.7 : 0.0;
-			bBrakesHeld = true;
+			Throttle = 0;
 		}
-		const double HeadingCmd = RwyHeadingDeg - FMath::Clamp(0.5 * Cross, -5.0, 5.0);
-		Rudder = FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(S.LocalEulerAngles.Yaw, HeadingCmd) - 0.3 * YawRate, -1.0, 1.0);
+		const double HeadingCmd = Approach.HeadingDeg - FMath::Clamp(0.5 * P.Cross, -5.0, 5.0);
+		Rudder = FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(Heading, HeadingCmd) - 0.3 * YawRate, -1.0, 1.0);
 		Aileron = FMath::Clamp(-0.05 * Roll - 0.1 * RollRate, -1.0, 1.0);
-		if (S.GroundSpeedKts < 0.5 && LandedTime == 0)
+		if (S.GroundSpeedKts < 30.0)
 		{
-			LandedTime = TestTime;
-			UE_LOG(LogAircraft, Display, TEXT("LANDED t=%.1f stopped %.0f m past the threshold (%.0f m after touchdown, %.0f m of runway left), at most %.1f m off the centreline"),
-				TestTime, Along, Along - TouchdownAlong, RwyLengthM - Along, MaxCross);
+			AP = FAutopilot{ false, false, false, false, false, false, AP.HeadingDeg, AP.AltitudeFt, AP.SpeedKts };
+			bBrakesHeld = false;
+			UE_LOG(LogAircraft, Display, TEXT("Autoland complete, autopilot off at 30 kt"));
 		}
+		return;
+	}
+
+	// Vertical: a sink rate to fly, held with pitch. Altitude hold climbs or descends at up to
+	// about 2,000 fpm. The glideslope is captured once the aircraft is within 10 m below to 30 m
+	// above it (normally from below, holding altitude) with the localizer nearly centred, then
+	// followed down to the flare at 15 m, which asks for a sink rate that shrinks with height and
+	// keeps the pitch under 7.5 degrees, clear of a tail strike.
+	const double Tan3 = FMath::Tan(FMath::DegreesToRadians(3.0));
+	const double PathHeight = FMath::Max(0.0, 305.0 - P.Along) * Tan3;
+	if (bApp && !AP.bGlideslope && P.Along < 0 && P.Height > PathHeight - 10.0 && P.Height < PathHeight + 30.0 && FMath::Abs(P.Cross) < 0.05 * -P.Along + 100.0)
+	{
+		AP.bGlideslope = true;
+		UE_LOG(LogAircraft, Display, TEXT("Glideslope captured %.0f m out"), -P.Along);
+	}
+	AP.bFlare = AP.bFlare || (AP.bGlideslope && P.Height < 15.0);
+	const double AltitudeFt = S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084;
+	double SinkCmd;
+	if (AP.bFlare)
+	{
+		SinkCmd = FMath::Max(0.5, 0.25 * P.Height);
+	}
+	else if (AP.bGlideslope)
+	{
+		SinkCmd = FMath::Clamp(GroundSpeed * Tan3 - 0.15 * (PathHeight - P.Height), 0.0, 8.0);
+	}
+	else
+	{
+		SinkCmd = FMath::Clamp(-(AP.AltitudeFt - AltitudeFt) * 0.3048 * 0.1, -10.0, 10.0);
+	}
+	const double SinkErr = SinkRate - SinkCmd;   // positive: sinking too fast
+	PitchHold = FMath::Clamp(PitchHold + (AP.bFlare ? 1.0 : 0.4) * SinkErr * DeltaSeconds, -10.0, AP.bFlare ? 7.5 : 15.0);
+	const double PitchCmd = FMath::Clamp(PitchHold + (AP.bFlare ? 2.0 : 1.0) * SinkErr, -10.0, AP.bFlare ? 7.5 : 15.0);
+	Elevator = FMath::Clamp(-0.12 * (PitchCmd - Pitch) + 0.15 * PitchRate, -1.0, 1.0);
+
+	// Lateral: bank to a heading, or on the approach to a cross-track rate that closes on the
+	// centreline (an intercept of up to about 20 degrees), wings level below 15 m.
+	double RollCmd;
+	if (bApp)
+	{
+		const double CrossRateCmd = FMath::Clamp(-0.08 * P.Cross, -25.0, 25.0);
+		RollCmd = P.Height < 15.0 ? 0.0 : FMath::Clamp(1.5 * (CrossRateCmd - CrossRate), -25.0, 25.0);
+		AP.HeadingDeg = FMath::RoundToDouble(Heading);
+	}
+	else
+	{
+		RollCmd = FMath::Clamp(1.2 * FMath::FindDeltaAngleDegrees(Heading, AP.HeadingDeg), -25.0, 25.0);
+	}
+	Aileron = FMath::Clamp(0.05 * (RollCmd - Roll) - 0.1 * RollRate, -1.0, 1.0);
+	Rudder = FMath::Clamp(-0.1 * YawRate, -1.0, 1.0);
+
+	// Speed on the thrust levers, all off at 6 m in the flare.
+	if (AP.bAutoThrottle)
+	{
+		const double SpeedErr = AP.SpeedKts - S.CalibratedAirSpeedKts;
+		ThrottleHold = FMath::Clamp(ThrottleHold + 0.01 * SpeedErr * DeltaSeconds, 0.0, 1.0);
+		Throttle = AP.bFlare && P.Height < 6.0 ? 0.0 : FMath::Clamp(ThrottleHold + 0.05 * SpeedErr, 0.0, 1.0);
+	}
+}
+
+void AAircraftPawn::UpdateLandingTest(float DeltaSeconds)
+{
+	// The autopilot's approach mode flies it; the test adds reversers and brakes and logs.
+	const FAircraftState& S = FDM->AircraftState;
+	if (TestTime <= DeltaSeconds)
+	{
+		AP.bApproach = true;
+		AP.HeadingDeg = Approach.HeadingDeg;
+		AP.SpeedKts = ApproachSpeedKts;
+		AP.AltitudeFt = S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084;   // held until the glideslope
+		EngageAutopilot();
+	}
+	const FRunwayPosition P = RunwayPosition();
+	MaxCross = bTouchedDown ? FMath::Max(MaxCross, FMath::Abs(P.Cross)) : MaxCross;
+	if (!bTouchedDown && AP.bRollout)
+	{
+		bTouchedDown = true;
+		TouchdownAlong = P.Along;
+		UE_LOG(LogAircraft, Display, TEXT("TOUCHDOWN t=%.1f %.0f m past the threshold, sink %.0f fpm, IAS %.0f kt, %.1f m off the centreline, pitch %.1f"),
+			TestTime, P.Along, -S.AltitudeRateFtps * 60.0, S.CalibratedAirSpeedKts, P.Cross, S.LocalEulerAngles.Pitch);
+	}
+	if (bTouchedDown && bNoseDown)
+	{
+		if (!bReverse && S.GroundSpeedKts > 60.0)
+		{
+			OnReverseToggle();
+		}
+		else if (bReverse && S.GroundSpeedKts <= 60.0)
+		{
+			OnReverseToggle();
+		}
+		Throttle = bReverse ? 0.7 : 0.0;
+		bBrakesHeld = true;
+		if (!AP.bOn)
+		{
+			// The autopilot hands back at 30 kt: keep straight and stop.
+			Rudder = FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(S.LocalEulerAngles.Yaw, Approach.HeadingDeg) - 0.3 * FMath::RadiansToDegrees(S.EulerRates.Z), -1.0, 1.0);
+			Elevator = Aileron = 0;
+		}
+	}
+	if (bTouchedDown && S.GroundSpeedKts < 0.5 && LandedTime == 0)
+	{
+		LandedTime = TestTime;
+		UE_LOG(LogAircraft, Display, TEXT("LANDED t=%.1f stopped %.0f m past the threshold (%.0f m after touchdown, %.0f m of runway left), at most %.1f m off the centreline"),
+			TestTime, P.Along, P.Along - TouchdownAlong, Approach.LengthM - P.Along, MaxCross);
 	}
 	if (TestTime >= NextLog)
 	{
 		UE_LOG(LogAircraft, Display, TEXT("LAND t=%5.1f along=%7.0f cross=%+6.1f height=%6.1f sink=%+5.1f IAS=%5.1f pitch=%+5.1f hold=%+5.1f thr=%.2f AGL=%.0f ft"),
-			TestTime, Along, Cross, Height, SinkRate, S.CalibratedAirSpeedKts, Pitch, PitchHold, Throttle, S.AltitudeAGLFt);
+			TestTime, P.Along, P.Cross, P.Height, -S.AltitudeRateFtps * 0.3048, S.CalibratedAirSpeedKts, S.LocalEulerAngles.Pitch, PitchHold, Throttle, S.AltitudeAGLFt);
 	}
 	LogTest();
 }

@@ -12,6 +12,7 @@
 #include "FlightSimHUD.h"
 #include "GeoData.h"
 #include "GeoReferencingSystem.h"
+#include "JSBSimMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
 #include "OpenTerrainServer.h"
@@ -155,14 +156,47 @@ void AFlightSimGameMode::SetUpWorld()
 
 	SpawnAirport(*Airport);
 
-	// Line the aircraft up 70 m in from the runway end, so all of it is on the pavement.
+	// Line the aircraft up 70 m in from the runway end, so all of it is on the pavement, or with
+	// -Approach=N on a 3 degree glide path N nautical miles out, its main gear (37 m behind the
+	// nose) aimed at the point 305 m past the threshold.
 	if (TActorIterator<AAircraftPawn> It(World); It)
 	{
-		const FVector Nose = AAirportActor::RunwayPoint(*Rwy, End, 70, 0, 0, Geo);
-		const FVector Dir = AAirportActor::RunwayPoint(*Rwy, End, 170, 0, 0, Geo) - Nose;
-		It->SetActorLocationAndRotation(Nose, FRotator(0, FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X)), 0));
-		UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft on %s runway %s (%.6f, %.6f, %.1f m), heading %.1f"), *Airport->Icao,
-			*Start.Ident, Start.Lat, Start.Lon, StartH, Rwy->HeadingDeg() + (End ? 180.0 : 0.0));
+		AAircraftPawn* Pawn = *It;
+		const double HeadingDeg = FMath::Fmod(Rwy->HeadingDeg() + (End ? 180.0 : 0.0) + 360.0, 360.0);
+		const double Thr = Start.DisplacedM;
+		const FVector Threshold = AAirportActor::RunwayPoint(*Rwy, End, Thr, 0, 0, Geo);
+		const FVector Along = (AAirportActor::RunwayPoint(*Rwy, End, Thr + 100, 0, 0, Geo) - Threshold).GetSafeNormal();
+		const FVector Up = (AAirportActor::RunwayPoint(*Rwy, End, Thr, 0, 100, Geo) - Threshold).GetSafeNormal();
+		const FRotator Facing(0, FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X)), 0);
+		Pawn->SetTestRunway(Threshold, Along, Up, HeadingDeg, Rwy->LengthM - Thr);
+		// The georeference keeps JSBSim's ground trace and the terrain server agreeing when the
+		// trace finds nothing yet (over water, or before tiles stream in).
+		TWeakPtr<FOpenTerrainServer> WeakTerrain = Terrain;
+		Pawn->FDM->FallbackGroundHeight = [WeakTerrain](double Lat, double Lon)
+		{
+			const TSharedPtr<FOpenTerrainServer> T = WeakTerrain.Pin();
+			return T ? T->GroundHeightNow(Lat, Lon) : FGeoid::Height(Lat, Lon);
+		};
+
+		double ApproachNm = 0, ApproachKts = 160;
+		FParse::Value(FCommandLine::Get(), TEXT("Approach="), ApproachNm);
+		FParse::Value(FCommandLine::Get(), TEXT("ApproachSpeed="), ApproachKts);
+		if (ApproachNm > 0)
+		{
+			const double D = ApproachNm * 1852.0;
+			const double GearAlong = Thr + 305.0 - D;
+			const FVector Nose = AAirportActor::RunwayPoint(*Rwy, End, GearAlong + 37.1, 0, D * FMath::Tan(FMath::DegreesToRadians(3.0)), Geo);
+			Pawn->SetActorLocationAndRotation(Nose, Facing);
+			Pawn->SetApproachStart(ApproachKts);
+			UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft on a %.1f nm final to %s runway %s at %.0f kt, heading %.1f"),
+				ApproachNm, *Airport->Icao, *Start.Ident, ApproachKts, HeadingDeg);
+		}
+		else
+		{
+			Pawn->SetActorLocationAndRotation(AAirportActor::RunwayPoint(*Rwy, End, 70, 0, 0, Geo), Facing);
+			UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft on %s runway %s (%.6f, %.6f, %.1f m), heading %.1f"), *Airport->Icao,
+				*Start.Ident, Start.Lat, Start.Lon, StartH, HeadingDeg);
+		}
 	}
 
 	GetWorldTimerManager().SetTimer(AirportTimer, this, &AFlightSimGameMode::UpdateAirports, 2.0f, true, 1.0f);

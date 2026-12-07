@@ -155,6 +155,26 @@ the end to check their directions. Add `-FlightTestShots` (without `-NullRHI`) f
 `-Airport=KDEN -Runway=34L` to start somewhere else, or `-FlightTestRTO` for a rejected take-off from 120 kt with full brakes, speedbrake and
 reversers, which logs the stopping distance (about 1,140 m from brake release).
 
+`-Approach=5` starts the aircraft 5 nm out on a 3 degree final instead (`-ApproachSpeed=`, default
+160 kt), with the gear down, flaps 30, and JSBSim's trim setting pitch and thrust for the glide path.
+With `-FlightTest` the landing is flown by a simple autopilot to the point 305 m past the threshold.
+It holds vertical speed with pitch for the glide path, speed with the thrust levers and the
+centreline with bank. At 15 m it flares to a sink rate that shrinks with height, and the thrust
+comes off at 6 m. After touchdown the speedbrake goes up and the nose comes down, then the
+reversers run to 60 kt and the brakes stop the aircraft while the rudder steers the centreline.
+It logs `LAND` once a second and then `TOUCHDOWN` and `LANDED` lines. On 28L at SFO the main
+gear touches down about 360 m past the threshold at roughly 400 fpm and 158 kt, 0.4 m off the
+centreline, and the aircraft stops about 1,270 m later with 1,750 m of runway left.
+
+| Short final over the bay | Crossing the threshold in the flare |
+| --- | --- |
+| ![](docs/screens/ksfo_28L_final.png) | ![](docs/screens/ksfo_28L_flare.png) |
+
+JSBSim measures height with a ground trace. Where the trace hits nothing, such as over water or
+terrain that hasn't streamed in yet, the plugin now asks the game for the ground height. The game
+answers from the terrain server's tiles (sea level plus the geoid where it has none), so the
+radio altitude stays right on a long final over San Francisco Bay.
+
 Without anyone on the rudder the inherited FDM can wander a few degrees off the runway heading above
 120 kt, depending on frame rate. Its ground handling needs tuning.
 

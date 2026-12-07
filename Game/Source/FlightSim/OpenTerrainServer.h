@@ -37,6 +37,12 @@ public:
 	 */
 	double SampleMslBlocking(double Lat, double Lon, double TimeoutS = 15.0);
 
+	/**
+	 * Ellipsoid height of the ground from whatever zoom 12 terrain is in memory, without waiting:
+	 * sea level (the geoid) where none is yet, and the missing tile is fetched for next time.
+	 */
+	double GroundHeightNow(double Lat, double Lon);
+
 	/** Gives a runway its ellipsoid heights, blocking on terrain for ends with no elevation. */
 	void ResolveBlocking(FRunway& Rwy);
 

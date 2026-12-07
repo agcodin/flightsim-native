@@ -300,6 +300,20 @@ double UJSBSimMovementComponent::GetAGLevel(const FVector& StartECEFLocation, FV
     ECEFNormal = ECEFNormalEnd - ECEFContactPoint;
     ECEFNormal.Normalize();
   }
+  else if (FallbackGroundHeight)
+  {
+    // FlightSim patch: nothing to hit (tiles still streaming), so put the ground at the height the
+    // game estimates, below the aircraft along the local vertical.
+    FGeographicCoordinates Here;
+    GeoReferencingSystem->ECEFToGeographic(StartECEFLocation, Here);
+    const double GroundM = FallbackGroundHeight(Here.Latitude, Here.Longitude);
+    HAT = Here.Altitude - GroundM;
+    FVector GroundEngine = StartEngineLocation - HAT * 100.0 * Up;
+    GeoReferencingSystem->EngineToECEF(GroundEngine, ECEFContactPoint);
+    FVector ECEFUpEnd;
+    GeoReferencingSystem->EngineToECEF(GroundEngine + Up * 100.0, ECEFUpEnd);
+    ECEFNormal = (ECEFUpEnd - ECEFContactPoint).GetSafeNormal();
+  }
   else
   {
     ECEFContactPoint = FVector();
@@ -572,6 +586,10 @@ void UJSBSimMovementComponent::PrepareJSBSim()
 
   // Aircraft Speed
   IC->SetVcalibratedKtsIC(InitialCalibratedAirSpeedKts);
+  if (!StartOnGround)
+  {
+    IC->SetFlightPathAngleDegIC(InitialFlightPathAngleDeg);
+  }
 
 
   // Aircraft State

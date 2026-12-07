@@ -133,6 +133,17 @@ public:
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Initial Conditions|Aircraft", meta = (UIMin = "0", UIMax = "600", ClampMin = "0"))
 	double InitialCalibratedAirSpeedKts = 0;
 
+	/** FlightSim patch: flight path angle for an airborne start (negative descends), held by the trim. */
+	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category = "Initial Conditions|Aircraft")
+	double InitialFlightPathAngleDeg = 0;
+
+	/**
+	 * FlightSim patch: ground height (metres above the WGS84 ellipsoid) at a latitude and longitude,
+	 * used when the ground trace hits nothing, as over terrain that hasn't streamed in yet. Unset,
+	 * a miss reads as ground level at the aircraft.
+	 */
+	TFunction<double(double LatDeg, double LonDeg)> FallbackGroundHeight;
+
 
 
 	// Atmosphere Properties 

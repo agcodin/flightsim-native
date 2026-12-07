@@ -899,3 +899,21 @@ void FOpenTerrainServer::PrepareBlocking(FAirport& A, double TimeoutS)
 		UE_LOG(LogOpenTerrain, Warning, TEXT("%s's taxiways are still loading; they will appear on the next pass"), *A.Icao);
 	}
 }
+
+double FOpenTerrainServer::GroundHeightNow(double Lat, double Lon)
+{
+	bool bAll = true;
+	for (uint64 K : TerrariumKeys(12, Lat, Lon, Lat, Lon))
+	{
+		if (!Tiles.Contains(K))
+		{
+			bAll = false;
+			if (!Waiting.Contains(K))
+			{
+				Request(K, [] {});
+			}
+		}
+	}
+	const double Msl = bAll ? FMath::Max(SampleMsl(Tiles, 12, Lat, Lon), 0.0) : 0.0;
+	return Msl + FGeoid::Height(Lat, Lon);
+}

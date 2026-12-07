@@ -58,6 +58,14 @@ public:
 	double GetFlapLeverDeg() const { return FlapDetentsDeg[FlapDetent]; }
 	bool AreReversersDeployed() const { return bReverse; }
 
+	/** Starts on final instead of on the runway: airborne at SpeedKts on a 3 degree path, gear down, flaps 30. Call before BeginPlay. */
+	void SetApproachStart(double SpeedKts);
+	/**
+	 * The runway the aircraft starts on or flies to, for -FlightTest: its threshold (world space, on
+	 * the surface), unit vectors along it and up, its true heading and the length left past the threshold.
+	 */
+	void SetTestRunway(const FVector& Threshold, const FVector& Along, const FVector& Up, double HeadingDeg, double LengthM);
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft")
 	TObjectPtr<UAircraftMeshComponent> Mesh;
 
@@ -120,6 +128,7 @@ private:
 	void UpdateControls(float DeltaSeconds);
 	void UpdateAnimation(float DeltaSeconds);
 	void UpdateFlightTest(float DeltaSeconds);
+	void UpdateLandingTest(float DeltaSeconds);
 	void LogTest();
 	double ReadProperty(const TCHAR* Name);
 
@@ -150,4 +159,16 @@ private:
 	double TestHeading = -1;
 	FVector TestStart = FVector::ZeroVector;
 	double NextShot = 2.0;
+
+	// -Approach: a scripted landing instead. Glide path and localiser by autopilot down to a flare
+	// at 15 m, then speedbrake, reversers, brakes and rudder to a stop on the centreline.
+	bool bApproach = false;
+	double ApproachSpeedKts = 160;
+	FVector RwyThreshold = FVector::ZeroVector, RwyAlong = FVector::ForwardVector, RwyUp = FVector::UpVector;
+	double RwyHeadingDeg = 0, RwyLengthM = 0;
+	bool bHaveRunway = false;
+	double PitchHold = 0, ThrottleHold = 0;
+	double CrossRate = 0, LastCross = 0;
+	bool bTouchedDown = false, bNoseDown = false;
+	double TouchdownAlong = 0, MaxCross = 0, LandedTime = 0;
 };

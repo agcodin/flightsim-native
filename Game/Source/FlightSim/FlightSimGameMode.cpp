@@ -7,6 +7,8 @@
 #include "Cesium3DTileset.h"
 #include "CesiumGeoreference.h"
 #include "CesiumIonServer.h"
+#include "CesiumSunSky.h"
+#include "Components/DirectionalLightComponent.h"
 #include "CesiumUrlTemplateRasterOverlay.h"
 #include "EngineUtils.h"
 #include "FlightSimHUD.h"
@@ -154,6 +156,7 @@ void AFlightSimGameMode::SetUpWorld()
 		UE_LOG(LogFlightSimWorld, Log, TEXT("Cesium ion world"));
 	}
 
+	SetUpTimeOfDay(Start.Lon);
 	SpawnAirport(*Airport);
 
 	// Line the aircraft up 70 m in from the runway end, so all of it is on the pavement, or with
@@ -169,6 +172,7 @@ void AFlightSimGameMode::SetUpWorld()
 		const FVector Up = (AAirportActor::RunwayPoint(*Rwy, End, Thr, 0, 100, Geo) - Threshold).GetSafeNormal();
 		const FRotator Facing(0, FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X)), 0);
 		Pawn->SetTestRunway(Threshold, Along, Up, HeadingDeg, Rwy->LengthM - Thr);
+		Pawn->SetExposureRange(ExposureMin, ExposureMax);
 		// The georeference keeps JSBSim's ground trace and the terrain server agreeing when the
 		// trace finds nothing yet (over water, or before tiles stream in).
 		TWeakPtr<FOpenTerrainServer> WeakTerrain = Terrain;
@@ -230,8 +234,8 @@ void AFlightSimGameMode::SetUpWorld()
 		FPostProcessSettings& PP = Cam->GetCameraComponent()->PostProcessSettings;
 		PP.bOverride_MotionBlurAmount = PP.bOverride_AutoExposureMinBrightness = PP.bOverride_AutoExposureMaxBrightness = true;
 		PP.MotionBlurAmount = 0;
-		PP.AutoExposureMinBrightness = 12.0f;
-		PP.AutoExposureMaxBrightness = 15.0f;
+		PP.AutoExposureMinBrightness = float(ExposureMin);
+		PP.AutoExposureMaxBrightness = float(ExposureMax);
 		FTimerHandle Once;
 		GetWorldTimerManager().SetTimer(Once, FTimerDelegate::CreateWeakLambda(this, [this, Cam]
 		{
@@ -243,11 +247,43 @@ void AFlightSimGameMode::SetUpWorld()
 	}
 }
 
+void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
+{
+	double Hour = -1;
+	FParse::Value(FCommandLine::Get(), TEXT("Time="), Hour);
+	double SunElevation = 45;
+	for (TActorIterator<ACesiumSunSky> It(GetWorld()); It; ++It)
+	{
+		if (Hour >= 0)
+		{
+			// Local solar time: a time zone of one hour per 15 degrees and no daylight saving.
+			It->TimeZone = FMath::RoundToDouble(Lon / 15.0);
+			It->UseDaylightSavingTime = false;
+			It->SolarTime = FMath::Fmod(Hour, 24.0);
+			It->UpdateSun();
+		}
+		if (It->DirectionalLight)
+		{
+			// The light shines along its forward vector; the world's up is +Z at the origin.
+			SunElevation = FMath::RadiansToDegrees(FMath::Asin(-It->DirectionalLight->GetForwardVector().Z));
+		}
+	}
+	// From day to night as the sun goes from 4 degrees above the horizon to 6 below (civil dusk):
+	// the lights dim from a glow that shows in daylight to one that suits the dark, and the
+	// cameras may expose for darkness instead of being held to daylight.
+	const double Night = 1.0 - FMath::SmoothStep(-6.0, 4.0, SunElevation);
+	LightBrightness = FMath::Lerp(400.0, 2.5, Night);
+	ExposureMin = FMath::Lerp(12.0, -1.0, Night);
+	ExposureMax = FMath::Lerp(15.0, 1.0, Night);
+	UE_LOG(LogFlightSimWorld, Log, TEXT("Sun %.1f degrees up; lights at %.0f, exposure EV %.1f to %.1f"), SunElevation, LightBrightness, ExposureMin, ExposureMax);
+}
+
 AAirportActor* AFlightSimGameMode::SpawnAirport(const FAirport& Airport)
 {
 	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
 	AAirportActor* A = GetWorld()->SpawnActor<AAirportActor>();
 	A->Build(Airport, Geo);
+	A->SetLightBrightness(LightBrightness);
 	// Cesium ion's terrain isn't flattened under our runways, so there they only give collision.
 	A->SetActorHiddenInGame(!bOpenWorld);
 	Airports.Add(Airport.Icao, A);

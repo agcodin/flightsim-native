@@ -64,6 +64,8 @@ public:
 	 * The runway the aircraft starts on or flies to, for -FlightTest: its threshold (world space, on
 	 * the surface), unit vectors along it and up, its true heading and the length left past the threshold.
 	 */
+	/** Auto exposure limits (EV100) for both cameras: held to daylight by day, opened up at night. */
+	void SetExposureRange(double MinEV, double MaxEV);
 	void SetTestRunway(const FVector& Threshold, const FVector& Along, const FVector& Up, double HeadingDeg, double LengthM);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft")

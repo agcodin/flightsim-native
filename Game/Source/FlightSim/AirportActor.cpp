@@ -1,6 +1,13 @@
 #include "AirportActor.h"
 
 #include "CesiumGeoreference.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
+#include "UObject/ConstructorHelpers.h"
 #include "GeoData.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
@@ -285,6 +292,68 @@ AAirportActor::AAirportActor()
 	Buildings = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Buildings"));
 	Buildings->SetupAttachment(Mesh);
 	Buildings->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	PrimaryActorTick.bCanEverTick = true;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	for (const TCHAR* Name : { TEXT("WhiteLights"), TEXT("GreenLights"), TEXT("RedLights") })
+	{
+		UInstancedStaticMeshComponent* L = CreateDefaultSubobject<UInstancedStaticMeshComponent>(Name);
+		L->SetupAttachment(Mesh);
+		L->SetStaticMesh(Sphere.Object);
+		L->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		L->SetCastShadow(false);
+		Lights.Add(L);
+	}
+}
+
+void AAirportActor::SetLightBrightness(double Brightness)
+{
+	LightBrightness = Brightness;
+	for (UMaterialInstanceDynamic* Glow : LightMaterials)
+	{
+		Glow->SetScalarParameterValue(TEXT("Brightness"), float(Brightness));
+	}
+}
+
+void AAirportActor::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (!PC || !PC->PlayerCameraManager || Papis.IsEmpty())
+	{
+		return;
+	}
+	const FVector Eye = PC->PlayerCameraManager->GetCameraLocation() - GetActorLocation();
+	bool bChanged = false;
+	for (FPapi& P : Papis)
+	{
+		const FVector To = Eye - P.Pos;
+		const bool bWhite = FMath::RadiansToDegrees(FMath::Asin(FVector::DotProduct(To.GetSafeNormal(), P.Up))) > P.AngleDeg;
+		if (bWhite != P.bWhite)
+		{
+			bChanged = true;
+			P.bWhite = bWhite;
+			const FTransform On(FQuat::Identity, P.Pos, FVector(0.5)), Off(FQuat::Identity, P.Pos, FVector(0.0));
+			Lights[White]->UpdateInstanceTransform(P.WhiteIndex, bWhite ? On : Off, false, true);
+			Lights[Red]->UpdateInstanceTransform(P.RedIndex, bWhite ? Off : On, false, true);
+		}
+	}
+	// For flight tests: the PAPI nearest the camera, read from the inside box out.
+	static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("FlightTest"));
+	if (bLog && bChanged)
+	{
+		int32 Nearest = 0;
+		for (int32 K = 4; K < Papis.Num(); K += 4)
+		{
+			Nearest = FVector::DistSquared(Papis[K].Pos, Eye) < FVector::DistSquared(Papis[Nearest].Pos, Eye) ? K : Nearest;
+		}
+		FString Boxes;
+		for (int32 K = Nearest; K < Nearest + 4; ++K)
+		{
+			Boxes += Papis[K].bWhite ? TEXT("W") : TEXT("R");
+		}
+		UE_LOG(LogTemp, Log, TEXT("PAPI %s %s, %.0f m away"), *Icao, *Boxes, FVector::Dist(Papis[Nearest].Pos, Eye) / 100.0);
+	}
 }
 
 FVector AAirportActor::RunwayPoint(const FRunway& Rwy, int32 End, double Along, double Across, double Up, const ACesiumGeoreference* Geo)
@@ -440,6 +509,71 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 
+	// Lights. Sizes are sphere diameters in metres; in-pavement lights sit just above the paint.
+	for (UInstancedStaticMeshComponent* L : Lights)
+	{
+		L->ClearInstances();
+	}
+	Papis.Reset();
+	auto Light = [&](ELight Colour, const FVector& At, double Size)
+	{
+		return Lights[Colour]->AddInstance(FTransform(FQuat::Identity, At, FVector(Size)), /*bWorldSpace=*/false);
+	};
+	for (const FRunway& R : Airport.Runways)
+	{
+		const FRunwayFrame F(R, Geo);
+		const double L = F.Length, HW = R.WidthM / 2;
+		const bool bBig = R.WidthM >= 45;
+		// Edge lights every 60 m, 1.5 m outside the pavement, and centreline lights every 15 m on
+		// the wide runways airliners use.
+		for (double T = 0; T <= L; T += 60.0)
+		{
+			Light(White, F.At(T, -HW - 1.5, 0.4) - Centre, 0.35);
+			Light(White, F.At(T, HW + 1.5, 0.4) - Centre, 0.35);
+		}
+		for (double T = 15.0; bBig && T < L; T += 15.0)
+		{
+			Light(White, F.At(T, 0.6, 0.06) - Centre, 0.22);
+		}
+		for (int32 E = 0; E < 2; ++E)
+		{
+			// In each end's own frame: T from that end, D to the right of a pilot landing there.
+			auto At = [&](double T, double D, double Z) { return (E == 0 ? F.At(T, D, Z) : F.At(L - T, -D, Z)) - Centre; };
+			const double Thr = R.Ends[E].DisplacedM;
+			// A green threshold bar across the runway.
+			for (double D = -HW; D <= HW + 0.01; D += 3.0)
+			{
+				Light(Green, At(Thr - 1.0, D, 0.3), 0.35);
+			}
+			// An approach light system on the long, wide runways: a bar of five every 30 m out to
+			// 720 m, with a 30 m crossbar at 300 m, on stands 1 m up.
+			if (bBig && L >= 2400)
+			{
+				for (double Out = 60.0; Out <= 720.0; Out += 30.0)
+				{
+					for (double D = -2.0; D <= 2.01; D += 1.0)
+					{
+						Light(White, At(Thr - Out, D, 1.0), 0.4);
+					}
+				}
+				for (double D = -15.0; D <= 15.01; D += 1.5)
+				{
+					Light(White, At(Thr - 300.0, D, 1.0), 0.4);
+				}
+			}
+			// PAPI: four boxes left of the runway 300 m past the threshold, showing white above
+			// 3.5, 3.17, 2.83 and 2.5 degrees from the inner one out, so two white and two red is
+			// on a 3 degree glide path.
+			const double Angles[] = { 3.5, 3.1667, 2.8333, 2.5 };
+			for (int32 K = 0; K < 4; ++K)
+			{
+				const FVector Pos = At(Thr + 300.0, -HW - 15.0 - 9.0 * K, 0.8);
+				FPapi P{ Pos, F.Up, Angles[K], Light(White, Pos, 0.0), Light(Red, Pos, 0.5), false };
+				Papis.Add(P);
+			}
+		}
+	}
+
 	// Taxiways and aprons from OpenStreetMap, on the airport's surface height.
 	FMeshBuilder Taxi, TaxiMarks;
 	const FVector Up = Geo->ComputeEastSouthUpToUnrealTransformation(Centre).TransformVector(FVector::UpVector).GetSafeNormal();
@@ -476,10 +610,17 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			continue;
 		}
 		const double HW = Pv.WidthM / 2;
+		double Carry = 0;  // metres to the next green centreline light, every 30 m along the way
 		for (int32 K = 0; K + 1 < P.Num(); ++K)
 		{
 			Surface.Band(P[K], P[K + 1], HW, -0.08, TaxiAsphalt);
 			Lines.Band(P[K], P[K + 1], 0.15, -0.04, Yellow);
+			const double Len = FVector2D::Distance(P[K], P[K + 1]);
+			for (; Carry < Len; Carry += 30.0)
+			{
+				Light(Green, World(FMath::Lerp(P[K], P[K + 1], Carry / Len), 0.0), 0.2);
+			}
+			Carry -= Len;
 		}
 		for (const FVector2D& Node : P)
 		{
@@ -546,8 +687,28 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 		Buildings->SetMaterial(0, Mat);
 	}
+	if (LightMaterials.IsEmpty())
+	{
+		if (UMaterialInterface* LightMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_AirportLight.M_AirportLight")))
+		{
+			// Linear colours: warm white, aviation green and red.
+			const FLinearColor Colours[] = { FLinearColor(1.0f, 0.8f, 0.55f), FLinearColor(0.05f, 1.0f, 0.3f), FLinearColor(1.0f, 0.04f, 0.02f) };
+			for (int32 C = 0; C < NumColours; ++C)
+			{
+				UMaterialInstanceDynamic* Glow = UMaterialInstanceDynamic::Create(LightMat, this);
+				Glow->SetVectorParameterValue(TEXT("Colour"), Colours[C]);
+				Glow->SetScalarParameterValue(TEXT("Brightness"), float(LightBrightness));
+				Lights[C]->SetMaterial(0, Glow);
+				LightMaterials.Add(Glow);
+			}
+		}
+	}
 	if (NumBuildings)
 	{
 		UE_LOG(LogTemp, Log, TEXT("%s: %d buildings, %d triangles"), *Icao, NumBuildings, Built.I.Num() / 3);
+	}
+	{
+		UE_LOG(LogTemp, Log, TEXT("%s: %d white, %d green and %d red lights, %d PAPI boxes"), *Icao, Lights[White]->GetInstanceCount(),
+			Lights[Green]->GetInstanceCount(), Lights[Red]->GetInstanceCount(), Papis.Num());
 	}
 }

@@ -6,6 +6,8 @@
 
 class ACesiumGeoreference;
 class UProceduralMeshComponent;
+class UInstancedStaticMeshComponent;
+class UMaterialInstanceDynamic;
 struct FAirport;
 struct FRunway;
 
@@ -37,7 +39,35 @@ public:
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UProceduralMeshComponent> Buildings;
 
+	/**
+	 * Runway, approach and taxiway lights, one instanced sphere each: white, green and red.
+	 * The material (M_AirportLight) grows them with distance so they stay visible from afar.
+	 */
+	UPROPERTY(VisibleAnywhere)
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> Lights;
+
+	/** How strongly the lights glow: high by day, low at night (set by the game mode). */
+	void SetLightBrightness(double Brightness);
+
+	/** Turns each PAPI light red or white for the camera's angle above it. */
+	virtual void Tick(float DeltaSeconds) override;
+
 	FString Icao;
 	/** False if OpenStreetMap hadn't answered yet, so the game mode builds it again once it has. */
 	bool bBuiltWithOsm = false;
+
+private:
+	enum ELight : int32 { White, Green, Red, NumColours };
+	/** One PAPI box: white above its angle, red below. Both instances exist; one is shrunk to nothing. */
+	struct FPapi
+	{
+		FVector Pos, Up;
+		double AngleDeg;
+		int32 WhiteIndex, RedIndex;
+		bool bWhite;
+	};
+	TArray<FPapi> Papis;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> LightMaterials;
+	double LightBrightness = 30;
 };

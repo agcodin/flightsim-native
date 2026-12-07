@@ -207,6 +207,15 @@ void AAircraftPawn::SetApproachStart(double SpeedKts)
 	FDM->bStartWithGearDown = true;
 }
 
+void AAircraftPawn::SetExposureRange(double MinEV, double MaxEV)
+{
+	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get() })
+	{
+		Camera->PostProcessSettings.AutoExposureMinBrightness = float(MinEV);
+		Camera->PostProcessSettings.AutoExposureMaxBrightness = float(MaxEV);
+	}
+}
+
 void AAircraftPawn::SetTestRunway(const FVector& Threshold, const FVector& Along, const FVector& Up, double HeadingDeg, double LengthM)
 {
 	RwyThreshold = Threshold;

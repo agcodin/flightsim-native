@@ -263,7 +263,7 @@ Unreal compiles plugins that live in a project, and one Cesium editor file fails
 `Game/Scripts/make_ksfo_level.py` builds `/Game/Maps/KSFO` (the startup map): a Cesium
 georeference on the threshold of runway 28L at San Francisco, Epic's georeference at the same
 origin, a sun and sky, Cesium World Terrain, Google Photorealistic 3D Tiles and the 777. Run the
-aircraft import and `Game/Scripts/make_materials.py` (the runways' vertex colour material) first.
+aircraft import and `Game/Scripts/make_materials.py` (the runways' vertex colour material and the airport light material) first.
 The two tilesets stream from Cesium ion, which needs an access token. Without one the game uses the
 open world above. To use ion, open the Cesium panel in the editor and press Connect, or paste a
 token in Project Settings > Plugins > Cesium.

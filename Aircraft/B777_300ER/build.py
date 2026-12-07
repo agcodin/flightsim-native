@@ -768,9 +768,30 @@ def build_animations(K):
             'NoseGear': rigid((0, 1, 0), 105 * leg, head('NoseGear')),
         })
 
+    # Flight controls: frame = (deflection + 30) / 60 x 100, so frame 50 is neutral. A positive
+    # deflection puts the trailing edge down (ailerons, elevator) or to the right (rudder).
+    defl = lambda p: 60 * p - 30
+    def aileron(side):
+        def pose(p):
+            T = rigid(axis('Aileron_R'), defl(p), head('Aileron_R'))
+            return {'Aileron_R': T} if side > 0 else {'Aileron_L': mirror(T)}
+        return pose
+    def elevator(p):
+        return both({'Elevator_R': rigid(axis('Elevator_R'), defl(p), head('Elevator_R'))})
+    def rudder(p):
+        return {'Rudder': rigid(axis('Rudder'), defl(p), head('Rudder'))}
+    def fans(p):
+        """One fan revolution over the clip, for the game to loop with N1."""
+        return {n: rigid(axis(n), 360 * p, head(n)) for n in ('Fan_R', 'Fan_L')}
+
     K.action('Flaps', flaps)
     K.action('Spoilers', spoilers, samples=4)
     K.action('Gear', gear)
+    K.action('AileronL', aileron(-1), samples=4)
+    K.action('AileronR', aileron(1), samples=4)
+    K.action('Elevator', elevator, samples=4)
+    K.action('Rudder', rudder, samples=4)
+    K.action('Fans', fans, samples=24)
 
 
 # ====================================================================== build

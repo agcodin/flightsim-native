@@ -1,0 +1,465 @@
+#include "AircraftPawn.h"
+
+#include "Animation/AnimSequence.h"
+#include "Camera/CameraComponent.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "Engine/Engine.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/SkeletalMesh.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "InputModifiers.h"
+#include "JSBSimMovementComponent.h"
+#include "Misc/CommandLine.h"
+#include "Misc/PackageName.h"
+#include "UnrealClient.h"
+#include "UObject/ConstructorHelpers.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogAircraft, Log, All);
+
+void UAircraftMeshComponent::SetLocalBoneTransform(int32 BoneIndex, const FTransform& Transform)
+{
+	if (BoneSpaceTransforms.IsValidIndex(BoneIndex))
+	{
+		BoneSpaceTransforms[BoneIndex] = Transform;
+		MarkRefreshTransformDirty();
+	}
+}
+
+bool FPositionClip::Build(const UAnimSequence* Sequence, const USkeletalMesh* Mesh)
+{
+	Bones.Reset();
+	Samples.Reset();
+	if (!Sequence || !Mesh || !Sequence->GetSkeleton())
+	{
+		return false;
+	}
+	const FReferenceSkeleton& MeshRef = Mesh->GetRefSkeleton();
+	const FReferenceSkeleton& SkelRef = Sequence->GetSkeleton()->GetReferenceSkeleton();
+	const double Length = Sequence->GetPlayLength();
+	for (int32 Bone = 0; Bone < MeshRef.GetNum(); ++Bone)
+	{
+		const int32 SkelBone = SkelRef.FindBoneIndex(MeshRef.GetBoneName(Bone));
+		if (SkelBone == INDEX_NONE)
+		{
+			continue;
+		}
+		// The importer bakes every bone into every clip; keep only the bones this one moves.
+		const FTransform& Rest = MeshRef.GetRefBonePose()[Bone];
+		TArray<FTransform> S;
+		S.SetNum(NumSamples);
+		bool bMoves = false;
+		for (int32 i = 0; i < NumSamples; ++i)
+		{
+			const FAnimExtractContext Context(Length * i / (NumSamples - 1));
+			Sequence->GetBoneTransform(S[i], FSkeletonPoseBoneIndex(SkelBone), Context, false);
+			bMoves |= S[i].GetRotation().AngularDistance(Rest.GetRotation()) > FMath::DegreesToRadians(0.05)
+				|| FVector::Dist(S[i].GetTranslation(), Rest.GetTranslation()) > 0.05;
+		}
+		if (bMoves)
+		{
+			Bones.Add(Bone);
+			Samples.Add(MoveTemp(S));
+		}
+	}
+	return Bones.Num() > 0;
+}
+
+void FPositionClip::Apply(UAircraftMeshComponent* Mesh, double P) const
+{
+	const double X = FMath::Clamp(P, 0.0, 1.0) * (NumSamples - 1);
+	const int32 I = FMath::Min(int32(X), NumSamples - 2);
+	const float Alpha = float(X - I);
+	for (int32 k = 0; k < Bones.Num(); ++k)
+	{
+		FTransform T;
+		T.Blend(Samples[k][I], Samples[k][I + 1], Alpha);
+		Mesh->SetLocalBoneTransform(Bones[k], T);
+	}
+}
+
+AAircraftPawn::AAircraftPawn()
+{
+	PrimaryActorTick.bCanEverTick = true;
+
+	Mesh = CreateDefaultSubobject<UAircraftMeshComponent>(TEXT("Mesh"));
+	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RootComponent = Mesh;
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> MeshAsset(TEXT("/Game/Aircraft/B777_300ER/B777_300ER.B777_300ER"));
+	if (MeshAsset.Succeeded())
+	{
+		Mesh->SetSkinnedAssetAndUpdate(MeshAsset.Object);
+	}
+
+	// The mesh has its nose tip at the origin, +X forward and z 0 on the ground. JSBSim's structural
+	// frame puts x aft and z up from its own origin: this offset puts the FDM's main gear contact
+	// (x 275.6 in, z -226 in) under our main gear axles (37.11 m aft of the nose), with the tyres on
+	// the ground once the struts settle (checked with -FlightTest).
+	FDM = CreateDefaultSubobject<UJSBSimMovementComponent>(TEXT("FDM"));
+	FDM->AircraftModel = TEXT("777-300ER");
+	FDM->StructuralFrameOrigin = FVector(-3011.0, 0.0, 574.0);
+	FDM->DrawDebug = false;
+
+	ChaseArm = CreateDefaultSubobject<USpringArmComponent>(TEXT("ChaseArm"));
+	ChaseArm->SetupAttachment(Mesh);
+	ChaseArm->SetRelativeLocation(FVector(-3500.0, 0.0, 700.0));
+	ChaseArm->TargetArmLength = 9000.0f;
+	ChaseArm->bDoCollisionTest = false;
+	ChaseArm->bInheritRoll = false;
+	ChaseArm->bEnableCameraLag = true;
+	ChaseArm->CameraLagSpeed = 10.0f;
+	ChaseArm->CameraLagMaxDistance = 3000.0f;
+	ChaseArm->bEnableCameraRotationLag = true;
+	ChaseArm->CameraRotationLagSpeed = 4.0f;
+
+	ChaseCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("ChaseCamera"));
+	ChaseCamera->SetupAttachment(ChaseArm, USpringArmComponent::SocketName);
+
+	// Captain's eye point, roughly: 4.2 m aft of the nose, 0.55 m left of centre, 6.2 m up.
+	NoseCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("NoseCamera"));
+	NoseCamera->SetupAttachment(Mesh);
+	NoseCamera->SetRelativeLocation(FVector(-420.0, -55.0, 620.0));
+	NoseCamera->SetFieldOfView(70.0f);
+	NoseCamera->SetAutoActivate(false);
+}
+
+void AAircraftPawn::BeginPlay()
+{
+	// A pawn placed from code never ran the editor's property-change hook, which is what fills the
+	// gear, tank and engine tables from the model. Fill them before the component starts JSBSim.
+	if (FDM->Gears.Num() == 0)
+	{
+		FDM->LoadAircraft(true);
+	}
+	bFlightTest = FParse::Param(FCommandLine::Get(), TEXT("FlightTest"));
+	FParse::Value(FCommandLine::Get(), TEXT("FlightTestSeconds="), TestDuration);
+	bTestShots = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestShots"));
+
+	Super::BeginPlay();
+
+	// Pose the mesh after JSBSim has moved the aircraft this frame.
+	AddTickPrerequisiteComponent(FDM);
+
+	const USkeletalMesh* SkelMesh = Cast<USkeletalMesh>(Mesh->GetSkinnedAsset());
+	if (!SkelMesh)
+	{
+		UE_LOG(LogAircraft, Error, TEXT("No mesh: import the aircraft first (see README)"));
+		return;
+	}
+	const FString Folder = FPackageName::GetLongPackagePath(SkelMesh->GetPackage()->GetName());
+	for (const TCHAR* Role : {TEXT("Flaps"), TEXT("Spoilers"), TEXT("Gear"), TEXT("AileronL"), TEXT("AileronR"),
+	                          TEXT("Elevator"), TEXT("Rudder"), TEXT("Fans")})
+	{
+		if (!Clips.Contains(Role))
+		{
+			const FString Path = FString::Printf(TEXT("%s/AS_%s.AS_%s"), *Folder, Role, Role);
+			Clips.Add(Role, LoadObject<UAnimSequence>(nullptr, *Path));
+		}
+		FPositionClip Clip;
+		if (Clip.Build(Clips[Role], SkelMesh))
+		{
+			FString Names;
+			for (int32 B : Clip.Bones)
+			{
+				Names += SkelMesh->GetRefSkeleton().GetBoneName(B).ToString() + TEXT(" ");
+			}
+			UE_LOG(LogAircraft, Log, TEXT("Clip %s moves %d bones: %s"), Role, Clip.Bones.Num(), *Names);
+			Sampled.Add(Role, MoveTemp(Clip));
+		}
+		else
+		{
+			UE_LOG(LogAircraft, Warning, TEXT("Clip %s missing or moves nothing"), Role);
+		}
+	}
+	FlapDetent = 0;
+	Throttle = 0;
+}
+
+void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+	Super::SetupPlayerInputComponent(PlayerInputComponent);
+	BuildInput();
+	UEnhancedInputComponent* Input = Cast<UEnhancedInputComponent>(PlayerInputComponent);
+	if (!Input)
+	{
+		UE_LOG(LogAircraft, Error, TEXT("Enhanced Input is not the project's input component class"));
+		return;
+	}
+	auto Axis = [&](FName Name, void (AAircraftPawn::*Handler)(const FInputActionValue&))
+	{
+		Input->BindAction(Actions[Name], ETriggerEvent::Triggered, this, Handler);
+		Input->BindAction(Actions[Name], ETriggerEvent::Completed, this, Handler);
+	};
+	Axis("Pitch", &AAircraftPawn::OnPitch);
+	Axis("Roll", &AAircraftPawn::OnRoll);
+	Axis("Yaw", &AAircraftPawn::OnYaw);
+	Axis("Throttle", &AAircraftPawn::OnThrottle);
+	Axis("Brakes", &AAircraftPawn::OnBrakes);
+	Input->BindAction(Actions["Look"], ETriggerEvent::Triggered, this, &AAircraftPawn::OnLook);
+	Input->BindAction(Actions["Zoom"], ETriggerEvent::Triggered, this, &AAircraftPawn::OnZoom);
+	Input->BindAction(Actions["FlapsDown"], ETriggerEvent::Started, this, &AAircraftPawn::OnFlapsDown);
+	Input->BindAction(Actions["FlapsUp"], ETriggerEvent::Started, this, &AAircraftPawn::OnFlapsUp);
+	Input->BindAction(Actions["Gear"], ETriggerEvent::Started, this, &AAircraftPawn::OnGearToggle);
+	Input->BindAction(Actions["Speedbrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnSpeedbrakeToggle);
+	Input->BindAction(Actions["ParkingBrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnParkingBrakeToggle);
+	Input->BindAction(Actions["Camera"], ETriggerEvent::Started, this, &AAircraftPawn::OnCameraToggle);
+}
+
+void AAircraftPawn::BuildInput()
+{
+	InputContext = NewObject<UInputMappingContext>(this, TEXT("AircraftControls"));
+	auto Action = [&](FName Name, EInputActionValueType Type)
+	{
+		UInputAction* A = NewObject<UInputAction>(this, Name);
+		A->ValueType = Type;
+		Actions.Add(Name, A);
+		return A;
+	};
+	auto Map = [&](UInputAction* A, const FKey& Key, bool bNegate = false)
+	{
+		FEnhancedActionKeyMapping& M = InputContext->MapKey(A, Key);
+		if (bNegate)
+		{
+			M.Modifiers.Add(NewObject<UInputModifierNegate>(InputContext));
+		}
+	};
+	using EV = EInputActionValueType;
+	// Pitch: positive pulls the nose up (S, down arrow, stick back).
+	UInputAction* Pitch = Action("Pitch", EV::Axis1D);
+	Map(Pitch, EKeys::S); Map(Pitch, EKeys::Down); Map(Pitch, EKeys::W, true); Map(Pitch, EKeys::Up, true);
+	Map(Pitch, EKeys::Gamepad_LeftY, true);
+	UInputAction* Roll = Action("Roll", EV::Axis1D);
+	Map(Roll, EKeys::D); Map(Roll, EKeys::Right); Map(Roll, EKeys::A, true); Map(Roll, EKeys::Left, true);
+	Map(Roll, EKeys::Gamepad_LeftX);
+	UInputAction* Yaw = Action("Yaw", EV::Axis1D);
+	Map(Yaw, EKeys::E); Map(Yaw, EKeys::Q, true);
+	Map(Yaw, EKeys::Gamepad_RightShoulder); Map(Yaw, EKeys::Gamepad_LeftShoulder, true);
+	UInputAction* Thr = Action("Throttle", EV::Axis1D);
+	Map(Thr, EKeys::R); Map(Thr, EKeys::PageUp); Map(Thr, EKeys::F, true); Map(Thr, EKeys::PageDown, true);
+	Map(Thr, EKeys::Gamepad_RightTriggerAxis); Map(Thr, EKeys::Gamepad_LeftTriggerAxis, true);
+	Map(Action("Brakes", EV::Boolean), EKeys::B);
+	Map(Action("ParkingBrake", EV::Boolean), EKeys::P);
+	Map(Action("Gear", EV::Boolean), EKeys::G);
+	UInputAction* FlapsDown = Action("FlapsDown", EV::Boolean);
+	Map(FlapsDown, EKeys::RightBracket); Map(FlapsDown, EKeys::F7);
+	UInputAction* FlapsUp = Action("FlapsUp", EV::Boolean);
+	Map(FlapsUp, EKeys::LeftBracket); Map(FlapsUp, EKeys::F6);
+	Map(Action("Speedbrake", EV::Boolean), EKeys::Slash);
+	Map(Action("Camera", EV::Boolean), EKeys::V);
+	UInputAction* Look = Action("Look", EV::Axis2D);
+	Map(Look, EKeys::Mouse2D); Map(Look, EKeys::Gamepad_Right2D);
+	Map(Action("Zoom", EV::Axis1D), EKeys::MouseWheelAxis);
+
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		if (UEnhancedInputLocalPlayerSubsystem* Sub = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer()))
+		{
+			Sub->AddMappingContext(InputContext, 0);
+		}
+	}
+}
+
+void AAircraftPawn::OnLook(const FInputActionValue& V)
+{
+	const FVector2D D = V.Get<FVector2D>();
+	LookYaw = FMath::Fmod(LookYaw + D.X * 1.5, 360.0);
+	LookPitch = FMath::Clamp(LookPitch + D.Y * 1.5, -80.0, 60.0);
+}
+
+void AAircraftPawn::OnZoom(const FInputActionValue& V)
+{
+	ChaseArm->TargetArmLength = FMath::Clamp(ChaseArm->TargetArmLength * (1.0f - 0.1f * V.Get<float>()), 2500.0f, 40000.0f);
+}
+
+void AAircraftPawn::OnFlapsDown() { FlapDetent = FMath::Min(FlapDetent + 1, FlapDetentsDeg.Num() - 1); }
+void AAircraftPawn::OnFlapsUp() { FlapDetent = FMath::Max(FlapDetent - 1, 0); }
+
+void AAircraftPawn::OnGearToggle()
+{
+	const bool bDown = FDM->Commands.GearDown > 0.5;
+	// The gear lever stays down while any gear carries weight.
+	const bool bOnGround = FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel; });
+	if (bDown && bOnGround)
+	{
+		return;
+	}
+	FDM->Commands.GearDown = bDown ? 0.0 : 1.0;
+}
+
+void AAircraftPawn::OnSpeedbrakeToggle() { FDM->Commands.SpeedBrake = FDM->Commands.SpeedBrake > 0.5 ? 0.0 : 1.0; }
+void AAircraftPawn::OnParkingBrakeToggle() { FDM->Commands.ParkingBrake = FDM->Commands.ParkingBrake > 0.5 ? 0.0 : 1.0; }
+
+void AAircraftPawn::OnCameraToggle()
+{
+	const bool bNose = !NoseCamera->IsActive();
+	NoseCamera->SetActive(bNose);
+	ChaseCamera->SetActive(!bNose);
+}
+
+double AAircraftPawn::ReadProperty(const TCHAR* Name)
+{
+	FString Out;
+	FDM->CommandConsole(Name, FString(), Out);
+	return FCString::Atod(*Out);
+}
+
+void AAircraftPawn::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bFlightTest)
+	{
+		UpdateFlightTest(DeltaSeconds);
+	}
+	UpdateControls(DeltaSeconds);
+	UpdateAnimation(DeltaSeconds);
+	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
+	ShowStatus();
+}
+
+void AAircraftPawn::UpdateControls(float DeltaSeconds)
+{
+	if (!bFlightTest)
+	{
+		// Keys give -1, 0 or 1; slew toward them so the surfaces move like a held stick, not a switch.
+		Elevator = FMath::FInterpConstantTo(Elevator, -PitchInput, DeltaSeconds, 1.5);
+		Aileron = FMath::FInterpConstantTo(Aileron, RollInput, DeltaSeconds, 2.0);
+		Rudder = FMath::FInterpConstantTo(Rudder, YawInput, DeltaSeconds, 1.5);
+		Throttle = FMath::Clamp(Throttle + ThrottleInput * 0.4 * DeltaSeconds, 0.0, 1.0);
+	}
+	FFlightControlCommands& C = FDM->Commands;
+	C.Elevator = Elevator;
+	C.Aileron = Aileron;
+	C.Rudder = Rudder;
+	C.Flap = FlapDetentsDeg[FlapDetent] / FlapDetentsDeg.Last();
+	const double Brake = bBrakesHeld ? 1.0 : 0.0;
+	C.LeftBrake = C.RightBrake = C.CenterBrake = Brake;
+	for (FEngineCommand& E : FDM->EngineCommands)
+	{
+		E.Throttle = Throttle;
+	}
+}
+
+void AAircraftPawn::UpdateAnimation(float DeltaSeconds)
+{
+	const FAircraftState& S = FDM->AircraftState;
+	auto Play = [&](FName Role, double P)
+	{
+		if (const FPositionClip* Clip = Sampled.Find(Role))
+		{
+			Clip->Apply(Mesh, P);
+		}
+	};
+	// Deflection clips run -30..+30 degrees with the trailing edge down (or right, for the rudder)
+	// positive. JSBSim gives one aileron angle, positive for a right roll: left down, right up.
+	const double D = ClipDeflectionDeg;
+	auto Defl = [D](double Deg) { return (Deg + D) / (2 * D); };
+	Play("AileronL", Defl(S.LeftAileronPosition));
+	Play("AileronR", Defl(-S.RightAileronPosition));
+	Play("Elevator", Defl(S.ElevatorPosition));
+	Play("Rudder", Defl(S.RudderPosition));
+	Play("Flaps", S.FlapPosition / ClipFlapDeg);
+	Play("Spoilers", ReadProperty(TEXT("fcs/speedbrake-pos-norm")));
+	double GearDown = 0;
+	for (const FGear& G : FDM->Gears)
+	{
+		GearDown += G.NormalizedPosition / FMath::Max(1, FDM->Gears.Num());
+	}
+	Play("Gear", 1.0 - GearDown);
+	// Both fans share one clip, so they turn together at the average N1.
+	double N1 = 0;
+	for (const FEngineState& E : FDM->EngineStates)
+	{
+		N1 += E.N1 / FMath::Max(1, FDM->EngineStates.Num());
+	}
+	FanPhase = FMath::Fmod(FanPhase + N1 / 100.0 * FanRpmAtFullN1 / 60.0 * DeltaSeconds, 1.0);
+	Play("Fans", FanPhase);
+	Mesh->RefreshBoneTransforms();
+}
+
+void AAircraftPawn::ShowStatus()
+{
+	if (!GEngine)
+	{
+		return;
+	}
+	const FAircraftState& S = FDM->AircraftState;
+	double N1[2] = {0, 0};
+	for (int32 i = 0; i < FMath::Min(2, FDM->EngineStates.Num()); ++i)
+	{
+		N1[i] = FDM->EngineStates[i].N1;
+	}
+	const double Gear = FDM->Gears.Num() ? FDM->Gears[0].NormalizedPosition : 1.0;
+	const TCHAR* GearText = Gear > 0.99 ? TEXT("DOWN") : Gear < 0.01 ? TEXT("UP") : TEXT("TRANSIT");
+	const FString Text = FString::Printf(
+		TEXT("IAS %3.0f kt   GS %3.0f kt   ALT %5.0f ft   VS %+5.0f fpm   HDG %03.0f   PITCH %+4.1f   ROLL %+5.1f\n")
+		TEXT("THR %3.0f%%   N1 %4.1f / %4.1f   FLAPS %.0f   GEAR %s   SPD BRK %s   PARK BRK %s"),
+		S.CalibratedAirSpeedKts, S.GroundSpeedKts, S.AltitudeASLFt - GeoidHeightM * METER_TO_FEET, S.AltitudeRateFtps * 60.0,
+		FMath::Fmod(S.LocalEulerAngles.Yaw + 360.0, 360.0), S.LocalEulerAngles.Pitch, S.LocalEulerAngles.Roll,
+		Throttle * 100.0, N1[0], N1[1], FlapDetentsDeg[FlapDetent], GearText,
+		FDM->Commands.SpeedBrake > 0.5 ? TEXT("UP") : TEXT("DOWN"), FDM->Commands.ParkingBrake > 0.5 ? TEXT("SET") : TEXT("OFF"));
+	GEngine->AddOnScreenDebugMessage(int32(GetUniqueID()), 0.0f, FColor::White, Text);
+}
+
+void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
+{
+	// Take off with flaps 5 and full thrust, rotate at 155 kt to 10 degrees, gear up once
+	// climbing, then check the controls' signs: a right roll input, then right rudder.
+	TestTime += DeltaSeconds;
+	const FAircraftState& S = FDM->AircraftState;
+	const double Pitch = S.LocalEulerAngles.Pitch, Roll = S.LocalEulerAngles.Roll;
+	const double PitchRate = FMath::RadiansToDegrees(S.EulerRates.Y), RollRate = FMath::RadiansToDegrees(S.EulerRates.X);
+	FlapDetent = 2;
+	FDM->Commands.ParkingBrake = 0;
+	Throttle = FMath::Min(1.0, TestTime / 3.0);
+	const bool bRotate = S.CalibratedAirSpeedKts > 155.0;
+	const double TargetPitch = bRotate ? FMath::Min(10.0, (S.CalibratedAirSpeedKts - 155.0) * 0.5 + 2.0) : 0.0;
+	Elevator = bRotate ? FMath::Clamp(-0.12 * (TargetPitch - Pitch) + 0.15 * PitchRate, -1.0, 1.0) : 0.0;
+	Aileron = FMath::Clamp(-0.05 * Roll - 0.1 * RollRate, -1.0, 1.0);
+	Rudder = 0.0;
+	if (S.AltitudeAGLFt > 50.0 && S.AltitudeRateFtps > 5.0)
+	{
+		FDM->Commands.GearDown = 0.0;
+	}
+	const double T0 = TestDuration - 25.0;
+	if (TestTime > T0 && TestTime < T0 + 5.0)
+	{
+		Aileron = 0.3;
+	}
+	else if (TestTime > T0 + 12.0 && TestTime < T0 + 17.0)
+	{
+		Rudder = 0.5;
+	}
+	if (bTestShots && TestTime >= NextShot)
+	{
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("FlightTest_%03d.png"), int32(TestTime)), false, false);
+		NextShot += 6.0;
+	}
+	if (TestTime >= NextLog)
+	{
+		NextLog += 1.0;
+		const FVector L = GetActorLocation();
+		// Component-space rotations of one bone from the gear clip and one from the left aileron's,
+		// to check that the clips really pose the mesh.
+		auto BoneRot = [&](FName Role, int32 k)
+		{
+			const FPositionClip* Clip = Sampled.Find(Role);
+			return Clip && Clip->Bones.IsValidIndex(k)
+				? Mesh->GetComponentSpaceTransforms()[Clip->Bones[k]].GetRotation().Rotator().ToString() : FString(TEXT("-"));
+		};
+		UE_LOG(LogAircraft, Display, TEXT("BONES t=%5.1f main gear %s left aileron %s"), TestTime, *BoneRot("Gear", 3), *BoneRot("AileronL", 0));
+		UE_LOG(LogAircraft, Display,
+			TEXT("TEST t=%5.1f IAS=%5.1f ALT=%7.1f AGL=%7.1f VS=%+6.0f pitch=%+5.1f roll=%+6.1f hdg=%6.1f N1=%5.1f thr=%.2f elev=%+.2f ail=%+.2f rud=%+.2f "
+			     "gear=%.2f flap=%.1f elevDeg=%+.1f ailL=%+.1f rudDeg=%+.1f actor=(%.0f,%.0f,%.1f)"),
+			TestTime, S.CalibratedAirSpeedKts, S.AltitudeASLFt, S.AltitudeAGLFt, S.AltitudeRateFtps * 60.0, Pitch, Roll,
+			S.LocalEulerAngles.Yaw, FDM->EngineStates.Num() ? FDM->EngineStates[0].N1 : 0.0, Throttle, Elevator, Aileron, Rudder,
+			FDM->Gears.Num() ? FDM->Gears[0].NormalizedPosition : -1.0, S.FlapPosition, S.ElevatorPosition,
+			S.LeftAileronPosition, S.RudderPosition, L.X, L.Y, L.Z);
+	}
+	if (TestTime >= TestDuration)
+	{
+		FPlatformMisc::RequestExit(false);
+	}
+}

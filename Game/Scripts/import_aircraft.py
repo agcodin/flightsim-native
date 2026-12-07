@@ -8,6 +8,10 @@ import sys
 import unreal
 
 fbx, dest = sys.argv[1], sys.argv[2]
+lib = unreal.EditorAssetLibrary
+# A re-import over existing assets skips clips it hasn't seen before, so start from an empty folder.
+if lib.does_directory_exist(dest):
+    lib.delete_directory(dest)
 task = unreal.AssetImportTask()
 task.filename = fbx
 task.destination_path = dest
@@ -16,7 +20,6 @@ task.replace_existing = True
 task.save = True
 unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks([task])
 
-lib = unreal.EditorAssetLibrary
 name = fbx.rsplit('/', 1)[-1].rsplit('.', 1)[0]
 for path in lib.list_assets(dest, recursive=True):
     asset = lib.load_asset(path)

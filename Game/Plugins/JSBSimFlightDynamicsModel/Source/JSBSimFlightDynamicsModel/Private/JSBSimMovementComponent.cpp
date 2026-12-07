@@ -768,7 +768,9 @@ void UJSBSimMovementComponent::CopyFromJSBSim()
   AircraftState.EulerRates.Set(Auxiliary->GetEulerRates(JSBSim::FGJSBBase::ePhi), Auxiliary->GetEulerRates(JSBSim::FGJSBBase::eTht), Auxiliary->GetEulerRates(JSBSim::FGJSBBase::ePsi));
   AircraftState.AltitudeAGLFt = Propagate->GetDistanceAGL();
   // force a sim crashed if crashed (altitude AGL < 0)
-  if (AircraftState.AltitudeAGLFt < -10.0 || AircraftState.AltitudeASLFt < -10.0) {
+  // FlightSim: altitude here is height above the WGS84 ellipsoid, which is negative at sea level
+  // wherever the geoid dips below it (San Francisco: -32 m), so only a negative AGL means a crash.
+  if (AircraftState.AltitudeAGLFt < -10.0) {
       CrashedEvent();
   }
 

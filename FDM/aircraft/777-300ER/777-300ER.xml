@@ -123,9 +123,9 @@
 <!-- Nose Gear Contact Point -->
   <contact type="BOGEY" name="NOSE_GEAR">
    <location unit="IN">
-     <x> -964.6 </x>
+     <x> -953.5 </x>  <!-- our model: nose gear 31.22 m ahead of the mains -->
      <y> 0.0 </y>
-     <z> -220.9 </z>
+     <z> -229.8 </z>  <!-- 10 cm lower than the mains, so the aircraft sits level -->
    </location>
    <static_friction>  0.40 </static_friction>
    <dynamic_friction> 0.30 </dynamic_friction>
@@ -141,7 +141,7 @@
   <contact type="BOGEY" name="LEFT_MAIN">
    <location unit="IN">
      <x> 275.6 </x>
-     <y> -221.3 </y>
+     <y> -215.9 </y>  <!-- 10.97 m track -->
      <z> -226.0 </z>
    </location>
    <static_friction>  0.40 </static_friction>
@@ -158,7 +158,7 @@
   <contact type="BOGEY" name="RIGHT_MAIN">
    <location unit="IN">
      <x> 275.6 </x>
-     <y> 221.3 </y>
+     <y> 215.9 </y>
      <z> -226.0 </z>
    </location>
    <static_friction>  0.40 </static_friction>

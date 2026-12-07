@@ -15,7 +15,7 @@ third-party 3D model licence applies. The first is the Boeing 777-300ER.
 - `docs/777-300ER-geometry.md`: the published dimensions the model uses, with sources
 - `FDM/`: JSBSim aircraft, engine and system files (the 777 flight model is adapted from JSBSim's 787-8, LGPL-2.1)
 - `ThirdParty/jsbsim/`: JSBSim source, built as a native library for its Unreal plugin
-- `Game/`: the Unreal 5.8 project (`FlightSim.uproject`) with the JSBSim plugin in `Game/Plugins`
+- `Game/`: the Unreal 5.8 project (`FlightSim.uproject`) with the JSBSim plugin in `Game/Plugins` and the aircraft pawn in `Game/Source/FlightSim`
 - `tools/stage_jsbsim.sh`: copies JSBSim's headers, library and our `FDM/` files into the plugin
 - `tools/install_cesium.sh`: downloads, checks and unpacks Cesium for Unreal into `Game/Plugins`, with the Xcode 27 fix
 
@@ -47,6 +47,10 @@ blender -b Aircraft/B777_300ER/out/B777_300ER.blend -P Aircraft/anim_preview.py 
 
 renders stills of each clip, plus numbered frames for a video when `video` is given.
 
+Five more clips drive the flight controls and engines. `AileronL`, `AileronR`, `Elevator` and
+`Rudder` run from -30° at frame 0 to +30° at frame 100, with the trailing edge down (or to the right,
+for the rudder) positive. `Fans` turns both fans through one revolution, and the game loops it with N1.
+
 Frame used in the build scripts: x aft from the nose tip, y right, z up from the ground at a typical
 static weight, metres. Each moving part rides on its own bone, with the bone head on the hinge and
 the bone along the hinge axis.
@@ -67,7 +71,8 @@ tools/stage_jsbsim.sh
 ```
 
 The plugin in `Game/Plugins/JSBSimFlightDynamicsModel` is JSBSim's own, with five unreachable
-`break` statements removed so it compiles with Xcode 27's warnings-as-errors.
+`break` statements removed so it compiles with Xcode 27's warnings-as-errors, and the crash check
+changed as described under Flying the 777.
 
 ## Importing an aircraft into Unreal
 
@@ -76,9 +81,60 @@ The plugin in `Game/Plugins/JSBSimFlightDynamicsModel` is JSBSim's own, with fiv
   -script="$PWD/Game/Scripts/import_aircraft.py $PWD/Aircraft/B777_300ER/out/B777_300ER.fbx /Game/Aircraft/B777_300ER" -unattended -NullRHI
 ```
 
-This brings in the skeletal mesh, skeleton, materials, the fuselage texture and the clips (as
-`AS_Flaps`, `AS_Gear` and `AS_Spoilers`). The mesh lands in centimetres with the nose at the origin
-and the aircraft facing +X. The imported assets are not in git, so run this after a fresh clone.
+This brings in the skeletal mesh, skeleton, materials, the fuselage texture and the eight clips (as
+`AS_Flaps`, `AS_Gear`, `AS_Elevator` and so on). It empties the folder first, because importing over
+existing assets skips clips Unreal hasn't seen before. The mesh lands in centimetres with the nose at
+the origin and the aircraft facing +X. The imported assets are not in git, so run this after a fresh
+clone. Unreal renames the bones with a trailing `1` (`MainGear_R1`), which the game doesn't mind.
+
+## Flying the 777
+
+`AAircraftPawn` (`Game/Source/FlightSim/AircraftPawn.*`) carries the mesh, JSBSim's movement component
+running `FDM/aircraft/777-300ER`, a chase camera and a nose camera. `AFlightSimGameMode` puts the
+player in the first aircraft placed in the level. Each frame the pawn reads JSBSim's surface angles,
+flap angle, speedbrake and gear positions and N1, and scrubs the matching clips. At startup it samples
+every clip and keeps only the bones that clip moves, so all eight pose the mesh at once.
+
+| Control | Keys | Gamepad |
+| --- | --- | --- |
+| Pitch | W / S or up / down arrows | left stick |
+| Roll | A / D or left / right arrows | left stick |
+| Rudder and nosewheel | Q / E | shoulder buttons |
+| Throttle | R / F or Page Up / Page Down | triggers |
+| Flaps (0, 1, 5, 15, 20, 25, 30) | `]` / `[` or F7 / F6 | |
+| Gear | G (stays down while on the ground) | |
+| Speedbrake | `/` | |
+| Brakes, parking brake | B (hold), P | |
+| Chase / nose camera | V | |
+| Look around, zoom | mouse, mouse wheel | right stick |
+
+The FDM's structural frame is offset to our mesh in the pawn (`StructuralFrameOrigin`), and its
+gear contact points are moved to our model's wheelbase and track.
+
+JSBSim's plugin places the aircraft through Epic's GeoReferencingSystem, so the KSFO level has one
+with the same origin as the Cesium georeference. `make_ksfo_level.py` checks that both map Unreal
+points to the same ECEF position. JSBSim's altitude is height above the WGS84 ellipsoid, so the
+readout subtracts the geoid height at the origin (`GeoidHeightM`, -32 m at San Francisco). The plugin
+counted any negative altitude as a crash, which ended every flight at SFO on the first frame, so
+`JSBSimMovementComponent.cpp` now checks only height above ground.
+
+JSBSim finds the ground with line traces. Until Cesium's tiles stream in there is nothing to hit, so
+the level has an invisible 8 km slab at the runway's height around the airport.
+
+A headless check flies a scripted take-off from 28L and logs the state once a second:
+
+```bash
+"/Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditor-Cmd" "$PWD/Game/FlightSim.uproject" /Game/Maps/KSFO \
+  -game -NullRHI -unattended -nosound -FlightTest -FlightTestSeconds=100 -benchmark -fps=60
+grep "TEST t\|BONES" ~/Library/Logs/FlightSim/FlightSim.log
+```
+
+It holds the brakes off, sets flaps 5 and full thrust, rotates at 155 kt, raises the gear once
+climbing, then puts in right aileron and right rudder near the end to check their directions. Add
+`-FlightTestShots` (without `-NullRHI`) for a screenshot every 6 s.
+
+Rendering needs Xcode's Metal toolchain, which Xcode 27 no longer installs by default:
+`xcodebuild -downloadComponent MetalToolchain`.
 
 ## Cesium for Unreal
 
@@ -94,8 +150,9 @@ Unreal compiles plugins that live in a project, and one Cesium editor file fails
 `-Werror,-Wuninitialized`; the patch is three lines and changes no behaviour.
 
 `Game/Scripts/make_ksfo_level.py` builds `/Game/Maps/KSFO` (the startup map): a Cesium
-georeference on the threshold of runway 28L at San Francisco, a sun and sky, Cesium World Terrain,
-Google Photorealistic 3D Tiles and the 777. Run the aircraft import first. The two tilesets stream
+georeference on the threshold of runway 28L at San Francisco, Epic's georeference at the same
+origin, a sun and sky, Cesium World Terrain, Google Photorealistic 3D Tiles, a collision floor and
+the 777, ready to fly. Run the aircraft import first. The two tilesets stream
 from Cesium ion and stay empty until the project has a Cesium ion access token: open the Cesium
 panel in the editor and press Connect, or paste a token in Project Settings > Plugins > Cesium.
 The Google tiles also need adding to your ion account from its Asset Depot (asset 2275207).

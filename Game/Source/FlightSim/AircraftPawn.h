@@ -1,0 +1,145 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Pawn.h"
+#include "Components/PoseableMeshComponent.h"
+#include "InputActionValue.h"
+#include "AircraftPawn.generated.h"
+
+class UAnimSequence;
+class UCameraComponent;
+class UInputAction;
+class UInputMappingContext;
+class UJSBSimMovementComponent;
+class USpringArmComponent;
+
+/** A poseable mesh that takes bone transforms relative to the parent bone. */
+UCLASS()
+class FLIGHTSIM_API UAircraftMeshComponent : public UPoseableMeshComponent
+{
+	GENERATED_BODY()
+
+public:
+	void SetLocalBoneTransform(int32 BoneIndex, const FTransform& Transform);
+};
+
+/**
+ * An animation clip keyed by position (frame 0 to 100 maps to p 0 to 1), sampled once so the game
+ * can scrub it from the sim state every frame. Holds only the bones the clip actually moves, so
+ * several clips can pose one mesh without fighting over the others' bones.
+ */
+struct FPositionClip
+{
+	static constexpr int32 NumSamples = 101;
+	TArray<int32> Bones;
+	TArray<TArray<FTransform>> Samples; // [bone][sample]
+
+	bool Build(const UAnimSequence* Sequence, const USkeletalMesh* Mesh);
+	void Apply(UAircraftMeshComponent* Mesh, double P) const;
+};
+
+/**
+ * An airliner flown by JSBSim. The skeletal mesh's clips (flaps, spoilers, gear, ailerons, elevator,
+ * rudder and fans) are scrubbed from JSBSim's surface and gear positions each frame.
+ */
+UCLASS()
+class FLIGHTSIM_API AAircraftPawn : public APawn
+{
+	GENERATED_BODY()
+
+public:
+	AAircraftPawn();
+
+	virtual void Tick(float DeltaSeconds) override;
+	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft")
+	TObjectPtr<UAircraftMeshComponent> Mesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft")
+	TObjectPtr<UJSBSimMovementComponent> FDM;
+
+	UPROPERTY(VisibleAnywhere, Category = "Camera")
+	TObjectPtr<USpringArmComponent> ChaseArm;
+
+	UPROPERTY(VisibleAnywhere, Category = "Camera")
+	TObjectPtr<UCameraComponent> ChaseCamera;
+
+	UPROPERTY(VisibleAnywhere, Category = "Camera")
+	TObjectPtr<UCameraComponent> NoseCamera;
+
+	/** Position-keyed clips by role: Flaps, Spoilers, Gear, AileronL, AileronR, Elevator, Rudder, Fans. */
+	UPROPERTY(EditAnywhere, Category = "Aircraft")
+	TMap<FName, TObjectPtr<UAnimSequence>> Clips;
+
+	/** Surface deflection at either end of the aileron, elevator and rudder clips (degrees). */
+	UPROPERTY(EditAnywhere, Category = "Aircraft")
+	double ClipDeflectionDeg = 30.0;
+
+	/** Flap angle at the end of the Flaps clip (degrees). */
+	UPROPERTY(EditAnywhere, Category = "Aircraft")
+	double ClipFlapDeg = 30.0;
+
+	/** Fan speed at 100% N1 (GE90-115B). */
+	UPROPERTY(EditAnywhere, Category = "Aircraft")
+	double FanRpmAtFullN1 = 2355.0;
+
+	/**
+	 * Geoid height at the level's origin (EGM96, metres; -32 at San Francisco). JSBSim's altitude is
+	 * height above the WGS84 ellipsoid; the readout subtracts this to show height above sea level.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Aircraft")
+	double GeoidHeightM = -32.0;
+
+	/** Flap lever detents (degrees). */
+	UPROPERTY(EditAnywhere, Category = "Aircraft")
+	TArray<double> FlapDetentsDeg = {0, 1, 5, 15, 20, 25, 30};
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	// Input handlers
+	void OnPitch(const FInputActionValue& V) { PitchInput = V.Get<float>(); }
+	void OnRoll(const FInputActionValue& V) { RollInput = V.Get<float>(); }
+	void OnYaw(const FInputActionValue& V) { YawInput = V.Get<float>(); }
+	void OnThrottle(const FInputActionValue& V) { ThrottleInput = V.Get<float>(); }
+	void OnBrakes(const FInputActionValue& V) { bBrakesHeld = V.Get<bool>(); }
+	void OnLook(const FInputActionValue& V);
+	void OnZoom(const FInputActionValue& V);
+	void OnFlapsDown();
+	void OnFlapsUp();
+	void OnGearToggle();
+	void OnSpeedbrakeToggle();
+	void OnParkingBrakeToggle();
+	void OnCameraToggle();
+
+	void BuildInput();
+	void UpdateControls(float DeltaSeconds);
+	void UpdateAnimation(float DeltaSeconds);
+	void UpdateFlightTest(float DeltaSeconds);
+	void ShowStatus();
+	double ReadProperty(const TCHAR* Name);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> InputContext;
+
+	UPROPERTY(Transient)
+	TMap<FName, TObjectPtr<UInputAction>> Actions;
+
+	TMap<FName, FPositionClip> Sampled;
+
+	float PitchInput = 0, RollInput = 0, YawInput = 0, ThrottleInput = 0;
+	bool bBrakesHeld = false;
+	double Elevator = 0, Aileron = 0, Rudder = 0, Throttle = 0;
+	int32 FlapDetent = 0;
+	double LookYaw = 0, LookPitch = -8;
+	double FanPhase = 0;
+
+	// -FlightTest: a scripted take-off and climb, logged once a second, that quits after a set time.
+	bool bFlightTest = false;
+	double TestTime = 0, NextLog = 0, TestDuration = 90;
+	// -FlightTestShots: a screenshot every 6 s of the test (needs a renderer, so not with -NullRHI).
+	bool bTestShots = false;
+	double NextShot = 2.0;
+};

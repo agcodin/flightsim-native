@@ -1,0 +1,23 @@
+#include "FlightSimGameMode.h"
+
+#include "AircraftPawn.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
+
+AFlightSimGameMode::AFlightSimGameMode()
+{
+	DefaultPawnClass = nullptr;
+}
+
+void AFlightSimGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
+{
+	for (TActorIterator<AAircraftPawn> It(GetWorld()); It; ++It)
+	{
+		if (!It->GetController())
+		{
+			NewPlayer->Possess(*It);
+			return;
+		}
+	}
+	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+}

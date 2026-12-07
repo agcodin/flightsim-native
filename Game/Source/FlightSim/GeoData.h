@@ -31,11 +31,36 @@ struct FRunway
 	double HeadingDeg() const;
 };
 
+/** A taxiway centreline, or the outline of an apron or a taxiway mapped as an area, from OpenStreetMap. */
+struct FPavement
+{
+	enum class EKind : uint8 { Taxiway, TaxiwayArea, Apron };
+	EKind Kind = EKind::Taxiway;
+	double WidthM = 0;               // taxiways only
+	TArray<FVector2D> LonLat;        // X longitude, Y latitude; areas are closed (last point = first)
+	bool IsArea() const { return Kind != EKind::Taxiway; }
+};
+
 struct FAirport
 {
 	FString Icao, Name, City;
 	double Lat = 0, Lon = 0;  // mean of the runway ends
 	TArray<FRunway> Runways;
+	FBox2D Bounds = FBox2D(ForceInit);  // runway ends, X longitude, Y latitude
+
+	enum class EOsm : uint8 { NotLoaded, Loading, Loaded };
+	EOsm Osm = EOsm::NotLoaded;
+	TArray<FPavement> Pavements;
+
+	/**
+	 * Ellipsoid height of the airport's paved surface at a point: each runway's own profile on and
+	 * near it, blended between runways by inverse fourth power of distance. Runways must be resolved.
+	 */
+	double SurfaceHeight(double Lat, double Lon) const;
+	/** Taxiway width for ways OpenStreetMap gives none for, from the longest runway. */
+	double DefaultTaxiwayWidthM() const;
+	/** Fills Pavements from an Overpass JSON answer. Any thread; touches nothing else. */
+	static TArray<FPavement> ParseOverpass(const FString& Json, double DefaultWidthM);
 };
 
 /**
@@ -51,6 +76,8 @@ public:
 	FAirport* Find(const FString& Icao);
 	/** Airports whose reference point lies within RadiusM of the point. */
 	TArray<FAirport*> Near(double Lat, double Lon, double RadiusM);
+	/** Airports whose runways come within MarginM of a lat/lon box. */
+	TArray<FAirport*> AirportsIn(double South, double West, double North, double East, double MarginM);
 	/** Runways that overlap a lat/lon box (with the box grown by MarginM). */
 	TArray<FRunway*> RunwaysIn(double South, double West, double North, double East, double MarginM);
 
@@ -75,6 +102,9 @@ namespace Geo
 	constexpr double EarthRadiusM = 6371008.8;
 	double DistanceM(double Lat0, double Lon0, double Lat1, double Lon1);
 	double BearingDeg(double Lat0, double Lon0, double Lat1, double Lon1);
+	/** Metres east and north of an origin on a local flat projection, and back. */
+	FVector2D ToLocal(double Lat0, double Lon0, double Lat, double Lon);
+	FVector2D FromLocal(double Lat0, double Lon0, const FVector2D& Metres);  // returns (lon, lat)
 	/** The point DistM along a true heading, on a sphere (good to centimetres over a few km). */
 	void Offset(double Lat, double Lon, double HeadingDeg, double DistM, double& OutLat, double& OutLon);
 }

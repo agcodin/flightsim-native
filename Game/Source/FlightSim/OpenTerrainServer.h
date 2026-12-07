@@ -4,6 +4,8 @@
 #include "HttpRouteHandle.h"
 
 class IHttpRouter;
+struct FAirport;
+struct FPavement;
 struct FRunway;
 
 /**
@@ -13,6 +15,10 @@ struct FRunway;
  * GMTED), cached under Saved/TerrainCache. Each 65 x 65 terrain tile is built in a worker thread:
  * sea-level heights clamped at 0 plus the EGM96 geoid, with the ground under every runway in
  * Game/Data/runways.json flattened 30 cm below the runway's own surface.
+ *
+ * It also fetches each airport's taxiways and aprons from OpenStreetMap through Overpass, one query
+ * at a time with mirrors as fallbacks, cached under Saved/OsmCache. The ground under those is
+ * flattened too, in tiles of level 12 and up.
  */
 class FLIGHTSIM_API FOpenTerrainServer : public TSharedFromThis<FOpenTerrainServer>
 {
@@ -36,6 +42,14 @@ public:
 
 	/** Resolves runways in the background (fetching terrain for ends without an elevation), then calls Done on the game thread. */
 	void ResolveAsync(TArray<FRunway*> Runways, TFunction<void()> Done);
+
+	/** Loads an airport's taxiways and aprons, then calls OnReady on the game thread. */
+	void RequestOsm(FAirport& Airport, TFunction<void()> OnReady);
+
+	/** Everything an airport needs before it is built: runway heights and OpenStreetMap pavements. */
+	void PrepareAsync(FAirport& Airport, TFunction<void()> Done);
+	/** The same, waiting up to TimeoutS for it. For startup. */
+	void PrepareBlocking(FAirport& Airport, double TimeoutS = 100.0);
 
 	int32 TilesServed() const { return Served; }
 
@@ -62,4 +76,12 @@ private:
 	FTileMap Tiles;
 	TArray<uint64> TileOrder;                         // oldest first, for eviction
 	TMap<uint64, TArray<TFunction<void()>>> Waiting;  // tiles being fetched
+
+	void NextOsm();
+	void FetchOsm(FAirport* Airport, int32 Mirror, int32 Round);
+	void FinishOsm(FAirport* Airport, TArray<FPavement>&& Pavements);
+	FString OsmCachePath(const FAirport& Airport) const;
+	TMap<FAirport*, TArray<TFunction<void()>>> OsmWaiting;
+	TArray<FAirport*> OsmQueue;
+	bool bOsmBusy = false;
 };

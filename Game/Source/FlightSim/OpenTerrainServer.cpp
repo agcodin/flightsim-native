@@ -2,6 +2,7 @@
 
 #include "GeoData.h"
 #include "Async/Async.h"
+#include "Containers/Ticker.h"
 #include "HAL/FileManager.h"
 #include "HttpManager.h"
 #include "HttpModule.h"
@@ -13,6 +14,7 @@
 #include "IImageWrapper.h"
 #include "IImageWrapperModule.h"
 #include "Interfaces/IHttpResponse.h"
+#include "GenericPlatform/GenericPlatformHttp.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "SocketSubsystem.h"
@@ -93,8 +95,44 @@ namespace
 		template <typename T> void Put(T V) { Bytes.Append(reinterpret_cast<const uint8*>(&V), sizeof(T)); }
 	};
 
+	/** An airport's taxiway or apron in metres around the airport's reference point. */
+	struct FFlatShape
+	{
+		int32 Airport;
+		TArray<FVector2D> Pts;
+		bool bArea;
+		double Reach;   // half width plus the flat margin beside it
+		FBox2D Box;     // where it can affect the terrain
+	};
+	constexpr double PavedMargin = 8.0, PavedBlend = 60.0;
+
+	double SegmentDistance(const FVector2D& P, const FVector2D& A, const FVector2D& B)
+	{
+		const FVector2D AB = B - A;
+		const double T = FMath::Clamp(FVector2D::DotProduct(P - A, AB) / FMath::Max(1e-6, AB.SizeSquared()), 0.0, 1.0);
+		return FVector2D::Distance(P, A + AB * T);
+	}
+
+	/** How far outside the flattened ground of a shape a point lies (0 inside it). */
+	double ShapeDistance(const FFlatShape& S, const FVector2D& P)
+	{
+		double D = TNumericLimits<double>::Max();
+		bool bInside = false;
+		for (int32 I = 0; I + 1 < S.Pts.Num(); ++I)
+		{
+			const FVector2D& A = S.Pts[I];
+			const FVector2D& B = S.Pts[I + 1];
+			D = FMath::Min(D, SegmentDistance(P, A, B));
+			if (S.bArea && ((A.Y > P.Y) != (B.Y > P.Y)) && P.X < A.X + (P.Y - A.Y) * (B.X - A.X) / (B.Y - A.Y))
+			{
+				bInside = !bInside;
+			}
+		}
+		return bInside ? 0.0 : FMath::Max(0.0, D - S.Reach);
+	}
+
 	/** Cesium's quantized-mesh-1.0 tile with oct-encoded vertex normals. */
-	TArray<uint8> BuildTile(int32 Z, int32 X, int32 Y, const FOpenTerrainServer::FTileMap& Tiles, const TArray<FFlatRunway>& Runways)
+	TArray<uint8> BuildTile(int32 Z, int32 X, int32 Y, const FOpenTerrainServer::FTileMap& Tiles, const TArray<FFlatRunway>& Runways, const TArray<FAirport>& Paved)
 	{
 		const double Size = 180.0 / double(1 << Z);
 		const double West = -180.0 + X * Size, South = -90.0 + Y * Size;
@@ -106,6 +144,22 @@ namespace
 		Height.SetNumUninitialized(NV);
 		Pos.SetNumUninitialized(NV);
 		const double Mpd = Geo::EarthRadiusM * PI / 180.0;
+		TArray<FFlatShape> Shapes;
+		for (int32 Ai = 0; Ai < Paved.Num(); ++Ai)
+		{
+			const FAirport& A = Paved[Ai];
+			for (const FPavement& P : A.Pavements)
+			{
+				FFlatShape S{ Ai, {}, P.IsArea(), (P.IsArea() ? 0.0 : P.WidthM / 2) + PavedMargin, FBox2D(ForceInit) };
+				for (const FVector2D& LL : P.LonLat)
+				{
+					S.Pts.Add(Geo::ToLocal(A.Lat, A.Lon, LL.Y, LL.X));
+					S.Box += S.Pts.Last();
+				}
+				S.Box = S.Box.ExpandBy(S.Reach + PavedBlend);
+				Shapes.Add(MoveTemp(S));
+			}
+		}
 		for (int32 J = 0; J < Grid; ++J)
 		{
 			for (int32 I = 0; I < Grid; ++I)
@@ -129,6 +183,26 @@ namespace
 						const double Target = FMath::Lerp(R.H0, R.H1, FMath::Clamp(T / Len, 0.0, 1.0)) - 0.3;
 						H = FMath::Lerp(H, Target, 1.0 - FMath::SmoothStep(0.0, 150.0, E));
 					}
+				}
+				// Taxiways and aprons: flat to 30 cm under the paved surface, blending out over 60 m.
+				double Best = 0;
+				int32 BestAirport = -1;
+				for (const FFlatShape& S : Shapes)
+				{
+					const FVector2D P = Geo::ToLocal(Paved[S.Airport].Lat, Paved[S.Airport].Lon, Lat, Lon);
+					if (S.Box.IsInside(P))
+					{
+						const double W = 1.0 - FMath::SmoothStep(0.0, PavedBlend, ShapeDistance(S, P));
+						if (W > Best)
+						{
+							Best = W;
+							BestAirport = S.Airport;
+						}
+					}
+				}
+				if (BestAirport >= 0)
+				{
+					H = FMath::Lerp(H, Paved[BestAirport].SurfaceHeight(Lat, Lon) - 0.3, Best);
 				}
 				Height[J * Grid + I] = H;
 				Pos[J * Grid + I] = Ecef(Lat, Lon, H);
@@ -352,9 +426,26 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 	TArray<uint64> Keys = TerrariumKeys(TerrariumZoom(Z), South, West, South + Size, West + Size);
 	// Runways only change the tiles detailed enough to show them.
 	TArray<FRunway*> Runways;
+	// Taxiways and aprons only from level 12 (tiles about 5 km across), which Cesium asks for only
+	// near the camera, so distant airports don't each cost an OpenStreetMap query.
+	TArray<FAirport*> Paved;
+	if (Z >= 12)
+	{
+		Paved = FAirportDatabase::Get().AirportsIn(South, West, South + Size, West + Size, 1700);
+		for (const FAirport* A : Paved)
+		{
+			for (const FRunway& R : A->Runways)
+			{
+				Runways.AddUnique(const_cast<FRunway*>(&R));
+			}
+		}
+	}
 	if (Z >= 9)
 	{
-		Runways = FAirportDatabase::Get().RunwaysIn(South, West, South + Size, West + Size, 400);
+		for (FRunway* R : FAirportDatabase::Get().RunwaysIn(South, West, South + Size, West + Size, 400))
+		{
+			Runways.AddUnique(R);
+		}
 		for (const FRunway* R : Runways)
 		{
 			for (const FRunwayEnd& E : R->Ends)
@@ -370,7 +461,7 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 	// Fetch everything, then (once every tile is in memory together) build on a worker thread.
 	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
 	TSharedRef<TFunction<void()>> Attempt = MakeShared<TFunction<void()>>();
-	*Attempt = [Weak, Keys, Runways, Z, X, Y, Done, Attempt]() mutable
+	*Attempt = [Weak, Keys, Runways, Paved, Z, X, Y, Done, Attempt]() mutable
 	{
 		const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
 		if (!Self)
@@ -380,12 +471,17 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 			return;
 		}
 		TArray<uint64> Missing = Keys.FilterByPredicate([&](uint64 K) { return !Self->Tiles.Contains(K); });
-		if (!Missing.IsEmpty())
+		TArray<FAirport*> NoOsm = Paved.FilterByPredicate([](const FAirport* A) { return A->Osm != FAirport::EOsm::Loaded; });
+		if (!Missing.IsEmpty() || !NoOsm.IsEmpty())
 		{
-			TSharedRef<int32> Left = MakeShared<int32>(Missing.Num());
+			TSharedRef<int32> Left = MakeShared<int32>(Missing.Num() + NoOsm.Num());
 			for (uint64 K : Missing)
 			{
 				Self->Request(K, [Left, Attempt] { if (--*Left == 0) (*Attempt)(); });
+			}
+			for (FAirport* A : NoOsm)
+			{
+				Self->RequestOsm(*A, [Left, Attempt] { if (--*Left == 0) (*Attempt)(); });
 			}
 			return;
 		}
@@ -403,10 +499,18 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 			}
 			Flat.Add({ R->Ends[0].Lat, R->Ends[0].Lon, R->HeightM[0], R->Ends[1].Lat, R->Ends[1].Lon, R->HeightM[1], R->WidthM / 2 });
 		}
-		++Self->Served;
-		Async(EAsyncExecution::ThreadPool, [Snapshot = MoveTemp(Snapshot), Flat = MoveTemp(Flat), Z, X, Y, Done]() mutable
+		TArray<FAirport> PavedCopy;
+		for (const FAirport* A : Paved)
 		{
-			TArray<uint8> Bytes = BuildTile(Z, X, Y, Snapshot, Flat);
+			if (!A->Pavements.IsEmpty())
+			{
+				PavedCopy.Add(*A);
+			}
+		}
+		++Self->Served;
+		Async(EAsyncExecution::ThreadPool, [Snapshot = MoveTemp(Snapshot), Flat = MoveTemp(Flat), PavedCopy = MoveTemp(PavedCopy), Z, X, Y, Done]() mutable
+		{
+			TArray<uint8> Bytes = BuildTile(Z, X, Y, Snapshot, Flat, PavedCopy);
 			AsyncTask(ENamedThreads::GameThread, [Bytes = MoveTemp(Bytes), Done]() mutable
 			{
 				Done(FHttpServerResponse::Create(MoveTemp(Bytes), TEXT("application/vnd.quantized-mesh")));
@@ -599,5 +703,199 @@ void FOpenTerrainServer::ResolveAsync(TArray<FRunway*> Runways, TFunction<void()
 	for (uint64 K : Keys)
 	{
 		Request(K, [Left, Finish] { if (--*Left == 0) Finish(); });
+	}
+}
+
+namespace
+{
+	const TCHAR* const OverpassMirrors[] = {
+		TEXT("https://overpass-api.de/api/interpreter"),
+		TEXT("https://maps.mail.ru/osm/tools/overpass/api/interpreter"),
+		TEXT("https://overpass.kumi.systems/api/interpreter"),
+		TEXT("https://overpass.private.coffee/api/interpreter"),
+	};
+}
+
+FString FOpenTerrainServer::OsmCachePath(const FAirport& A) const
+{
+	return FPaths::ProjectSavedDir() / TEXT("OsmCache") / (A.Icao + TEXT(".json"));
+}
+
+void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
+{
+	if (A.Osm == FAirport::EOsm::Loaded)
+	{
+		OnReady();
+		return;
+	}
+	OsmWaiting.FindOrAdd(&A).Add(MoveTemp(OnReady));
+	if (A.Osm == FAirport::EOsm::Loading)
+	{
+		return;
+	}
+	A.Osm = FAirport::EOsm::Loading;
+	const FString File = OsmCachePath(A);
+	if (IFileManager::Get().FileExists(*File))
+	{
+		TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+		FAirport* Ap = &A;
+		const double Width = A.DefaultTaxiwayWidthM();
+		Async(EAsyncExecution::ThreadPool, [Weak, Ap, File, Width]
+		{
+			FString Json;
+			FFileHelper::LoadFileToString(Json, *File);
+			TArray<FPavement> P = FAirport::ParseOverpass(Json, Width);
+			AsyncTask(ENamedThreads::GameThread, [Weak, Ap, P = MoveTemp(P)]() mutable
+			{
+				if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+				{
+					Self->FinishOsm(Ap, MoveTemp(P));
+				}
+			});
+		});
+		return;
+	}
+	OsmQueue.Add(&A);
+	NextOsm();
+}
+
+void FOpenTerrainServer::NextOsm()
+{
+	// Overpass allows a client only a couple of queries at once, so they go one at a time.
+	if (!bOsmBusy && !OsmQueue.IsEmpty())
+	{
+		bOsmBusy = true;
+		FetchOsm(OsmQueue[0], 0, 0);
+		OsmQueue.RemoveAt(0);
+	}
+}
+
+void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Mirror, int32 Round)
+{
+	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors) && Round < 3)
+	{
+		// Busy servers answer 502 or 504 for a while; go round the mirrors again after a pause.
+		TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, A, Round](float)
+		{
+			if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+			{
+				Self->FetchOsm(A, 0, Round + 1);
+			}
+			return false;
+		}), 5.0f * (Round + 1));
+		return;
+	}
+	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors))
+	{
+		UE_LOG(LogOpenTerrain, Warning, TEXT("No Overpass mirror answered for %s; it gets runways only"), *A->Icao);
+		bOsmBusy = false;
+		FinishOsm(A, {});
+		NextOsm();
+		return;
+	}
+	const double MLat = 1500 / 111000.0;
+	const double MLon = 1500 / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(A->Lat))));
+	const FString Box = FString::Printf(TEXT("%.6f,%.6f,%.6f,%.6f"),
+		A->Bounds.Min.Y - MLat, A->Bounds.Min.X - MLon, A->Bounds.Max.Y + MLat, A->Bounds.Max.X + MLon);
+	const FString Query = FString::Printf(TEXT("[out:json][timeout:80];(way[\"aeroway\"~\"^(taxiway|taxilane|apron)$\"](%s);relation[\"aeroway\"=\"apron\"](%s););out geom;"), *Box, *Box);
+
+	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Http = FHttpModule::Get().CreateRequest();
+	Http->SetURL(FString(OverpassMirrors[Mirror]) + TEXT("?data=") + FGenericPlatformHttp::UrlEncode(Query));
+	Http->SetVerb(TEXT("GET"));
+	Http->SetHeader(TEXT("User-Agent"), TEXT("FlightSim/0.1 (desktop flight simulator)"));
+	// Busy Overpass servers take 40 s or more for a big airport, past the default 30 s idle limit.
+	Http->SetTimeout(90);
+	Http->SetActivityTimeout(90);
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	Http->OnProcessRequestComplete().BindLambda([Weak, A, Mirror, Round](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk)
+	{
+		const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
+		if (!Self)
+		{
+			return;
+		}
+		if (!bOk || !Resp || Resp->GetResponseCode() != 200 || !Resp->GetContentAsString().Contains(TEXT("\"elements\"")))
+		{
+			UE_LOG(LogOpenTerrain, Log, TEXT("Overpass mirror %d failed for %s (%d); trying the next"), Mirror, *A->Icao, Resp ? Resp->GetResponseCode() : 0);
+			Self->FetchOsm(A, Mirror + 1, Round);
+			return;
+		}
+		FString Json = Resp->GetContentAsString();
+		const FString File = Self->OsmCachePath(*A);
+		const double Width = A->DefaultTaxiwayWidthM();
+		Async(EAsyncExecution::ThreadPool, [Weak, A, File, Width, Json = MoveTemp(Json)]
+		{
+			FFileHelper::SaveStringToFile(Json, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+			TArray<FPavement> P = FAirport::ParseOverpass(Json, Width);
+			AsyncTask(ENamedThreads::GameThread, [Weak, A, P = MoveTemp(P)]() mutable
+			{
+				if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+				{
+					Self->bOsmBusy = false;
+					Self->FinishOsm(A, MoveTemp(P));
+					Self->NextOsm();
+				}
+			});
+		});
+	});
+	Http->ProcessRequest();
+}
+
+void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements)
+{
+	A->Pavements = MoveTemp(Pavements);
+	A->Osm = FAirport::EOsm::Loaded;
+	int32 Ways = 0, Areas = 0;
+	for (const FPavement& P : A->Pavements)
+	{
+		(P.IsArea() ? Areas : Ways)++;
+	}
+	UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways and %d aprons from OpenStreetMap"), *A->Icao, Ways, Areas);
+	TArray<TFunction<void()>> Callbacks;
+	OsmWaiting.RemoveAndCopyValue(A, Callbacks);
+	for (TFunction<void()>& F : Callbacks)
+	{
+		F();
+	}
+}
+
+void FOpenTerrainServer::PrepareAsync(FAirport& A, TFunction<void()> Done)
+{
+	TArray<FRunway*> Runways;
+	for (FRunway& R : A.Runways)
+	{
+		Runways.Add(&R);
+	}
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	FAirport* Ap = &A;
+	ResolveAsync(Runways, [Weak, Ap, Done = MoveTemp(Done)]() mutable
+	{
+		if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+		{
+			Self->RequestOsm(*Ap, MoveTemp(Done));
+		}
+	});
+}
+
+void FOpenTerrainServer::PrepareBlocking(FAirport& A, double TimeoutS)
+{
+	for (FRunway& R : A.Runways)
+	{
+		ResolveBlocking(R);
+	}
+	TSharedRef<bool> bDone = MakeShared<bool>(false);
+	RequestOsm(A, [bDone] { *bDone = true; });
+	const double End = FPlatformTime::Seconds() + TimeoutS;
+	while (!*bDone && FPlatformTime::Seconds() < End)
+	{
+		FHttpModule::Get().GetHttpManager().Tick(0.01f);
+		FTSTicker::GetCoreTicker().Tick(0.01f);
+		FTaskGraphInterface::Get().ProcessThreadUntilIdle(ENamedThreads::GameThread);
+		FPlatformProcess::Sleep(0.01f);
+	}
+	if (!*bDone)
+	{
+		UE_LOG(LogOpenTerrain, Warning, TEXT("%s's taxiways are still loading; they will appear on the next pass"), *A.Icao);
 	}
 }

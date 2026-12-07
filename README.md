@@ -182,12 +182,28 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   The paint follows the Earth's curve between the two ends. The terrain server flattens the ground
   30 cm under each runway and blends back to the real terrain over 150 m. Runway ends that
   OurAirports gives no elevation for (a quarter of them) take one from the terrain.
+- **Taxiways and aprons.** Each airport's taxiways, taxilanes and aprons come from OpenStreetMap
+  through the Overpass API, one query at a time. The game tries two public servers and two
+  fallbacks, goes round them again up to three times when they are busy (502 and 504 are common),
+  and caches each answer in `Game/Saved/OsmCache/<ICAO>.json`. A big airport is 0.4 to 0.6 MB and
+  can take 10 to 45 s the first time. Taxiways become asphalt bands at their OSM width (else 23, 15
+  or 10.5 m by the longest runway) with yellow centrelines and hold-short lines 76 m (60 m on narrow
+  runways) from any runway they cross. Aprons are triangulated as concrete. Everything sits on one
+  surface height per airport, blended from the runways' profiles, a few centimetres below the
+  runways so they stay on top. The terrain server flattens the ground under these too, from level
+  12 tiles up, so only airports near the camera cost a query. The start waits up to 100 s for the
+  departure airport. An airport built before its data arrived is rebuilt when it does.
 - **Nearby airports.** Every two seconds the game mode builds the airports within 40 km of the
   aircraft and removes those beyond 60 km. Starting at SFO brings in Oakland, Moffett, Hayward and
   Half Moon Bay.
 
-Taxiways, aprons and buildings are not generated yet. OurAirports has no taxiway data, so they
-will need OpenStreetMap. The HUD credits the open data along the bottom of the screen.
+Buildings, gates and taxiway signs are not generated yet. The HUD credits the open data along the
+bottom of the screen. `-RunwayShotHeight=400` raises the still camera to see a whole airfield.
+
+The runway material (`make_materials.py`) feeds vertex colours into the base colour. An earlier
+version named a pin that doesn't exist, which left the colour unconnected, and the triangles were
+wound the wrong way, so before this the generated runways were invisible and only the photo's
+own paint showed. Rendered checks now look for the dark asphalt to tell the two apart.
 
 ## Cesium for Unreal
 
@@ -222,5 +238,7 @@ The Google tiles also need adding to your ion account from its Asset Depot (asse
   copy in macOS's GeoServices framework.
 - Terrain: AWS Terrain Tiles (Mapzen terrarium), open data built from SRTM, GMTED, ETOPO1 and
   others; see the dataset's attribution page.
+- Taxiways and aprons: © OpenStreetMap contributors, under the Open Database License (ODbL). The
+  cached copies in `Game/Saved` stay local and aren't committed.
 - Imagery: Esri World Imagery (Esri, Maxar, Earthstar Geographics), under Esri's terms of use,
   which require the credit the HUD shows. Read them again before any public or commercial release.

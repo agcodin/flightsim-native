@@ -33,7 +33,7 @@ AFlightSimGameMode::AFlightSimGameMode()
 
 FString AFlightSimGameMode::Attribution() const
 {
-	return bOpenWorld ? TEXT("Imagery: Esri, Maxar, Earthstar Geographics | Terrain: AWS Terrain Tiles (Mapzen) | Airports: OurAirports") : FString();
+	return bOpenWorld ? TEXT("Imagery: Esri, Maxar, Earthstar Geographics | Terrain: AWS Terrain Tiles (Mapzen) | Airports: OurAirports, \u00A9 OpenStreetMap contributors") : FString();
 }
 
 void AFlightSimGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
@@ -117,10 +117,7 @@ void AFlightSimGameMode::SetUpWorld()
 	bOpenWorld = bServing && (FParse::Param(FCommandLine::Get(), TEXT("OpenWorld")) || !Ion || Ion->DefaultIonAccessToken.IsEmpty());
 
 	// Both georeferences go to the threshold, so the aircraft starts near Unreal's origin.
-	for (FRunway& R : Airport->Runways)
-	{
-		Terrain->ResolveBlocking(R);
-	}
+	Terrain->PrepareBlocking(*Airport);
 	const FRunwayEnd& Start = Rwy->Ends[End];
 	const double StartH = Rwy->HeightM[End];
 	Geo->SetOriginLongitudeLatitudeHeight(FVector(Start.Lon, Start.Lat, StartH));
@@ -170,11 +167,13 @@ void AFlightSimGameMode::SetUpWorld()
 
 	GetWorldTimerManager().SetTimer(AirportTimer, this, &AFlightSimGameMode::UpdateAirports, 2.0f, true, 1.0f);
 
-	// -RunwayShot: watch from a still camera 60 m above the runway, behind the threshold markings,
+	// -RunwayShot: watch from a still camera 60 m (or -RunwayShotHeight=) above the runway, behind the threshold markings,
 	// so the flight test's screenshots show the paint (from the aircraft's camera, blur hides it).
 	if (FParse::Param(FCommandLine::Get(), TEXT("RunwayShot")))
 	{
-		const FVector Eye = AAirportActor::RunwayPoint(*Rwy, End, -40, 0, 60, Geo);
+		double ShotHeight = 60;
+		FParse::Value(FCommandLine::Get(), TEXT("RunwayShotHeight="), ShotHeight);
+		const FVector Eye = AAirportActor::RunwayPoint(*Rwy, End, -40, 0, ShotHeight, Geo);
 		const FVector Look = AAirportActor::RunwayPoint(*Rwy, End, 160, 0, 0, Geo);
 		ACameraActor* Cam = World->SpawnActor<ACameraActor>(Eye, (Look - Eye).Rotation());
 		FPostProcessSettings& PP = Cam->GetCameraComponent()->PostProcessSettings;
@@ -227,21 +226,25 @@ void AFlightSimGameMode::UpdateAirports()
 			It.RemoveCurrent();
 		}
 	}
+	// Airports built before OpenStreetMap answered get their taxiways now.
+	for (const auto& Pair : Airports)
+	{
+		const FAirport* A = FAirportDatabase::Get().Find(Pair.Key);
+		if (Pair.Value && !Pair.Value->bBuiltWithOsm && A && A->Osm == FAirport::EOsm::Loaded)
+		{
+			Pair.Value->Build(*A, Geo);
+		}
+	}
 	for (FAirport* A : FAirportDatabase::Get().Near(Llh.Y, Llh.X, AirportRadiusM))
 	{
 		if (Airports.Contains(A->Icao) || Resolving.Contains(A->Icao))
 		{
 			continue;
 		}
-		TArray<FRunway*> Runways;
-		for (FRunway& R : A->Runways)
-		{
-			Runways.Add(&R);
-		}
 		Resolving.Add(A->Icao);
 		TWeakObjectPtr<AFlightSimGameMode> Weak(this);
 		const FString Icao = A->Icao;
-		Terrain->ResolveAsync(Runways, [Weak, Icao]
+		Terrain->PrepareAsync(*A, [Weak, Icao]
 		{
 			if (AFlightSimGameMode* Self = Weak.Get())
 			{

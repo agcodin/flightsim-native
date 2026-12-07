@@ -13,6 +13,7 @@ struct FRunway;
  * An airport's runways built from Game/Data/runways.json: paved surfaces with collision (JSBSim's
  * ground traces land on them) and FAA-style painted markings, namely threshold keys, the runway
  * number and L/C/R letter, centreline dashes, aiming points, touchdown zone bars and edge lines.
+ * Taxiways and aprons come from OpenStreetMap, with yellow centrelines and hold-short lines.
  */
 UCLASS()
 class FLIGHTSIM_API AAirportActor : public AActor
@@ -32,4 +33,6 @@ public:
 	TObjectPtr<UProceduralMeshComponent> Mesh;
 
 	FString Icao;
+	/** False if OpenStreetMap hadn't answered yet, so the game mode builds it again once it has. */
+	bool bBuiltWithOsm = false;
 };

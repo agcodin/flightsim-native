@@ -103,6 +103,13 @@ FAirportDatabase::FAirportDatabase()
 			Airport.Lat += (R.Ends[0].Lat + R.Ends[1].Lat) / (2.0 * Airport.Runways.Num());
 			Airport.Lon += (R.Ends[0].Lon + R.Ends[1].Lon) / (2.0 * Airport.Runways.Num());
 		}
+		for (const FRunway& R : Airport.Runways)
+		{
+			for (const FRunwayEnd& E : R.Ends)
+			{
+				Airport.Bounds += FVector2D(E.Lon, E.Lat);
+			}
+		}
 		const int32 Index = Airports.Add(MoveTemp(Airport));
 		const FAirport& Added = Airports[Index];
 		ByIcao.Add(Added.Icao, Index);
@@ -145,6 +152,158 @@ TArray<FAirport*> FAirportDatabase::Near(double Lat, double Lon, double RadiusM)
 				}
 			}
 		}
+	}
+	return Out;
+}
+
+TArray<FAirport*> FAirportDatabase::AirportsIn(double South, double West, double North, double East, double MarginM)
+{
+	TArray<FAirport*> Out;
+	const double MidLat = (South + North) / 2;
+	const double Radius = Geo::DistanceM(South, West, North, East) / 2 + MarginM + 8000;
+	const double MLat = MarginM / 111000.0;
+	const double MLon = MarginM / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(MidLat))));
+	for (FAirport* A : Near(MidLat, (West + East) / 2, Radius))
+	{
+		if (A->Bounds.Max.Y + MLat >= South && A->Bounds.Min.Y - MLat <= North && A->Bounds.Max.X + MLon >= West && A->Bounds.Min.X - MLon <= East)
+		{
+			Out.Add(A);
+		}
+	}
+	return Out;
+}
+
+double FAirport::SurfaceHeight(double QLat, double QLon) const
+{
+	double Sum = 0, Weights = 0;
+	for (const FRunway& R : Runways)
+	{
+		const FVector2D A = Geo::ToLocal(Lat, Lon, R.Ends[0].Lat, R.Ends[0].Lon);
+		const FVector2D B = Geo::ToLocal(Lat, Lon, R.Ends[1].Lat, R.Ends[1].Lon);
+		const FVector2D P = Geo::ToLocal(Lat, Lon, QLat, QLon);
+		const FVector2D AB = B - A;
+		const double T = FMath::Clamp(FVector2D::DotProduct(P - A, AB) / FMath::Max(1.0, AB.SizeSquared()), 0.0, 1.0);
+		const double D2 = FVector2D::DistSquared(P, A + AB * T);
+		// The +1 keeps the weight finite on the centreline, where one runway then outweighs any other
+		// by its distance to the fourth power.
+		const double W = 1.0 / (D2 * D2 + 1.0);
+		Sum += W * FMath::Lerp(R.HeightM[0], R.HeightM[1], T);
+		Weights += W;
+	}
+	return Weights > 0 ? Sum / Weights : 0.0;
+}
+
+double FAirport::DefaultTaxiwayWidthM() const
+{
+	double Longest = 0;
+	for (const FRunway& R : Runways)
+	{
+		Longest = FMath::Max(Longest, R.LengthM);
+	}
+	return Longest >= 2400 ? 23.0 : Longest >= 1500 ? 15.0 : 10.5;
+}
+
+TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWidthM)
+{
+	TArray<FPavement> Out;
+	TSharedPtr<FJsonObject> Root;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root)
+	{
+		return Out;
+	}
+	auto Points = [](const TArray<TSharedPtr<FJsonValue>>& Geometry)
+	{
+		TArray<FVector2D> P;
+		for (const TSharedPtr<FJsonValue>& G : Geometry)
+		{
+			const TSharedPtr<FJsonObject> O = G->AsObject();
+			if (O && O->HasField(TEXT("lat")))
+			{
+				P.Add(FVector2D(O->GetNumberField(TEXT("lon")), O->GetNumberField(TEXT("lat"))));
+			}
+		}
+		return P;
+	};
+	auto Str = [](const TSharedPtr<FJsonObject>& O, const TCHAR* Field)
+	{
+		FString V;
+		O->TryGetStringField(Field, V);  // missing tags are normal, and GetStringField would log each
+		return V;
+	};
+	auto Closed = [](const TArray<FVector2D>& P) { return P.Num() >= 4 && P[0].Equals(P.Last(), 1e-9); };
+	const TArray<TSharedPtr<FJsonValue>>* Elements;
+	if (!Root->TryGetArrayField(TEXT("elements"), Elements))
+	{
+		return Out;
+	}
+	for (const TSharedPtr<FJsonValue>& V : *Elements)
+	{
+		const TSharedPtr<FJsonObject> E = V->AsObject();
+		const TSharedPtr<FJsonObject>* Tags;
+		if (!E || !E->TryGetObjectField(TEXT("tags"), Tags))
+		{
+			continue;
+		}
+		const FString Aeroway = Str((*Tags), TEXT("aeroway"));
+		const bool bApron = Aeroway == TEXT("apron");
+		const bool bTaxi = Aeroway == TEXT("taxiway") || Aeroway == TEXT("taxilane");
+		if (!bApron && !bTaxi)
+		{
+			continue;
+		}
+		if (Str(E, TEXT("type")) == TEXT("relation"))
+		{
+			// Multipolygon aprons: each closed outer ring on its own (holes and split rings are skipped).
+			const TArray<TSharedPtr<FJsonValue>>* Members;
+			if (bApron && E->TryGetArrayField(TEXT("members"), Members))
+			{
+				for (const TSharedPtr<FJsonValue>& M : *Members)
+				{
+					const TSharedPtr<FJsonObject> MO = M->AsObject();
+					const TArray<TSharedPtr<FJsonValue>>* Geometry;
+					if (MO && Str(MO, TEXT("role")) == TEXT("outer") && MO->TryGetArrayField(TEXT("geometry"), Geometry))
+					{
+						FPavement P{ FPavement::EKind::Apron, 0, Points(*Geometry) };
+						if (Closed(P.LonLat))
+						{
+							Out.Add(MoveTemp(P));
+						}
+					}
+				}
+			}
+			continue;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Geometry;
+		if (!E->TryGetArrayField(TEXT("geometry"), Geometry))
+		{
+			continue;
+		}
+		FPavement P;
+		P.LonLat = Points(*Geometry);
+		if (P.LonLat.Num() < 2)
+		{
+			continue;
+		}
+		if (bApron || (Closed(P.LonLat) && Str((*Tags), TEXT("area")) == TEXT("yes")))
+		{
+			if (!Closed(P.LonLat))
+			{
+				continue;
+			}
+			P.Kind = bApron ? FPavement::EKind::Apron : FPavement::EKind::TaxiwayArea;
+		}
+		else
+		{
+			// "23", "23 m", "75 ft" or "75'".
+			const FString W = Str((*Tags), TEXT("width"));
+			double Width = FCString::Atod(*W);
+			if (W.Contains(TEXT("ft")) || W.Contains(TEXT("'")))
+			{
+				Width *= 0.3048;
+			}
+			P.WidthM = Width >= 5 && Width <= 60 ? Width : DefaultWidthM * (Aeroway == TEXT("taxilane") ? 0.7 : 1.0);
+		}
+		Out.Add(MoveTemp(P));
 	}
 	return Out;
 }
@@ -200,6 +359,18 @@ namespace Geo
 		const double Y = FMath::Sin(DL) * FMath::Cos(P1);
 		const double X = FMath::Cos(P0) * FMath::Sin(P1) - FMath::Sin(P0) * FMath::Cos(P1) * FMath::Cos(DL);
 		return FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Y, X)) + 360.0, 360.0);
+	}
+
+	FVector2D ToLocal(double Lat0, double Lon0, double Lat, double Lon)
+	{
+		const double Mpd = EarthRadiusM * PI / 180.0;
+		return FVector2D((Lon - Lon0) * Mpd * FMath::Cos(FMath::DegreesToRadians(Lat0)), (Lat - Lat0) * Mpd);
+	}
+
+	FVector2D FromLocal(double Lat0, double Lon0, const FVector2D& M)
+	{
+		const double Mpd = EarthRadiusM * PI / 180.0;
+		return FVector2D(Lon0 + M.X / (Mpd * FMath::Cos(FMath::DegreesToRadians(Lat0))), Lat0 + M.Y / Mpd);
 	}
 
 	void Offset(double Lat, double Lon, double HeadingDeg, double DistM, double& OutLat, double& OutLon)

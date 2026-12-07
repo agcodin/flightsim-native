@@ -4,6 +4,7 @@
 #include "GeoData.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
+#include "Algo/Reverse.h"
 
 namespace
 {
@@ -75,8 +76,145 @@ namespace
 			V.Append({ A, B, Cc, D });
 			N.Append({ Up, Up, Up, Up });
 			C.Append({ Col, Col, Col, Col });
-			// A, B, C, D go round anticlockwise seen from above; Unreal wants clockwise front faces.
-			I.Append({ Base, Base + 2, Base + 1, Base, Base + 3, Base + 2 });
+			// A, B, C, D go round anticlockwise seen from above (east right, north up), which is the
+			// front for these meshes. (Checked by rendering: the other order is culled.)
+			I.Append({ Base, Base + 1, Base + 2, Base, Base + 2, Base + 3 });
+		}
+	};
+
+	const FLinearColor TaxiAsphalt(0.045f, 0.045f, 0.047f);
+	const FLinearColor ApronConcrete(0.13f, 0.13f, 0.125f);
+	const FLinearColor Yellow(0.8f, 0.55f, 0.02f);
+
+	/**
+	 * Builds flat shapes given in metres east and north of the airport, each vertex lifted onto the
+	 * airport's surface height plus an offset (negative, so runways stay on top of taxiways and
+	 * taxiways on top of aprons).
+	 */
+	struct FPavedBuilder
+	{
+		FMeshBuilder& Out;
+		TFunction<FVector(const FVector2D&, double)> World;
+		FVector Up;
+
+		void Tri(FVector2D A, FVector2D B, FVector2D C, double Dz, const FLinearColor& Col)
+		{
+			if (FVector2D::CrossProduct(B - A, C - A) < 0)
+			{
+				Swap(B, C);  // anticlockwise from above
+			}
+			const int32 Base = Out.V.Num();
+			Out.V.Append({ World(A, Dz), World(B, Dz), World(C, Dz) });
+			Out.N.Append({ Up, Up, Up });
+			Out.C.Append({ Col, Col, Col });
+			Out.I.Append({ Base, Base + 1, Base + 2 });
+		}
+
+		/** Split until no edge is longer than 50 m, so big shapes follow the surface. */
+		void TriFine(const FVector2D& A, const FVector2D& B, const FVector2D& C, double Dz, const FLinearColor& Col, int32 Depth = 0)
+		{
+			const double Longest = FMath::Max3(FVector2D::Distance(A, B), FVector2D::Distance(B, C), FVector2D::Distance(C, A));
+			if (Longest <= 50 || Depth >= 6)
+			{
+				Tri(A, B, C, Dz, Col);
+				return;
+			}
+			const FVector2D AB = (A + B) / 2, BC = (B + C) / 2, CA = (C + A) / 2;
+			TriFine(A, AB, CA, Dz, Col, Depth + 1);
+			TriFine(AB, B, BC, Dz, Col, Depth + 1);
+			TriFine(CA, BC, C, Dz, Col, Depth + 1);
+			TriFine(AB, BC, CA, Dz, Col, Depth + 1);
+		}
+
+		/** A band HalfWidth either side of A-B, cut into pieces of 40 m at most. */
+		void Band(const FVector2D& A, const FVector2D& B, double HalfWidth, double Dz, const FLinearColor& Col)
+		{
+			const double Len = FVector2D::Distance(A, B);
+			if (Len < 0.01)
+			{
+				return;
+			}
+			const FVector2D Dir = (B - A) / Len, R(Dir.Y, -Dir.X);
+			const int32 Pieces = FMath::Max(1, FMath::CeilToInt32(Len / 40.0));
+			for (int32 K = 0; K < Pieces; ++K)
+			{
+				const FVector2D P0 = A + Dir * (Len * K / Pieces), P1 = A + Dir * (Len * (K + 1) / Pieces);
+				Tri(P0 - R * HalfWidth, P0 + R * HalfWidth, P1 + R * HalfWidth, Dz, Col);
+				Tri(P0 - R * HalfWidth, P1 + R * HalfWidth, P1 - R * HalfWidth, Dz, Col);
+			}
+		}
+
+		void Disc(const FVector2D& C, double Radius, double Dz, const FLinearColor& Col)
+		{
+			constexpr int32 Sides = 12;
+			for (int32 K = 0; K < Sides; ++K)
+			{
+				const double A0 = 2 * PI * K / Sides, A1 = 2 * PI * (K + 1) / Sides;
+				Tri(C, C + Radius * FVector2D(FMath::Cos(A0), FMath::Sin(A0)), C + Radius * FVector2D(FMath::Cos(A1), FMath::Sin(A1)), Dz, Col);
+			}
+		}
+
+		/** Ear clipping; holes and self-crossing outlines are not handled. */
+		void Polygon(TArray<FVector2D> P, double Dz, const FLinearColor& Col)
+		{
+			if (P.Num() > 1 && P[0].Equals(P.Last(), 0.01))
+			{
+				P.Pop();
+			}
+			double Area = 0;
+			for (int32 K = 0; K < P.Num(); ++K)
+			{
+				Area += FVector2D::CrossProduct(P[K], P[(K + 1) % P.Num()]);
+			}
+			if (Area < 0)
+			{
+				Algo::Reverse(P);
+			}
+			TArray<int32> Idx;
+			for (int32 K = 0; K < P.Num(); ++K)
+			{
+				Idx.Add(K);
+			}
+			int32 Guard = 0;
+			while (Idx.Num() > 3 && Guard++ < P.Num() * P.Num())
+			{
+				bool bClipped = false;
+				for (int32 K = 0; K < Idx.Num() && !bClipped; ++K)
+				{
+					const FVector2D& A = P[Idx[(K + Idx.Num() - 1) % Idx.Num()]];
+					const FVector2D& B = P[Idx[K]];
+					const FVector2D& C = P[Idx[(K + 1) % Idx.Num()]];
+					if (FVector2D::CrossProduct(B - A, C - B) <= 0)
+					{
+						continue;  // reflex corner
+					}
+					bool bEmpty = true;
+					for (int32 Q : Idx)
+					{
+						const FVector2D& X = P[Q];
+						if (&X != &A && &X != &B && &X != &C && FVector2D::CrossProduct(B - A, X - A) > 0
+							&& FVector2D::CrossProduct(C - B, X - B) > 0 && FVector2D::CrossProduct(A - C, X - C) > 0)
+						{
+							bEmpty = false;
+							break;
+						}
+					}
+					if (bEmpty)
+					{
+						TriFine(A, B, C, Dz, Col);
+						Idx.RemoveAt(K);
+						bClipped = true;
+					}
+				}
+				if (!bClipped)
+				{
+					break;
+				}
+			}
+			if (Idx.Num() == 3)
+			{
+				TriFine(P[Idx[0]], P[Idx[1]], P[Idx[2]], Dz, Col);
+			}
 		}
 	};
 }
@@ -246,11 +384,99 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 
+	// Taxiways and aprons from OpenStreetMap, on the airport's surface height.
+	FMeshBuilder Taxi, TaxiMarks;
+	const FVector Up = Geo->ComputeEastSouthUpToUnrealTransformation(Centre).TransformVector(FVector::UpVector).GetSafeNormal();
+	auto World = [&](const FVector2D& Metres, double Dz)
+	{
+		const FVector2D LL = Geo::FromLocal(Airport.Lat, Airport.Lon, Metres);
+		return Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(LL.X, LL.Y, Airport.SurfaceHeight(LL.Y, LL.X) + Dz)) - Centre;
+	};
+	FPavedBuilder Surface{ Taxi, World, Up }, Lines{ TaxiMarks, World, Up };
+	TArray<TPair<FVector2D, FVector2D>> RunwayAxes;
+	for (const FRunway& R : Airport.Runways)
+	{
+		RunwayAxes.Add({ Geo::ToLocal(Airport.Lat, Airport.Lon, R.Ends[0].Lat, R.Ends[0].Lon), Geo::ToLocal(Airport.Lat, Airport.Lon, R.Ends[1].Lat, R.Ends[1].Lon) });
+	}
+	for (const FPavement& Pv : Airport.Pavements)
+	{
+		TArray<FVector2D> P;
+		for (const FVector2D& LL : Pv.LonLat)
+		{
+			P.Add(Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X));
+		}
+		if (Pv.IsArea())
+		{
+			const bool bApron = Pv.Kind == FPavement::EKind::Apron;
+			Surface.Polygon(P, bApron ? -0.15 : -0.10, bApron ? ApronConcrete : TaxiAsphalt);
+			continue;
+		}
+		const double HW = Pv.WidthM / 2;
+		for (int32 K = 0; K + 1 < P.Num(); ++K)
+		{
+			Surface.Band(P[K], P[K + 1], HW, -0.08, TaxiAsphalt);
+			Lines.Band(P[K], P[K + 1], 0.15, -0.04, Yellow);
+		}
+		for (const FVector2D& Node : P)
+		{
+			Surface.Disc(Node, HW, -0.08, TaxiAsphalt);
+		}
+
+		// Hold-short lines where the taxiway crosses a line parallel to a runway: two dashed lines
+		// on the runway side, two solid on the taxiway side.
+		for (int32 Ri = 0; Ri < Airport.Runways.Num(); ++Ri)
+		{
+			const FRunway& R = Airport.Runways[Ri];
+			const FVector2D R0 = RunwayAxes[Ri].Key, U = (RunwayAxes[Ri].Value - R0).GetSafeNormal();
+			const double RLen = FVector2D::Distance(R0, RunwayAxes[Ri].Value);
+			const FVector2D Left(-U.Y, U.X);
+			const double Hold = R.WidthM >= 45 ? 76.0 : 60.0;
+			for (int32 K = 0; K + 1 < P.Num(); ++K)
+			{
+				const double DA = FVector2D::DotProduct(P[K] - R0, Left), DB = FVector2D::DotProduct(P[K + 1] - R0, Left);
+				for (double Side : { -1.0, 1.0 })
+				{
+					if ((DA - Side * Hold) * (DB - Side * Hold) >= 0)
+					{
+						continue;
+					}
+					const FVector2D X = P[K] + (P[K + 1] - P[K]) * ((Side * Hold - DA) / (DB - DA));
+					const double Along = FVector2D::DotProduct(X - R0, U);
+					if (Along < -100 || Along > RLen + 100)
+					{
+						continue;
+					}
+					const FVector2D Away = Left * Side;
+					const double Span = HW * 1.1;
+					for (int32 L = 0; L < 4; ++L)
+					{
+						const FVector2D O = X + Away * (L * 0.45);
+						if (L >= 2)
+						{
+							Lines.Band(O - U * Span, O + U * Span, 0.15, -0.04, Yellow);
+							continue;
+						}
+						for (double S = -Span; S < Span; S += 1.8)
+						{
+							Lines.Band(O + U * S, O + U * FMath::Min(S + 0.9, Span), 0.15, -0.04, Yellow);
+						}
+					}
+				}
+			}
+		}
+	}
+	bBuiltWithOsm = Airport.Osm == FAirport::EOsm::Loaded;
+
+	Mesh->ClearAllMeshSections();
 	Mesh->CreateMeshSection_LinearColor(0, Paved.V, Paved.I, Paved.N, {}, Paved.C, {}, /*bCreateCollision=*/true);
 	Mesh->CreateMeshSection_LinearColor(1, Marks.V, Marks.I, Marks.N, {}, Marks.C, {}, /*bCreateCollision=*/false);
+	Mesh->CreateMeshSection_LinearColor(2, Taxi.V, Taxi.I, Taxi.N, {}, Taxi.C, {}, /*bCreateCollision=*/true);
+	Mesh->CreateMeshSection_LinearColor(3, TaxiMarks.V, TaxiMarks.I, TaxiMarks.N, {}, TaxiMarks.C, {}, /*bCreateCollision=*/false);
 	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VertexColor.M_VertexColor")))
 	{
-		Mesh->SetMaterial(0, Mat);
-		Mesh->SetMaterial(1, Mat);
+		for (int32 Section = 0; Section < 4; ++Section)
+		{
+			Mesh->SetMaterial(Section, Mat);
+		}
 	}
 }

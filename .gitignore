@@ -24,3 +24,4 @@ Game/Plugins/JSBSimFlightDynamicsModel/Resources/JSBSim/
 Game/*.xcworkspace
 Game/.vscode/
 Game/Content/Aircraft/
+__pycache__/

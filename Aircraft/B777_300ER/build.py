@@ -17,7 +17,7 @@ import bpy, bmesh
 import numpy as np
 from mathutils import Vector, Matrix
 import kit
-from kit import pchip, cosine_space, supercritical, symmetric, section_loop
+from kit import pchip, cosine_space, supercritical, symmetric, section_loop, rigid, mirror, smoothstep
 
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 OUT = pathlib.Path(args[0]) if args else HERE / 'out'
@@ -77,16 +77,38 @@ interp = lambda x, xs, vs: float(np.interp(x, xs, vs))
 # Boeing 3-view: upper and lower lines in side view and plan half-width, by station. The nose is
 # drooped (tip 0.55 m below the centreline); the tail cone's lower line sweeps up at 12.9 degrees
 # to a tall, narrow end face that holds the APU exhaust.
-_fx = [0.0, 0.05, 0.2, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0,
+_fx = [0.0, 0.2, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0,
        55.0, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73.0, L]
-_fup = [5.21, 5.58, 5.74, 5.97, 6.23, 6.74, 7.03, 7.32, 7.55, 7.74, 7.90, 8.18, 8.40, 8.54, 8.74, 8.81, 8.86,
+_fup = [5.21, 5.74, 5.97, 6.23, 6.74, 7.03, 7.32, 7.55, 7.74, 7.90, 8.18, 8.40, 8.54, 8.74, 8.81, 8.86,
         8.86, 8.86, 8.86, 8.86, 8.85, 8.72, 8.66, 8.62, 8.58, 8.47, 8.36, 8.25, 8.12, 8.00, 7.87, 7.72, 7.55, 7.35, 7.15, 7.10]
-_flo = [5.21, 4.85, 4.60, 4.43, 4.15, 3.95, 3.76, 3.63, 3.49, 3.34, 3.21, 3.01, 2.82, 2.73, 2.69, 2.66, 2.66,
+_flo = [5.21, 4.71, 4.45, 4.15, 3.95, 3.76, 3.63, 3.49, 3.34, 3.21, 3.01, 2.82, 2.73, 2.69, 2.66, 2.66,
         2.66, 2.76, 2.90, 3.02, 3.22, 3.43, 3.66, 3.89, 4.12, 4.35, 4.58, 4.80, 5.03, 5.26, 5.49, 5.72, 5.95, 6.17, 6.30, 6.34]
 # Plan half-width; the drawing's end face is a sliver, widened to hold the ~0.5 m exhaust.
-_fhw = [0.0, 0.30, 0.47, 0.70, 0.96, 1.22, 1.45, 1.61, 1.82, 1.99, 2.15, 2.42, 2.66, 2.84, 2.98, 3.08, 3.10,
+_fhw = [0.0, 0.47, 0.70, 0.96, 1.22, 1.45, 1.61, 1.82, 1.99, 2.15, 2.42, 2.66, 2.84, 2.98, 3.08, 3.10,
         3.10, 3.06, 3.01, 2.94, 2.84, 2.73, 2.60, 2.45, 2.28, 2.04, 1.75, 1.53, 1.40, 1.33, 1.17, 0.89, 0.64, 0.43, 0.27, 0.25]
-crown_f, keel_f, half_f = pchip(_fx, _fup), pchip(_fx, _flo), pchip(_fx, _fhw)
+# The lower line's first two stations are smoothed to a 0.6 m tip radius; the drawing's line
+# weight makes them unreliable that close to the tip.
+# The nose is interpolated in squared distance from the tip, which gives a round tip (a sphere's
+# half-width grows as the square root of the distance back from it) instead of a flat face.
+_NT = _fup[0]
+_n = _fx.index(10.0) + 1
+_nose_w2 = pchip(_fx[:_n], [w * w for w in _fhw[:_n]])
+_nose_u2 = pchip(_fx[:_n], [(z - _NT) ** 2 for z in _fup[:_n]])
+_nose_l2 = pchip(_fx[:_n], [(_NT - z) ** 2 for z in _flo[:_n]])
+_tail = slice(_n - 1, None)
+_tail_u, _tail_l, _tail_w = pchip(_fx[_tail], _fup[_tail]), pchip(_fx[_tail], _flo[_tail]), pchip(_fx[_tail], _fhw[_tail])
+
+
+def half_f(x):
+    return math.sqrt(max(0.0, _nose_w2(x))) if x < 10.0 else _tail_w(x)
+
+
+def crown_f(x):
+    return _NT + math.sqrt(max(0.0, _nose_u2(x))) if x < 10.0 else _tail_u(x)
+
+
+def keel_f(x):
+    return _NT - math.sqrt(max(0.0, _nose_l2(x))) if x < 10.0 else _tail_l(x)
 
 
 def section(x):
@@ -98,8 +120,8 @@ def section(x):
 
 
 def squareness(x):
-    """Superellipse exponent: a little squarer than an ellipse round the flight deck."""
-    return 2.0 + 0.35 * max(0.0, 1 - x / 4.5) * (x > 0.6)
+    """Superellipse exponent of the cross-section (2 = ellipse)."""
+    return 2.0
 
 
 def surface_point(x, th):
@@ -318,7 +340,7 @@ def build_wings(K):
             s.ngon(rings[0], 'WingPaint', flip=True); s.ngon(rings[-1], 'WingPaint')
         # Krueger flap: a panel under the leading edge just inboard of the pylon.
         y0, y1 = P['krueger']
-        b = hinge_bone(K, f'Krueger_{sname}', y0, y1, 0.12, side, below=True)
+        b = hinge_bone(K, f'Krueger_{sname}', y0, y1, 0.03, side, below=True)
         s = K.part(f'Krueger_{sname}', b)
         rings = []
         for y in span_stations(y0, y1):
@@ -541,21 +563,37 @@ def build_gear(K):
     # Nose gear: vertical leg at x 5.89 from the axle up into the fuselage, twin wheels, doors.
     nx = P['nose_gear_x']
     keel = section(nx)[2]
-    leg_top = keel + 0.9
-    pivot = Vector((nx - 0.55, 0, leg_top))
+    pivot = Vector((nx - 0.29, 0, keel + 1.1))     # retracts forward about this point
     K.bone('NoseGear', 'Root', pivot, (0, 1, 0))
     ng = K.part('NoseGear', 'NoseGear')
     axle = Vector((nx, 0, P['nose_axle_z']))
     ng.tube(pivot, axle + Vector((-0.05, 0, 0.95)), 0.15, 'GearPaint', n=20)
     ng.tube(axle + Vector((-0.05, 0, 1.0)), axle + Vector((0, 0, 0.12)), 0.1, 'Chrome', n=18)
     ng.tube(axle + Vector((0, -P['nose_wheel_pitch'] / 2 - 0.1, 0)), axle + Vector((0, P['nose_wheel_pitch'] / 2 + 0.1, 0)), 0.07, 'GearPaint', n=12)
-    ng.tube(pivot + Vector((-0.2, 0, -0.3)), axle + Vector((-1.5, 0, 1.4)), 0.07, 'GearPaint', n=12)   # drag brace
+    ng.tube(pivot + Vector((-0.2, 0, -0.3)), axle + Vector((-1.2, 0, 1.6)), 0.07, 'GearPaint', n=12)   # drag brace
     for s in (1, -1):
         tyre(ng, axle + Vector((0, s * P['nose_wheel_pitch'] / 2, 0)), 1, P['nose_tyre_d'], P['nose_tyre_w'], s)
+    # Two long doors under the well (x 2.0-5.6), shut while the gear is down. Each is a slab
+    # following the fuselage's underside, hinged on its outer edge at y +-0.85.
+    def under(x, y, off):
+        w, zt, zb, zm = section(x); bz = zm - zb
+        t = min(0.999, y / w)
+        z = zm - bz * math.sqrt(1 - t * t)
+        return Vector((x, y, z)) + Vector((0, y / w ** 2, (z - zm) / bz ** 2)).normalized() * off
+    dx0, dx1, dy0, dy1 = 2.0, 5.6, 0.22, 0.85
     for s, nm in ((1, 'R'), (-1, 'L')):
-        b = K.bone(f'NoseDoor_{nm}', 'Root', (nx - 1.3, s * 0.75, keel + 0.12), (1, 0, 0))
+        h0, h1 = under(dx0, dy1, 0.012), under(dx1, dy1, 0.012)
+        b = K.bone(f'NoseDoor_{nm}', 'Root', (h0.x, s * h0.y, h0.z), (h1 - h0).normalized() * Vector((1, s, 1)))
         d = K.part(f'NoseDoor_{nm}', b)
-        d.box((nx + 0.1, s * 0.82, keel - 0.45), (2.6, 0.04, 1.1), 'Paint', bevel=0.02)
+        rings = []
+        for x in [dx0 + (dx1 - dx0) * i / 16 for i in range(17)]:
+            ys = [dy0 + (dy1 - dy0) * j / 8 for j in range(9)]
+            pts = [under(x, y, 0.012) for y in ys] + [under(x, y, -0.02) for y in reversed(ys)]
+            rings.append(d.verts([Vector((q.x, s * q.y, q.z)) for q in pts]))
+        d.grid(rings, 'Paint', uv=lambda i, k: (0.0, 0.02))
+        d.ngon(rings[0], 'Paint', flip=True); d.ngon(rings[-1], 'Paint')
+        if s < 0:
+            bmesh.ops.reverse_faces(d.bm, faces=d.bm.faces[:])
 
     # Main gear: vertical leg at y +-5.485 from the truck (axle z 0.62) to the trunnion at z 3.95,
     # a side brace inboard and up to (y +-4.0, z 3.35), and a six-wheel truck on three axles.
@@ -677,6 +715,64 @@ def paint_textures():
     return save(col, 'T_777_Fuselage_BC'), save(orm, 'T_777_Fuselage_ORM')
 
 
+# ====================================================================== animation clips
+def build_animations(K):
+    """Clips keyed by position (frame 0 = stowed / down, frame 100 = fully deployed / up), so the
+    game scrubs them with the flap lever, speedbrake lever and gear travel."""
+    head = lambda n: Vector(K.bones[n][1])
+    axis = lambda n: Vector(K.bones[n][2]).normalized()
+    def both(poses):
+        """Right-side transforms plus their mirror images on the left bones."""
+        out = {}
+        for n, T in poses.items():
+            out[n] = T
+            if n.endswith('_R'):
+                out[n[:-2] + '_L'] = mirror(T)
+        return out
+    slats = ['SlatIn'] + [f'Slat{i + 1}' for i in range(len(P['slats']))]
+    # Track direction for the flaps: aft and a little down along the wing's lower surface.
+    track = Vector((1, 0, -0.12)).normalized()
+
+    def flaps(p):
+        """p = flap angle / 30: detents 1, 5, 15, 20, 25 and 30 sit at p 0.03 ... 1."""
+        fowler = smoothstep(0.0, 0.6, p)
+        sealed, gapped = smoothstep(0.0, 0.15, p), smoothstep(0.75, 0.85, p)
+        pose = {
+            'FlapIn_R': rigid(axis('FlapIn_R'), 30 * p, head('FlapIn_R'), track * 1.3 * fowler),
+            'Flaperon_R': rigid(axis('Flaperon_R'), 20 * p, head('Flaperon_R')),
+            'FlapOut_R': rigid(axis('FlapOut_R'), 30 * p, head('FlapOut_R'), track * 0.9 * fowler),
+            # The Krueger swings down and forward from under the leading edge.
+            'Krueger_R': rigid(axis('Krueger_R'), 125 * smoothstep(0.0, 0.15, p), head('Krueger_R')),
+        }
+        for sl in slats:
+            n = f'{sl}_R'
+            # Sealed against the leading edge for take-off, gapped for landing (flaps 25 and 30).
+            move = Vector((-0.35 * sealed - 0.2 * gapped, 0, -0.1 * sealed - 0.15 * gapped))
+            pose[n] = rigid(axis(n), -(16 * sealed + 8 * gapped), head(n), move)
+        return both(pose)
+
+    def spoilers(p):
+        """p = speedbrake lever, all spoilers up to 60 degrees."""
+        return both({f'Spoiler{i + 1}_R': rigid(axis(f'Spoiler{i + 1}_R'), -60 * p, head(f'Spoiler{i + 1}_R'))
+                     for i in range(len(P['spoilers']))})
+
+    def gear(p):
+        """p = gear travel, 0 down and locked, 1 up and locked. Doors open, legs retract (mains
+        inboard, nose forward), doors close."""
+        door = smoothstep(0.0, 0.15, p) * (1 - smoothstep(0.85, 1.0, p))
+        leg = smoothstep(0.12, 0.88, p)
+        return both({
+            'MainDoor_R': rigid((1, 0, 0), -88 * door, head('MainDoor_R')),
+            'MainGear_R': rigid((1, 0, 0), -88 * leg, head('MainGear_R')),
+            'NoseDoor_R': rigid(axis('NoseDoor_R'), 90 * door, head('NoseDoor_R')),
+            'NoseGear': rigid((0, 1, 0), 105 * leg, head('NoseGear')),
+        })
+
+    K.action('Flaps', flaps)
+    K.action('Spoilers', spoilers, samples=4)
+    K.action('Gear', gear)
+
+
 # ====================================================================== build
 def main():
     bc, orm = paint_textures()
@@ -704,6 +800,7 @@ def main():
     # Frame (x aft, y right, z up) -> Blender (x forward, y left, z up), origin at the nose tip.
     to_blender = lambda p: Vector((-p.x, -p.y, p.z))
     K.build(to_blender)
+    build_animations(K)
     K.export(OUT)
     bpy.ops.wm.save_as_mainfile(filepath=str(OUT / 'B777_300ER.blend'))
     tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in K.objs)

@@ -1,0 +1,23 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.8",
+	"Category": "",
+	"Description": "Desktop flight simulator: JSBSim flight dynamics over a Cesium globe.",
+	"Modules": [
+		{
+			"Name": "FlightSim",
+			"Type": "Runtime",
+			"LoadingPhase": "Default",
+			"AdditionalDependencies": ["Engine"]
+		}
+	],
+	"Plugins": [
+		{ "Name": "JSBSimFlightDynamicsModel", "Enabled": true },
+		{ "Name": "GeoReferencing", "Enabled": true },
+		{ "Name": "SunPosition", "Enabled": true },
+		{ "Name": "EnhancedInput", "Enabled": true },
+		{ "Name": "PythonScriptPlugin", "Enabled": true },
+		{ "Name": "EditorScriptingUtilities", "Enabled": true }
+	],
+	"TargetPlatforms": ["Mac", "Windows"]
+}

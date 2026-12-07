@@ -2,7 +2,7 @@
 (for checking against three-view drawings) and perspective close-ups.
 
 usage: blender -b <file.blend> -P Aircraft/render.py -- <out_dir> [views...]
-views: side top front quarter gear engine (default all)
+views: side top front quarter rear gear engine nose noseside nosetop (default all)
 """
 import math, sys, pathlib
 import bpy
@@ -10,7 +10,7 @@ from mathutils import Vector, Euler
 
 args = sys.argv[sys.argv.index('--') + 1:]
 out = pathlib.Path(args[0]); out.mkdir(parents=True, exist_ok=True)
-views = args[1:] or ['side', 'top', 'front', 'quarter', 'rear', 'gear', 'engine', 'nose']
+views = args[1:] or ['side', 'top', 'front', 'quarter', 'rear', 'gear', 'engine', 'nose', 'noseside', 'nosetop']
 
 sc = bpy.context.scene
 sc.render.engine = 'BLENDER_EEVEE' if 'BLENDER_EEVEE' in [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items] else 'BLENDER_EEVEE_NEXT'
@@ -86,5 +86,13 @@ for v in views:
         shoot('gear', (hi.x - 22, 16, 2.0), (hi.x - 34, 4, 2.2), lens=28)
     elif v == 'engine':
         shoot('engine', (hi.x - 14, 22, 3.5), (hi.x - 27, 9.5, 3.0), lens=35)
+    elif v == 'noseside':   # orthographic close-up of the first 16 m, from the left
+        ground.hide_render = True
+        shoot('noseside', (hi.x - 8, 200, 5.6), (hi.x - 8, 0, 5.6), ortho=17, res=(1700, 900))
+        ground.hide_render = False
+    elif v == 'nosetop':
+        ground.hide_render = True
+        shoot('nosetop', (hi.x - 8, 0, 200), (hi.x - 8, 0.0001, 0), ortho=17, res=(1700, 900))
+        ground.hide_render = False
     elif v == 'nose':
-        shoot('nose', (hi.x + 9, 9, 5.5), (hi.x - 6, 0, 4.8), lens=35)
+        shoot('nose', (hi.x + 20, 22, 6.5), (hi.x - 7, 0, 5.2), lens=85)

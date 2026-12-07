@@ -16,3 +16,11 @@ Game/Plugins/*/Intermediate/
 # JSBSim headers and dylibs staged into its Unreal plugin (rebuild with the README steps)
 ThirdParty/jsbsim/UnrealEngine/Plugins/JSBSimFlightDynamicsModel/Source/ThirdParty/JSBSim/Include/
 ThirdParty/jsbsim/UnrealEngine/Plugins/JSBSimFlightDynamicsModel/Source/ThirdParty/JSBSim/Lib/
+
+# Unreal project build output and staged JSBSim files (tools/stage_jsbsim.sh recreates them)
+Game/Plugins/JSBSimFlightDynamicsModel/Source/ThirdParty/JSBSim/Include/
+Game/Plugins/JSBSimFlightDynamicsModel/Source/ThirdParty/JSBSim/Lib/
+Game/Plugins/JSBSimFlightDynamicsModel/Resources/JSBSim/
+Game/*.xcworkspace
+Game/.vscode/
+Game/Content/Aircraft/

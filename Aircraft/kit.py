@@ -216,6 +216,27 @@ def make_material(name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, tex=None, or
     return m
 
 
+# ------------------------------------------------------------------ motion
+MIRROR_Y = Matrix.Diagonal((1, -1, 1, 1))
+
+
+def rigid(axis, angle_deg, pivot, move=(0, 0, 0)):
+    """4x4 transform in the build frame: turn angle_deg about an axis through pivot, then move."""
+    pv = Vector(pivot)
+    R = Matrix.Rotation(math.radians(angle_deg), 4, Vector(axis).normalized())
+    return Matrix.Translation(Vector(move)) @ Matrix.Translation(pv) @ R @ Matrix.Translation(-pv)
+
+
+def mirror(T):
+    """The left-side twin of a right-side transform."""
+    return MIRROR_Y @ T @ MIRROR_Y
+
+
+def smoothstep(a, b, x):
+    t = min(1.0, max(0.0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+
+
 # ------------------------------------------------------------------ assembly and export
 class Kit:
     def __init__(self, name):
@@ -284,6 +305,39 @@ class Kit:
         self.arm, self.objs = arm, objs
         return arm, objs
 
+    def action(self, name, pose_fn, samples=20, frame_end=100, to_blender_matrix=Matrix.Diagonal((-1, -1, 1, 1))):
+        """An animation clip: pose_fn(p) for p in 0..1 gives {bone: 4x4 build-frame transform}; the
+        clip runs from frame 0 (p = 0) to frame_end (p = 1) with linear keys, so a game can scrub it
+        by position (flap lever, gear travel) instead of playing it in time."""
+        arm, C = self.arm, to_blender_matrix
+        ad = arm.animation_data or arm.animation_data_create()
+        act = bpy.data.actions.new(name); act.use_fake_user = True
+        ad.action = act
+        prefs = bpy.context.preferences.edit
+        old = prefs.keyframe_new_interpolation_type
+        prefs.keyframe_new_interpolation_type = 'LINEAR'
+        for pb in arm.pose.bones:
+            pb.rotation_mode = 'QUATERNION'
+        for i in range(samples + 1):
+            p = i / samples
+            frame = round(p * frame_end)
+            poses = pose_fn(p)
+            for n, T in poses.items():
+                pb = arm.pose.bones[n]
+                pb.matrix = C @ T @ C @ arm.data.bones[n].matrix_local
+                bpy.context.view_layer.update()
+            for n in poses:
+                pb = arm.pose.bones[n]
+                pb.keyframe_insert('location', frame=frame)
+                pb.keyframe_insert('rotation_quaternion', frame=frame)
+        prefs.keyframe_new_interpolation_type = old
+        act.use_frame_range = True
+        act.frame_start, act.frame_end = 0, frame_end
+        ad.action = None
+        for pb in arm.pose.bones:
+            pb.matrix_basis = Matrix.Identity(4)
+        return act
+
     def export(self, out_dir):
         out_dir = pathlib.Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
         bpy.ops.object.select_all(action='DESELECT')
@@ -291,7 +345,9 @@ class Kit:
         for o in self.objs: o.select_set(True)
         bpy.context.view_layer.objects.active = self.arm
         bpy.ops.export_scene.fbx(filepath=str(out_dir / f'{self.name}.fbx'), use_selection=True, object_types={'ARMATURE', 'MESH'},
-                                 add_leaf_bones=False, bake_anim=False, mesh_smooth_type='EDGE', apply_scale_options='FBX_SCALE_UNITS',
+                                 add_leaf_bones=False, bake_anim=bool(bpy.data.actions), bake_anim_use_all_actions=True,
+                                 bake_anim_use_nla_strips=False, bake_anim_force_startend_keying=True, bake_anim_simplify_factor=0.0, mesh_smooth_type='EDGE', apply_scale_options='FBX_SCALE_UNITS',
                                  axis_forward='-Z', axis_up='Y', path_mode='COPY', embed_textures=False, use_tspace=True)
         bpy.ops.export_scene.gltf(filepath=str(out_dir / f'{self.name}.glb'), export_format='GLB', use_selection=True,
-                                  export_yup=True, export_apply=False, export_animations=False)
+                                  export_yup=True, export_apply=False, export_animations=True,
+                                  export_animation_mode='ACTIONS')

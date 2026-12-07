@@ -156,6 +156,11 @@ private:
 	// -FlightTestRTO: a rejected take-off from 120 kt instead, to check brakes, speedbrake and reversers.
 	bool bTestRTO = false, bAborted = false, bStopped = false;
 	double AbortTime = 0;
+	// -FlightTestHandsOff: the take-off with nobody on the rudder, to see how straight the FDM rolls.
+	bool bTestHandsOff = false;
+	// -FlightTestTaxi: taxi at 15 kt, a full tiller turn, then a stop.
+	bool bTestTaxi = false;
+	double TaxiTurnKts = 10;
 	double TestHeading = -1;
 	FVector TestStart = FVector::ZeroVector;
 	double NextShot = 2.0;

@@ -175,8 +175,17 @@ terrain that hasn't streamed in yet, the plugin now asks the game for the ground
 answers from the terrain server's tiles (sea level plus the geoid where it has none), so the
 radio altitude stays right on a long final over San Francisco Bay.
 
-Without anyone on the rudder the inherited FDM can wander a few degrees off the runway heading above
-120 kt, depending on frame rate. Its ground handling needs tuning.
+The yaw keys (Q and E) steer the nosewheel as well as the rudder. They act like the tiller and the
+pedals together, and full deflection gives the sharpest turn the tyres can hold at that speed,
+about 0.08 g sideways. That allows the full 70 degrees below about 5 kt, 22 degrees at 15 kt and
+the pedals' 7 degrees from 27 kt up. With full steering at every speed the nose tyre slid at 56
+degrees of slip and the aircraft ploughed straight on. `-FlightTestTaxi` checks this by taxiing at
+15 kt and holding full right steering from 25 s to 45 s at `-TaxiTurnKts=` (default 10). The
+turn settles in about 3 s, with a radius of 15 m at 5 kt, 58 m at 13 kt and 110 m at 18 kt, and
+the nose tyre slips 1 to 2 degrees. `-FlightTestHandsOff` runs the take-off with nobody on the
+rudder. It holds the runway heading to within 0.1 degree up to 150 kt at both 30 and 60 fps.
+An earlier build drifted a few degrees, but that was the coarse terrain under the wheels, which
+the runway collision channel has since fixed.
 
 Rendering needs Xcode's Metal toolchain (839 MB from Apple), which Xcode 27 no longer installs by
 default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in

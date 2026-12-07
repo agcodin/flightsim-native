@@ -150,6 +150,9 @@ void AAircraftPawn::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("FlightTestSeconds="), TestDuration);
 	bTestShots = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestShots"));
 	bTestRTO = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestRTO"));
+	bTestHandsOff = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestHandsOff"));
+	bTestTaxi = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestTaxi"));
+	FParse::Value(FCommandLine::Get(), TEXT("TaxiTurnKts="), TaxiTurnKts);
 
 	Super::BeginPlay();
 
@@ -402,9 +405,13 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	C.Elevator = Elevator;
 	C.Aileron = Aileron;
 	C.Rudder = Rudder;
-	// The pedals steer the nosewheel through its full 70 degrees only at taxi speed, fading to a
-	// tenth of that by 40 kt, as the tiller hands over to the pedals on the real aircraft.
-	C.Steer = Rudder * FMath::GetMappedRangeValueClamped(FVector2D(10.0, 40.0), FVector2D(1.0, 0.1), FDM->AircraftState.GroundSpeedKts);
+	// One control steers like both the tiller (70 degrees) and the pedals (7 degrees): full
+	// deflection gives the sharpest turn the tyres can hold at this speed, about 0.08 g sideways
+	// on a 31.2 m wheelbase, so the nosewheel rolls instead of ploughing. That is the full 70
+	// degrees below about 5 kt, 22 at 15 kt, and the pedals' 7 from 27 kt up.
+	const double Speed = FDM->AircraftState.GroundSpeedKts * 0.514444;
+	const double MaxSteerDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(31.2 * 0.08 * 9.81, Speed * Speed)), 7.0, 70.0);
+	C.Steer = Rudder * MaxSteerDeg / 70.0;
 	C.Flap = FlapDetentsDeg[FlapDetent] / FlapDetentsDeg.Last();
 	const double Brake = bBrakesHeld ? 1.0 : 0.0;
 	C.LeftBrake = C.RightBrake = C.CenterBrake = Brake;
@@ -520,6 +527,29 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 		LogTest();
 		return;
 	}
+	if (bTestTaxi)
+	{
+		// Taxi at 15 kt (-TaxiTurnKts=, default 10, in the turn), full right tiller from 25 s to 45 s, then straight
+		// and brake to a stop at 55 s. Logs the turn radius about the main gear.
+		const bool bTurn = TestTime > 25.0 && TestTime < 45.0;
+		const double Target = TestTime > 55.0 ? 0.0 : (bTurn ? TaxiTurnKts : 15.0);
+		ThrottleHold = FMath::Clamp(ThrottleHold + 0.004 * (Target - S.GroundSpeedKts) * DeltaSeconds, 0.0, 0.5);
+		Throttle = Target > 0 ? FMath::Clamp(ThrottleHold + 0.02 * (Target - S.GroundSpeedKts), 0.0, 0.5) : 0.0;
+		bBrakesHeld = Target == 0.0 || S.GroundSpeedKts > Target + 3.0;
+		FlapDetent = 0;
+		Elevator = 0;
+		Aileron = 0;
+		Rudder = bTurn ? 1.0 : 0.0;
+		const double YawRate = FMath::RadiansToDegrees(S.EulerRates.Z);
+		if (TestTime >= NextLog && FMath::Abs(YawRate) > 0.1)
+		{
+			UE_LOG(LogAircraft, Display, TEXT("TAXI t=%.0f GS=%.1f kt yaw rate %.1f deg/s, turn radius %.1f m, nose tyre slip %.1f deg"),
+				TestTime, S.GroundSpeedKts, YawRate, S.GroundSpeedKts * 0.514444 / FMath::DegreesToRadians(FMath::Abs(YawRate)),
+				ReadProperty(TEXT("gear/unit[0]/slip-angle-deg")));
+		}
+		LogTest();
+		return;
+	}
 	Throttle = FMath::Min(1.0, TestTime / 3.0);
 	const bool bRotate = S.CalibratedAirSpeedKts > 155.0;
 	const double TargetPitch = bRotate ? FMath::Min(10.0, (S.CalibratedAirSpeedKts - 155.0) * 0.5 + 2.0) : 0.0;
@@ -531,7 +561,7 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 		TestHeading = S.LocalEulerAngles.Yaw;
 	}
 	const double YawRate = FMath::RadiansToDegrees(S.EulerRates.Z);
-	Rudder = FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(S.LocalEulerAngles.Yaw, TestHeading) - 0.3 * YawRate, -1.0, 1.0);
+	Rudder = bTestHandsOff ? 0.0 : FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(S.LocalEulerAngles.Yaw, TestHeading) - 0.3 * YawRate, -1.0, 1.0);
 	if (S.AltitudeAGLFt > 50.0 && S.AltitudeRateFtps > 5.0)
 	{
 		FDM->Commands.GearDown = 0.0;

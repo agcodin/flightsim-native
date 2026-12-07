@@ -106,7 +106,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Speedbrake | `/` | |
 | Brakes, parking brake | B (hold), P | |
 | Chase / nose camera | V | |
-| Look around, zoom | mouse, mouse wheel | right stick |
+| Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
 The FDM's structural frame is offset to our mesh in the pawn (`StructuralFrameOrigin`), and its
 gear contact points are moved to our model's wheelbase and track.
@@ -133,8 +133,9 @@ It holds the brakes off, sets flaps 5 and full thrust, rotates at 155 kt, raises
 climbing, then puts in right aileron and right rudder near the end to check their directions. Add
 `-FlightTestShots` (without `-NullRHI`) for a screenshot every 6 s.
 
-Rendering needs Xcode's Metal toolchain, which Xcode 27 no longer installs by default:
-`xcodebuild -downloadComponent MetalToolchain`.
+Rendering needs Xcode's Metal toolchain (839 MB from Apple), which Xcode 27 no longer installs by
+default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
+`Game/Saved/Screenshots/MacEditor`.
 
 ## Cesium for Unreal
 

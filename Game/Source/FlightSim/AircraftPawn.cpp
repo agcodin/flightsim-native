@@ -84,6 +84,8 @@ void FPositionClip::Apply(UAircraftMeshComponent* Mesh, double P) const
 AAircraftPawn::AAircraftPawn()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	// Pawns placed in a level get an AI controller by default; this one waits for the player.
+	AutoPossessAI = EAutoPossessAI::Disabled;
 
 	Mesh = CreateDefaultSubobject<UAircraftMeshComponent>(TEXT("Mesh"));
 	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -124,6 +126,16 @@ AAircraftPawn::AAircraftPawn()
 	NoseCamera->SetRelativeLocation(FVector(-420.0, -55.0, 620.0));
 	NoseCamera->SetFieldOfView(70.0f);
 	NoseCamera->SetAutoActivate(false);
+
+	// Keep auto-exposure within daylight (EV100 12 to 15). Against a dark backdrop, such as the empty
+	// globe before Cesium's tiles load, it otherwise brightens until the white aircraft burns out.
+	for (UCameraComponent* Camera : {ChaseCamera.Get(), NoseCamera.Get()})
+	{
+		FPostProcessSettings& PP = Camera->PostProcessSettings;
+		PP.bOverride_AutoExposureMinBrightness = PP.bOverride_AutoExposureMaxBrightness = true;
+		PP.AutoExposureMinBrightness = 12.0f;
+		PP.AutoExposureMaxBrightness = 15.0f;
+	}
 }
 
 void AAircraftPawn::BeginPlay()
@@ -199,6 +211,8 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Axis("Throttle", &AAircraftPawn::OnThrottle);
 	Axis("Brakes", &AAircraftPawn::OnBrakes);
 	Input->BindAction(Actions["Look"], ETriggerEvent::Triggered, this, &AAircraftPawn::OnLook);
+	Input->BindAction(Actions["MouseLook"], ETriggerEvent::Triggered, this, &AAircraftPawn::OnMouseLook);
+	Axis("LookHold", &AAircraftPawn::OnLookHold);
 	Input->BindAction(Actions["Zoom"], ETriggerEvent::Triggered, this, &AAircraftPawn::OnZoom);
 	Input->BindAction(Actions["FlapsDown"], ETriggerEvent::Started, this, &AAircraftPawn::OnFlapsDown);
 	Input->BindAction(Actions["FlapsUp"], ETriggerEvent::Started, this, &AAircraftPawn::OnFlapsUp);
@@ -249,8 +263,11 @@ void AAircraftPawn::BuildInput()
 	Map(FlapsUp, EKeys::LeftBracket); Map(FlapsUp, EKeys::F6);
 	Map(Action("Speedbrake", EV::Boolean), EKeys::Slash);
 	Map(Action("Camera", EV::Boolean), EKeys::V);
-	UInputAction* Look = Action("Look", EV::Axis2D);
-	Map(Look, EKeys::Mouse2D); Map(Look, EKeys::Gamepad_Right2D);
+	// The mouse looks around only while the right button is held, so stray movement (and the burst
+	// a window gets when it opens) leaves the camera alone. The right stick always looks.
+	Map(Action("MouseLook", EV::Axis2D), EKeys::Mouse2D);
+	Map(Action("LookHold", EV::Boolean), EKeys::RightMouseButton);
+	Map(Action("Look", EV::Axis2D), EKeys::Gamepad_Right2D);
 	Map(Action("Zoom", EV::Axis1D), EKeys::MouseWheelAxis);
 
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -267,6 +284,14 @@ void AAircraftPawn::OnLook(const FInputActionValue& V)
 	const FVector2D D = V.Get<FVector2D>();
 	LookYaw = FMath::Fmod(LookYaw + D.X * 1.5, 360.0);
 	LookPitch = FMath::Clamp(LookPitch + D.Y * 1.5, -80.0, 60.0);
+}
+
+void AAircraftPawn::OnMouseLook(const FInputActionValue& V)
+{
+	if (bLookHeld && !bFlightTest)
+	{
+		OnLook(V);
+	}
 }
 
 void AAircraftPawn::OnZoom(const FInputActionValue& V)

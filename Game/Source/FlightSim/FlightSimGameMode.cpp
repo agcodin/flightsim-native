@@ -13,7 +13,7 @@ void AFlightSimGameMode::HandleStartingNewPlayer_Implementation(APlayerControlle
 {
 	for (TActorIterator<AAircraftPawn> It(GetWorld()); It; ++It)
 	{
-		if (!It->GetController())
+		if (!Cast<APlayerController>(It->GetController()))
 		{
 			NewPlayer->Possess(*It);
 			return;

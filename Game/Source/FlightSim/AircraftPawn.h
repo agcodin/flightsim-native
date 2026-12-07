@@ -106,6 +106,8 @@ private:
 	void OnThrottle(const FInputActionValue& V) { ThrottleInput = V.Get<float>(); }
 	void OnBrakes(const FInputActionValue& V) { bBrakesHeld = V.Get<bool>(); }
 	void OnLook(const FInputActionValue& V);
+	void OnMouseLook(const FInputActionValue& V);
+	void OnLookHold(const FInputActionValue& V) { bLookHeld = V.Get<bool>(); }
 	void OnZoom(const FInputActionValue& V);
 	void OnFlapsDown();
 	void OnFlapsUp();
@@ -130,7 +132,7 @@ private:
 	TMap<FName, FPositionClip> Sampled;
 
 	float PitchInput = 0, RollInput = 0, YawInput = 0, ThrottleInput = 0;
-	bool bBrakesHeld = false;
+	bool bBrakesHeld = false, bLookHeld = false;
 	double Elevator = 0, Aileron = 0, Rudder = 0, Throttle = 0;
 	int32 FlapDetent = 0;
 	double LookYaw = 0, LookPitch = -8;

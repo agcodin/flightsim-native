@@ -52,7 +52,7 @@
 	<ixy unit="SLUG*FT2"> 0.015488805 </ixy> <!-- Values from YASIM Solver (old 787 FDM) -->
 	<ixz unit="SLUG*FT2"> 0.015488805 </ixz> <!-- Values from YASIM Solver (old 787 FDM) -->
 	<iyz unit="SLUG*FT2">         0 </iyz>
-   <emptywt unit="LBS" > 370000 </emptywt> <!-- Supposed to be 242000 but the plane acts too heavy with that setting -->
+   <emptywt unit="LBS" > 370000 </emptywt> <!-- 777-300ER operating empty weight, 167.8 t -->
    <location name="CG" unit="IN"> <!-- Values from YASIM Solver (old 787 FDM) -->
      <x> 133.9 </x>
      <y> 0.0 </y>
@@ -256,8 +256,8 @@
     <thruster file="direct">
      <location unit="IN">
       <x> -39.4 </x>
-     <y> -464.6 </y>
-     <z> -114.2 </z>
+     <y> -378.3 </y>  <!-- our model: engines 9.61 m out, axis 3.0 m above the ground -->
+     <z> -107.9 </z>
      </location>
      <orient unit="DEG">
        <pitch> 0.00 </pitch>
@@ -273,8 +273,8 @@
     <thruster file="direct">
      <location unit="IN">
       <x> -39.4 </x>
-     <y> 464.6 </y>
-     <z> -114.2 </z>
+     <y> 378.3 </y>  <!-- our model: engines 9.61 m out, axis 3.0 m above the ground -->
+     <z> -107.9 </z>
      </location>
      <orient unit="DEG">
        <pitch> 0.00 </pitch>

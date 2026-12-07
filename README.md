@@ -100,6 +100,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Pitch | W / S or up / down arrows | left stick |
 | Roll | A / D or left / right arrows | left stick |
 | Rudder and nosewheel | Q / E | shoulder buttons |
+| Thrust reversers (on the ground, at idle) | T, then R / F for reverse thrust | |
 | Throttle | R / F or Page Up / Page Down | triggers |
 | Flaps (0, 1, 5, 15, 20, 25, 30) | `]` / `[` or F7 / F6 | |
 | Gear | G (stays down while on the ground) | |
@@ -108,8 +109,19 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Chase / nose camera | V | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
+`AFlightSimHUD` draws a primary flight display in the lower left (attitude with pitch ladder and
+bank scale, speed and altitude tapes, vertical speed and heading) and an engine and configuration
+panel in the lower right (N1, thrust levers, flaps, gear, speedbrake, parking brake).
+
+The pedals steer the nosewheel through its full 70° only up to 10 kt, fading to 7° by 40 kt, so
+taxiing turns tightly and the take-off roll doesn't swerve. The plugin's steering command is now its
+own (`Commands.Steer`) instead of the rudder's, so the game can scale it. The reversers turn each
+engine's thrust 2 rad, which gives 42% of forward thrust backwards.
+
 The FDM's structural frame is offset to our mesh in the pawn (`StructuralFrameOrigin`), and its
-gear contact points are moved to our model's wheelbase and track.
+gear contact points and engines are moved to our model's wheelbase, track and engine positions.
+Weights and thrust already match the 777-300ER: 370,000 lb empty, 145.5 t of fuel capacity and
+115,300 lbf per GE90-115B.
 
 JSBSim's plugin places the aircraft through Epic's GeoReferencingSystem, so the KSFO level has one
 with the same origin as the Cesium georeference. `make_ksfo_level.py` checks that both map Unreal
@@ -129,9 +141,14 @@ A headless check flies a scripted take-off from 28L and logs the state once a se
 grep "TEST t\|BONES" ~/Library/Logs/FlightSim/FlightSim.log
 ```
 
-It holds the brakes off, sets flaps 5 and full thrust, rotates at 155 kt, raises the gear once
-climbing, then puts in right aileron and right rudder near the end to check their directions. Add
-`-FlightTestShots` (without `-NullRHI`) for a screenshot every 6 s.
+It holds the brakes off, sets flaps 5 and full thrust, keeps the runway heading with the rudder,
+rotates at 155 kt, raises the gear once climbing, then puts in right aileron and right rudder near
+the end to check their directions. Add `-FlightTestShots` (without `-NullRHI`) for a screenshot every
+6 s, or `-FlightTestRTO` for a rejected take-off from 120 kt with full brakes, speedbrake and
+reversers, which logs the stopping distance (about 1,140 m from brake release).
+
+Without anyone on the rudder the inherited FDM can wander a few degrees off the runway heading above
+120 kt, depending on frame rate. Its ground handling needs tuning.
 
 Rendering needs Xcode's Metal toolchain (839 MB from Apple), which Xcode 27 no longer installs by
 default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in

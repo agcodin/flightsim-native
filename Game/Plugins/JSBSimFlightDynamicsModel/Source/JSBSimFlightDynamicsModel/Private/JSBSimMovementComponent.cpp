@@ -673,7 +673,7 @@ void UJSBSimMovementComponent::CopyToJSBSim()
   FCS->SetDeCmd(Commands.Elevator);
   FCS->SetPitchTrimCmd(Commands.PitchTrim);
   FCS->SetDrCmd(-Commands.Rudder); // Rudder
-  FCS->SetDsCmd(Commands.Rudder); // Steering
+  FCS->SetDsCmd(Commands.Steer); // Steering (FlightSim: its own command, so the game can scale it with speed)
   FCS->SetYawTrimCmd(-Commands.YawTrim);
   FCS->SetDfCmd(Commands.Flap);
   FCS->SetDsbCmd(Commands.SpeedBrake);

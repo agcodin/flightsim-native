@@ -149,6 +149,7 @@ void AAircraftPawn::BeginPlay()
 	bFlightTest = FParse::Param(FCommandLine::Get(), TEXT("FlightTest"));
 	FParse::Value(FCommandLine::Get(), TEXT("FlightTestSeconds="), TestDuration);
 	bTestShots = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestShots"));
+	bTestRTO = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestRTO"));
 
 	Super::BeginPlay();
 
@@ -220,6 +221,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Speedbrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnSpeedbrakeToggle);
 	Input->BindAction(Actions["ParkingBrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnParkingBrakeToggle);
 	Input->BindAction(Actions["Camera"], ETriggerEvent::Started, this, &AAircraftPawn::OnCameraToggle);
+	Input->BindAction(Actions["Reverse"], ETriggerEvent::Started, this, &AAircraftPawn::OnReverseToggle);
 }
 
 void AAircraftPawn::BuildInput()
@@ -263,6 +265,7 @@ void AAircraftPawn::BuildInput()
 	Map(FlapsUp, EKeys::LeftBracket); Map(FlapsUp, EKeys::F6);
 	Map(Action("Speedbrake", EV::Boolean), EKeys::Slash);
 	Map(Action("Camera", EV::Boolean), EKeys::V);
+	Map(Action("Reverse", EV::Boolean), EKeys::T);
 	// The mouse looks around only while the right button is held, so stray movement (and the burst
 	// a window gets when it opens) leaves the camera alone. The right stick always looks.
 	Map(Action("MouseLook", EV::Axis2D), EKeys::Mouse2D);
@@ -306,12 +309,31 @@ void AAircraftPawn::OnGearToggle()
 {
 	const bool bDown = FDM->Commands.GearDown > 0.5;
 	// The gear lever stays down while any gear carries weight.
-	const bool bOnGround = FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel; });
-	if (bDown && bOnGround)
+	if (bDown && IsOnGround())
 	{
 		return;
 	}
 	FDM->Commands.GearDown = bDown ? 0.0 : 1.0;
+}
+
+bool AAircraftPawn::IsOnGround() const
+{
+	return FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel; });
+}
+
+void AAircraftPawn::OnReverseToggle()
+{
+	// The reversers deploy only on the ground with the thrust levers at idle; the throttle keys then
+	// set reverse thrust. Stowing them brings the levers back to idle.
+	if (!bReverse && IsOnGround() && Throttle <= 0.05)
+	{
+		bReverse = true;
+	}
+	else if (bReverse)
+	{
+		bReverse = false;
+		Throttle = 0;
+	}
 }
 
 void AAircraftPawn::OnSpeedbrakeToggle() { FDM->Commands.SpeedBrake = FDM->Commands.SpeedBrake > 0.5 ? 0.0 : 1.0; }
@@ -341,7 +363,6 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	UpdateControls(DeltaSeconds);
 	UpdateAnimation(DeltaSeconds);
 	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
-	ShowStatus();
 }
 
 void AAircraftPawn::UpdateControls(float DeltaSeconds)
@@ -358,12 +379,25 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	C.Elevator = Elevator;
 	C.Aileron = Aileron;
 	C.Rudder = Rudder;
+	// The pedals steer the nosewheel through its full 70 degrees only at taxi speed, fading to a
+	// tenth of that by 40 kt, as the tiller hands over to the pedals on the real aircraft.
+	C.Steer = Rudder * FMath::GetMappedRangeValueClamped(FVector2D(10.0, 40.0), FVector2D(1.0, 0.1), FDM->AircraftState.GroundSpeedKts);
 	C.Flap = FlapDetentsDeg[FlapDetent] / FlapDetentsDeg.Last();
 	const double Brake = bBrakesHeld ? 1.0 : 0.0;
 	C.LeftBrake = C.RightBrake = C.CenterBrake = Brake;
 	for (FEngineCommand& E : FDM->EngineCommands)
 	{
 		E.Throttle = Throttle;
+	}
+	if (bReverse != bReverseApplied)
+	{
+		// JSBSim scales thrust by cos(reverser angle): 2 rad gives 42% of forward thrust backwards.
+		for (int32 i = 0; i < FDM->EngineCommands.Num(); ++i)
+		{
+			FString Out;
+			FDM->CommandConsole(FString::Printf(TEXT("propulsion/engine[%d]/reverser-angle-rad"), i), bReverse ? TEXT("2.0") : TEXT("0"), Out);
+		}
+		bReverseApplied = bReverse;
 	}
 }
 
@@ -404,46 +438,72 @@ void AAircraftPawn::UpdateAnimation(float DeltaSeconds)
 	Mesh->RefreshBoneTransforms();
 }
 
-void AAircraftPawn::ShowStatus()
-{
-	if (!GEngine)
-	{
-		return;
-	}
-	const FAircraftState& S = FDM->AircraftState;
-	double N1[2] = {0, 0};
-	for (int32 i = 0; i < FMath::Min(2, FDM->EngineStates.Num()); ++i)
-	{
-		N1[i] = FDM->EngineStates[i].N1;
-	}
-	const double Gear = FDM->Gears.Num() ? FDM->Gears[0].NormalizedPosition : 1.0;
-	const TCHAR* GearText = Gear > 0.99 ? TEXT("DOWN") : Gear < 0.01 ? TEXT("UP") : TEXT("TRANSIT");
-	const FString Text = FString::Printf(
-		TEXT("IAS %3.0f kt   GS %3.0f kt   ALT %5.0f ft   VS %+5.0f fpm   HDG %03.0f   PITCH %+4.1f   ROLL %+5.1f\n")
-		TEXT("THR %3.0f%%   N1 %4.1f / %4.1f   FLAPS %.0f   GEAR %s   SPD BRK %s   PARK BRK %s"),
-		S.CalibratedAirSpeedKts, S.GroundSpeedKts, S.AltitudeASLFt - GeoidHeightM * METER_TO_FEET, S.AltitudeRateFtps * 60.0,
-		FMath::Fmod(S.LocalEulerAngles.Yaw + 360.0, 360.0), S.LocalEulerAngles.Pitch, S.LocalEulerAngles.Roll,
-		Throttle * 100.0, N1[0], N1[1], FlapDetentsDeg[FlapDetent], GearText,
-		FDM->Commands.SpeedBrake > 0.5 ? TEXT("UP") : TEXT("DOWN"), FDM->Commands.ParkingBrake > 0.5 ? TEXT("SET") : TEXT("OFF"));
-	GEngine->AddOnScreenDebugMessage(int32(GetUniqueID()), 0.0f, FColor::White, Text);
-}
-
 void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 {
 	// Take off with flaps 5 and full thrust, rotate at 155 kt to 10 degrees, gear up once
 	// climbing, then check the controls' signs: a right roll input, then right rudder.
+	if (TestTime == 0)
+	{
+		TestStart = GetActorLocation();
+	}
 	TestTime += DeltaSeconds;
 	const FAircraftState& S = FDM->AircraftState;
 	const double Pitch = S.LocalEulerAngles.Pitch, Roll = S.LocalEulerAngles.Roll;
 	const double PitchRate = FMath::RadiansToDegrees(S.EulerRates.Y), RollRate = FMath::RadiansToDegrees(S.EulerRates.X);
 	FlapDetent = 2;
 	FDM->Commands.ParkingBrake = 0;
+	if (bTestRTO)
+	{
+		// Rejected take-off: full thrust to 120 kt, then idle, full brakes, speedbrake and
+		// reversers until 60 kt, and log the distance from brake release to the stop.
+		if (!bAborted)
+		{
+			Throttle = FMath::Min(1.0, TestTime / 3.0);
+			if (S.CalibratedAirSpeedKts > 120.0)
+			{
+				bAborted = true;
+				AbortTime = TestTime;
+				Throttle = 0;
+			}
+		}
+		else
+		{
+			bBrakesHeld = true;
+			FDM->Commands.SpeedBrake = 1.0;
+			if (!bReverse && TestTime > AbortTime + 1.0 && S.GroundSpeedKts > 60.0)
+			{
+				OnReverseToggle();
+			}
+			Throttle = bReverse && S.GroundSpeedKts > 60.0 ? 1.0 : 0.0;
+			if (bReverse && S.GroundSpeedKts <= 60.0)
+			{
+				OnReverseToggle();
+			}
+			if (S.GroundSpeedKts < 0.5 && !bStopped)
+			{
+				bStopped = true;
+				UE_LOG(LogAircraft, Display, TEXT("RTO stopped %.1f s after the abort, %.0f m from brake release"),
+					TestTime - AbortTime, FVector::Dist2D(GetActorLocation(), TestStart) / 100.0);
+			}
+		}
+		Elevator = 0;
+		Aileron = 0;
+		Rudder = 0;
+		LogTest();
+		return;
+	}
 	Throttle = FMath::Min(1.0, TestTime / 3.0);
 	const bool bRotate = S.CalibratedAirSpeedKts > 155.0;
 	const double TargetPitch = bRotate ? FMath::Min(10.0, (S.CalibratedAirSpeedKts - 155.0) * 0.5 + 2.0) : 0.0;
 	Elevator = bRotate ? FMath::Clamp(-0.12 * (TargetPitch - Pitch) + 0.15 * PitchRate, -1.0, 1.0) : 0.0;
 	Aileron = FMath::Clamp(-0.05 * Roll - 0.1 * RollRate, -1.0, 1.0);
-	Rudder = 0.0;
+	// Hold the runway heading with the rudder, as a pilot keeps the centreline.
+	if (TestTime == DeltaSeconds || TestHeading < 0)
+	{
+		TestHeading = S.LocalEulerAngles.Yaw;
+	}
+	const double YawRate = FMath::RadiansToDegrees(S.EulerRates.Z);
+	Rudder = FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(S.LocalEulerAngles.Yaw, TestHeading) - 0.3 * YawRate, -1.0, 1.0);
 	if (S.AltitudeAGLFt > 50.0 && S.AltitudeRateFtps > 5.0)
 	{
 		FDM->Commands.GearDown = 0.0;
@@ -457,9 +517,16 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 	{
 		Rudder = 0.5;
 	}
+	LogTest();
+}
+
+void AAircraftPawn::LogTest()
+{
+	const FAircraftState& S = FDM->AircraftState;
+	const double Pitch = S.LocalEulerAngles.Pitch, Roll = S.LocalEulerAngles.Roll;
 	if (bTestShots && TestTime >= NextShot)
 	{
-		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("FlightTest_%03d.png"), int32(TestTime)), false, false);
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("FlightTest_%03d.png"), int32(TestTime)), true, false);
 		NextShot += 6.0;
 	}
 	if (TestTime >= NextLog)

@@ -1,12 +1,14 @@
 #include "FlightSimGameMode.h"
 
 #include "AircraftPawn.h"
+#include "FlightSimHUD.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 
 AFlightSimGameMode::AFlightSimGameMode()
 {
 	DefaultPawnClass = nullptr;
+	HUDClass = AFlightSimHUD::StaticClass();
 }
 
 void AFlightSimGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)

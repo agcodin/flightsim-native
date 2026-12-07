@@ -53,6 +53,11 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
+	// For the flight display.
+	double GetThrottle() const { return Throttle; }
+	double GetFlapLeverDeg() const { return FlapDetentsDeg[FlapDetent]; }
+	bool AreReversersDeployed() const { return bReverse; }
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft")
 	TObjectPtr<UAircraftMeshComponent> Mesh;
 
@@ -115,12 +120,14 @@ private:
 	void OnSpeedbrakeToggle();
 	void OnParkingBrakeToggle();
 	void OnCameraToggle();
+	void OnReverseToggle();
+	bool IsOnGround() const;
 
 	void BuildInput();
 	void UpdateControls(float DeltaSeconds);
 	void UpdateAnimation(float DeltaSeconds);
 	void UpdateFlightTest(float DeltaSeconds);
-	void ShowStatus();
+	void LogTest();
 	double ReadProperty(const TCHAR* Name);
 
 	UPROPERTY(Transient)
@@ -133,6 +140,7 @@ private:
 
 	float PitchInput = 0, RollInput = 0, YawInput = 0, ThrottleInput = 0;
 	bool bBrakesHeld = false, bLookHeld = false;
+	bool bReverse = false, bReverseApplied = false;
 	double Elevator = 0, Aileron = 0, Rudder = 0, Throttle = 0;
 	int32 FlapDetent = 0;
 	double LookYaw = 0, LookPitch = -8;
@@ -143,5 +151,10 @@ private:
 	double TestTime = 0, NextLog = 0, TestDuration = 90;
 	// -FlightTestShots: a screenshot every 6 s of the test (needs a renderer, so not with -NullRHI).
 	bool bTestShots = false;
+	// -FlightTestRTO: a rejected take-off from 120 kt instead, to check brakes, speedbrake and reversers.
+	bool bTestRTO = false, bAborted = false, bStopped = false;
+	double AbortTime = 0;
+	double TestHeading = -1;
+	FVector TestStart = FVector::ZeroVector;
 	double NextShot = 2.0;
 };

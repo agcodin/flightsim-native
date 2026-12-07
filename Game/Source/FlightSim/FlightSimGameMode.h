@@ -54,6 +54,8 @@ private:
 
 	/** Sets the sun for -Time= and picks light brightness and camera exposure for the sun's height. */
 	void SetUpTimeOfDay(double Lon);
+	/** Clouds from -Clouds=BKN015 (METAR cover and base in hundreds of feet) and fog from -Visibility=metres. */
+	void SetUpWeather(double RunwayHeightM);
 	double LightBrightness = 30;
 	double ExposureMin = 12, ExposureMax = 15;   // EV100 for auto exposure
 };

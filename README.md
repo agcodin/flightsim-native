@@ -212,6 +212,19 @@ gear touches down 0.1 m off the centreline with 1.6 degrees of crab left, and th
 within 8 m of it. With 25 kt gusting 35 and light turbulence it lands 1.4 m off with 3.6 degrees
 of crab and stays within 6.5 m. The same wind from the right lands 0.6 m off.
 
+`-Clouds=BKN015` adds one cloud layer, written as in a METAR, with FEW, SCT, BKN or OVC and the
+base in hundreds of feet above the runway. Unreal's volumetric clouds draw it with the engine's
+simple cloud material. Scattered and broken layers are 1,500 m deep and an overcast is 600 m.
+Thicker cover lets less direct sun through and lets the cameras expose up to two stops darker,
+while the sky light is captured in real time so the clouds dim the ambient light as well.
+`-Visibility=800` (metres) adds height fog thick enough that a dark object fades to 2% contrast at
+that distance. It thins with height and takes its light from the sky, so it is grey by day and
+dark at night.
+
+| SCT025 with 1,500 m visibility | OVC005 with 800 m visibility |
+| --- | --- |
+| ![](docs/screens/ksfo_28L_fog_sct.png) | ![](docs/screens/ksfo_28L_ovc005.png) |
+
 JSBSim measures height with a ground trace. Where the trace hits nothing, such as over water or
 terrain that hasn't streamed in yet, the plugin now asks the game for the ground height. The game
 answers from the terrain server's tiles (sea level plus the geoid where it has none), so the

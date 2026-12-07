@@ -9,6 +9,11 @@
 #include "CesiumIonServer.h"
 #include "CesiumSunSky.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/VolumetricCloudComponent.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "CesiumUrlTemplateRasterOverlay.h"
 #include "EngineUtils.h"
 #include "FlightSimHUD.h"
@@ -157,6 +162,7 @@ void AFlightSimGameMode::SetUpWorld()
 	}
 
 	SetUpTimeOfDay(Start.Lon);
+	SetUpWeather(StartH);
 	SpawnAirport(*Airport);
 
 	// Line the aircraft up 70 m in from the runway end, so all of it is on the pavement, or with
@@ -343,6 +349,86 @@ void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 	ExposureMin = FMath::Lerp(12.0, -1.0, Night);
 	ExposureMax = FMath::Lerp(15.0, 1.0, Night);
 	UE_LOG(LogFlightSimWorld, Log, TEXT("Sun %.1f degrees up; lights at %.0f, exposure EV %.1f to %.1f"), SunElevation, LightBrightness, ExposureMin, ExposureMax);
+}
+
+void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
+{
+	UWorld* World = GetWorld();
+	FString Clouds;
+	FParse::Value(FCommandLine::Get(), TEXT("Clouds="), Clouds);
+	Clouds = Clouds.ToUpper();
+	double Visibility = 0;
+	FParse::Value(FCommandLine::Get(), TEXT("Visibility="), Visibility);
+
+	// One cloud layer, METAR style: FEW, SCT, BKN or OVC and the base in hundreds of feet above
+	// the runway. Cumulus-like layers are 1,500 m deep, an overcast 600 m. Unreal's simple volumetric
+	// cloud material makes the shapes; its coverage goes from clear at -0.3 to solid at +0.3, and
+	// each cover also sets how much direct sun gets through.
+	struct FCover { double Coverage, Sun; };
+	static const TMap<FString, FCover> Covers = {
+		{ TEXT("FEW"), { -0.18, 1.0 } }, { TEXT("SCT"), { -0.07, 0.9 } }, { TEXT("BKN"), { 0.12, 0.55 } }, { TEXT("OVC"), { 1.0, 0.03 } } };
+	const FCover* Cover = Clouds.Len() >= 6 ? Covers.Find(Clouds.Left(3)) : nullptr;
+	if (Cover)
+	{
+		const double BaseM = FCString::Atod(*Clouds.Mid(3)) * 100.0 * 0.3048;
+		const bool bOvercast = Clouds.StartsWith(TEXT("OVC"));
+		AVolumetricCloud* Cloud = World->SpawnActor<AVolumetricCloud>();
+		UVolumetricCloudComponent* C = Cloud->GetComponentByClass<UVolumetricCloudComponent>();
+		UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
+		if (C && Base)
+		{
+			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Base, Cloud);
+			M->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), float(Cover->Coverage));
+			M->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), 0.02f);
+			C->SetMaterial(M);
+			// Altitudes are in km above the sky atmosphere's ground, the WGS84 ellipsoid here.
+			C->SetLayerBottomAltitude(float((RunwayHeightM + BaseM) / 1000.0));
+			C->SetLayerHeight(bOvercast ? 0.6f : 1.5f);
+			C->SetTracingMaxDistance(80.0f);
+		}
+		for (TActorIterator<ACesiumSunSky> It(World); It; ++It)
+		{
+			if (It->DirectionalLight)
+			{
+				It->DirectionalLight->bCastCloudShadows = true;
+				It->DirectionalLight->CloudShadowStrength = 1.0f;
+				It->DirectionalLight->SetIntensity(It->DirectionalLight->Intensity * float(Cover->Sun));
+				It->DirectionalLight->MarkRenderStateDirty();
+			}
+			if (It->SkyLight)
+			{
+				// Capturing the sky as it is rendered lets the clouds darken the ambient light too.
+				It->SkyLight->SetRealTimeCapture(true);
+				It->SkyLight->bCloudAmbientOcclusion = true;
+				It->SkyLight->MarkRenderStateDirty();
+			}
+		}
+		// Under a thick deck the day is a few stops darker, so let the cameras expose for it.
+		ExposureMin -= FMath::Log2(1.0 / FMath::Max(Cover->Sun, 0.25));
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Clouds %s: base %.0f m above the runway, coverage %.2f, sun %.0f%%"), *Clouds, BaseM, Cover->Coverage, Cover->Sun * 100.0);
+	}
+	else if (!Clouds.IsEmpty())
+	{
+		UE_LOG(LogFlightSimWorld, Warning, TEXT("-Clouds=%s not understood; use FEW, SCT, BKN or OVC and three digits, as in BKN015"), *Clouds);
+	}
+
+	// Fog thick enough that a dark object fades to 2% contrast at the visibility (extinction
+	// 3.912 / visibility). Unreal's fog density is per km in cm units, so 39.12 / metres. It
+	// thins with height, to a third by about 300 m above the runway.
+	if (Visibility > 0)
+	{
+		AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>();
+		UExponentialHeightFogComponent* F = Fog->GetComponent();
+		F->SetFogDensity(float(39.12 / Visibility));
+		F->SetFogHeightFalloff(0.035f);
+		// Lit by the sky's ambient light, which follows the time of day, tinted from the
+		// atmosphere's blue towards the grey of real fog.
+		F->SetFogInscatteringColor(FLinearColor::Black);
+		F->SetSkyAtmosphereAmbientContributionColorScale(FLinearColor(1.4f, 1.0f, 0.65f));
+		F->SetFogMaxOpacity(1.0f);
+		F->SetStartDistance(0.0f);
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Fog: visibility %.0f m"), Visibility);
+	}
 }
 
 AAirportActor* AFlightSimGameMode::SpawnAirport(const FAirport& Airport)

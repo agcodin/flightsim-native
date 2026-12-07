@@ -1,0 +1,713 @@
+"""Builds a Boeing 777-300ER from published dimensions, entirely in code, and exports it for Unreal.
+
+usage: blender -b --factory-startup -P Aircraft/B777_300ER/build.py -- [out_dir]
+       (default out_dir: Aircraft/B777_300ER/out; writes B777_300ER.fbx/.glb/.blend and the textures)
+
+All numbers live in the parameter block below, in the frame x aft from the nose tip, y right of the
+centreline, z up from the ground with the aircraft at a typical static weight. Sources are listed in
+docs/777-300ER-geometry.md. Nothing here is copied from another 3D model.
+
+Moving parts each ride on their own bone (control surfaces, slats, spoilers, gear legs and doors,
+fan and wheels), with the bone head on the hinge and the bone along the hinge axis.
+"""
+import math, pathlib, sys
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import bpy, bmesh
+import numpy as np
+from mathutils import Vector, Matrix
+import kit
+from kit import pchip, cosine_space, supercritical, symmetric, section_loop
+
+args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+OUT = pathlib.Path(args[0]) if args else HERE / 'out'
+OUT.mkdir(parents=True, exist_ok=True)
+D2R = math.pi / 180
+
+# ====================================================================== parameters
+P = dict(
+    length=73.86,           # overall, nose tip to the stabiliser tip's trailing edge
+    fus_len=73.08,          # nose tip to the tail cone's end face (APU exhaust)
+    # Fuselage: 6.20 m circle centred 5.76 m up (keel 2.66, crown 8.86), constant from x 10 to 55.
+    fus_r=3.10, fus_zc=5.76, cyl_x0=10.0, cyl_x1=55.0,
+    # Wing planform stations from Boeing's 3-view: (y, leading edge x, trailing edge x).
+    wing_stations=[(0.0, 24.68, 40.12), (3.10, 26.89, 40.12), (8.7, 30.68, 40.12), (11.0, 32.26, 40.53),
+                   (12.0, 32.95, 40.87), (20.0, 38.47, 43.59), (22.7, 40.33, 44.45), (29.9, 45.29, 47.44),
+                   (31.0, 46.05, 48.24), (32.40, 48.50, 49.11)],
+    span=64.80, sob_y=3.10,
+    root_z=4.25, tip_z=7.70,                 # chord plane height at the side of body and at the tip
+    incidence=3.5, washout=-3.0,
+    tc=[(3.1, 0.145), (11.0, 0.11), (22.7, 0.10), (32.4, 0.095)],
+    # Movables (span ranges in y). Flap chord in metres inboard, then 29% of the local chord.
+    flap_in=(3.25, 8.7), flaperon=(8.75, 11.0), flap_out=(11.05, 22.7), aileron=(22.75, 29.9),
+    flap_chord=[(3.1, 3.0), (8.7, 2.6), (11.0, 2.4)], flap_frac=0.29, aileron_frac=0.25,
+    spoilers=[(3.5, 6.0), (6.1, 8.6), (8.8, 10.9), (11.1, 13.8), (13.9, 16.6), (16.7, 19.3), (19.4, 22.0)],
+    slat_in=(3.5, 8.0),
+    slats=[(10.8, 13.83), (13.87, 17.08), (17.12, 20.38), (20.42, 23.38), (23.42, 26.58), (26.62, 30.5)],
+    slat_chord=0.12, slat_in_chord=0.10, krueger=(8.1, 9.05),
+    canoes=[8.5, 13.85, 19.4],
+    # Engine (GE90-115B): inlet lip, axis, nacelle size, nozzles.
+    eng_y=9.61, eng_lip_x=25.76, eng_axis_z=3.0, eng_toe=-1.0, eng_pitch=-0.75,
+    fan_d=3.25, nac_hl_r=1.70, nac_max_r=1.96, fan_depth=1.45, n_blades=22,
+    fan_exit_x=30.75, fan_exit_r=1.50, core_exit_x=32.2, core_exit_r=0.70, plug_tip_x=33.4,
+    # Horizontal stabiliser stations (y, LE x, TE x), chord plane z at y 2.1 and dihedral.
+    hs_stations=[(0.0, 62.57, 69.75), (2.1, 64.33, 70.57), (4.0, 65.93, 71.32), (10.0, 70.97, 73.68), (10.765, 71.56, 73.86)],
+    hs_z=6.9, hs_dihedral=7.0, elevator=0.28,
+    # Fin stations (z, LE x, TE x) and thickness (z, metres).
+    fin_stations=[(7.5, 59.82, 69.0), (8.6, 60.9, 69.4), (10.0, 62.28, 69.92), (14.0, 66.30, 71.39),
+                  (17.0, 69.15, 72.49), (18.6, 70.75, 73.05)],
+    fin_thick=[(7.5, 0.95), (8.6, 0.9), (18.6, 0.4)], rudder_z0=9.0, rudder=0.32,
+    # Landing gear.
+    nose_gear_x=5.89, nose_axle_z=0.52, main_gear_x=37.11, main_track=10.97, main_axle_z=0.62, main_trunnion_z=3.95,
+    main_tyre_d=1.321, main_tyre_w=0.533, axle_pitch=1.46, wheel_pitch=1.40,
+    nose_tyre_d=1.092, nose_tyre_w=0.445, nose_wheel_pitch=0.78,
+    # Livery and windows.
+    window_pitch=0.56, window_w=0.25, window_h=0.38, window_z=6.15, window_x=(7.9, 64.5),
+    doors=[('L1', 6.74, 1.07, 1.88), ('L2', 17.07, 1.07, 1.88), ('L3', 32.92, 1.07, 1.88), ('L4', 46.46, 1.07, 1.88), ('L5', 59.67, 1.07, 1.88)],
+    door_sill=5.22,
+    # Cargo doors on the right: (name, x centre, width, height, sill z).
+    cargo_doors=[('FWD', 11.80, 2.69, 1.70, 3.15), ('AFT', 51.38, 1.78, 1.70, 3.50), ('BULK', 56.45, 0.91, 1.14, 3.70)],
+)
+R = P['fus_r']
+ZC = P['fus_zc']
+L = P['fus_len']
+interp = lambda x, xs, vs: float(np.interp(x, xs, vs))
+
+# ====================================================================== fuselage shape
+# Boeing 3-view: upper and lower lines in side view and plan half-width, by station. The nose is
+# drooped (tip 0.55 m below the centreline); the tail cone's lower line sweeps up at 12.9 degrees
+# to a tall, narrow end face that holds the APU exhaust.
+_fx = [0.0, 0.05, 0.2, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0,
+       55.0, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73.0, L]
+_fup = [5.21, 5.58, 5.74, 5.97, 6.23, 6.74, 7.03, 7.32, 7.55, 7.74, 7.90, 8.18, 8.40, 8.54, 8.74, 8.81, 8.86,
+        8.86, 8.86, 8.86, 8.86, 8.85, 8.72, 8.66, 8.62, 8.58, 8.47, 8.36, 8.25, 8.12, 8.00, 7.87, 7.72, 7.55, 7.35, 7.15, 7.10]
+_flo = [5.21, 4.85, 4.60, 4.43, 4.15, 3.95, 3.76, 3.63, 3.49, 3.34, 3.21, 3.01, 2.82, 2.73, 2.69, 2.66, 2.66,
+        2.66, 2.76, 2.90, 3.02, 3.22, 3.43, 3.66, 3.89, 4.12, 4.35, 4.58, 4.80, 5.03, 5.26, 5.49, 5.72, 5.95, 6.17, 6.30, 6.34]
+# Plan half-width; the drawing's end face is a sliver, widened to hold the ~0.5 m exhaust.
+_fhw = [0.0, 0.30, 0.47, 0.70, 0.96, 1.22, 1.45, 1.61, 1.82, 1.99, 2.15, 2.42, 2.66, 2.84, 2.98, 3.08, 3.10,
+        3.10, 3.06, 3.01, 2.94, 2.84, 2.73, 2.60, 2.45, 2.28, 2.04, 1.75, 1.53, 1.40, 1.33, 1.17, 0.89, 0.64, 0.43, 0.27, 0.25]
+crown_f, keel_f, half_f = pchip(_fx, _fup), pchip(_fx, _flo), pchip(_fx, _fhw)
+
+
+def section(x):
+    """(half width, crown z, keel z, z of the widest point) at station x, heights absolute."""
+    if P['cyl_x0'] <= x <= P['cyl_x1']:
+        return R, ZC + R, ZC - R, ZC
+    w, zt, zb = half_f(x), crown_f(x), keel_f(x)
+    return w, zt, zb, (zt + zb) / 2
+
+
+def squareness(x):
+    """Superellipse exponent: a little squarer than an ellipse round the flight deck."""
+    return 2.0 + 0.35 * max(0.0, 1 - x / 4.5) * (x > 0.6)
+
+
+def surface_point(x, th):
+    """Point on the fuselage at station x and angle th (0 = crown, +90 = right side, 180 = keel)."""
+    w, zt, zb, zm = section(x)
+    s, c = math.sin(th), math.cos(th)
+    e = squareness(x)
+    ys = math.copysign(abs(s) ** (2 / e), s) * w
+    zs = zm + (zt - zm) * abs(c) ** (2 / e) if c >= 0 else zm - (zm - zb) * abs(c) ** (2 / e)
+    return Vector((x, ys, zs))
+
+
+NA = 96   # vertices round the fuselage (3.75 degrees)
+
+
+def build_fuselage(K):
+    f = K.part('Fuselage')
+    xs = [0.02 + 9.98 * (i / 70) ** 1.6 for i in range(71)]
+    x = 10.0
+    while x < 55.0:
+        x += 0.5; xs.append(x)
+    xs += [55.0 + (L - 55.0) * i / 50 for i in range(1, 51)]
+    xs = sorted(set(round(v, 4) for v in xs if v > 0))
+    rings = []
+    for x in xs:
+        rings.append(f.verts([surface_point(x, -math.pi + 2 * math.pi * k / NA) for k in range(NA)]))
+    # UV: u along the length (0 nose .. 1 tail), v round from the keel (0) over the crown (0.5).
+    f.grid(rings, 'Paint', uv=lambda i, k: (xs[i] / L, k / NA))
+    tip = surface_point(0.0, 0.0)
+    nose = f.fan(rings[0], tip, 'Paint', flip=True)
+    for fc in nose:
+        if fc:
+            for l in fc.loops:
+                l[f.uv].uv = (0.0, 0.5)
+    f.ngon(rings[-1], 'DarkMetal', flip=False)
+    # Rings run round from the keel over the left side, which makes the faces point inward.
+    bmesh.ops.reverse_faces(f.bm, faces=f.bm.faces[:])
+    # APU exhaust: a short dark tube out of the end face.
+    end = Vector((L, 0, (_flo[-1] + _fup[-1]) / 2))
+    f.tube(end - Vector((0.25, 0, 0)), end + Vector((0.1, 0, 0)), 0.21, 'DarkMetal', n=20)
+    return xs
+
+
+def build_fairing(K):
+    """Wing-body fairing: x 25 to 44.5, a flat belly 0.42 m under the keel (z 2.24) from x 32 to 41,
+    flat across about y +-2 and rounding up to meet the fuselage side near z 3.3. Each section is
+    blended from the fuselage surface (at the ends and at its top edge) to the fairing shape."""
+    f = K.part('Fairing')
+    x0, x1 = 25.0, 44.5
+    smooth = lambda t: t * t * (3 - 2 * t)
+    def bulge(x):
+        if x < 32.0: return smooth(max(0.0, (x - x0) / (32.0 - x0)))
+        if x > 41.0: return smooth(max(0.0, (x1 - x) / (x1 - 41.0)))
+        return 1.0
+    xs = [x0 + (x1 - x0) * i / 60 for i in range(61)]
+    nk = 48
+    secs = []
+    for x in xs:
+        b = bulge(x)
+        zbot = ZC - R - 0.42 * b
+        w = R + 0.10 * b
+        e = 2.0 + 3.0 * b
+        ring = []
+        for k in range(nk + 1):                  # right side (th 102, below the cheatline) under the keel to the left
+            th = math.radians(102 + 156 * k / nk)
+            pf = surface_point(x, th)
+            s, c = math.sin(th), math.cos(th)
+            sy = math.copysign(abs(s) ** (2 / e), s) * w
+            sz = ZC - (ZC - zbot) * abs(c) ** (2 / e) if c < 0 else ZC + R * abs(c)
+            edge = min(1.0, max(0.0, (abs(math.degrees(math.atan2(s, c))) - 102) / 30))
+            wgt = b * smooth(edge)
+            ring.append(pf + (Vector((x, sy, sz)) - pf) * wgt + Vector((0, math.copysign(0.004, s), 0)))
+        secs.append(f.verts(ring))
+    f.grid(secs, 'Paint', closed=False, uv=lambda i, k: (0.0, 0.02))
+    # Sections run from the right side under the keel, which points the faces inward.
+    bmesh.ops.reverse_faces(f.bm, faces=f.bm.faces[:])
+
+
+# ====================================================================== wing
+U_, L_ = {}, {}
+
+
+_wy = [r[0] for r in P['wing_stations']]
+_wle = [r[1] for r in P['wing_stations']]
+_wte = [r[2] for r in P['wing_stations']]
+
+
+def wing_frame(y):
+    """Leading edge point, chord, thickness ratio and twist at span station y (right wing). The
+    planform is piecewise linear between Boeing's stations: unswept inboard trailing edge, kinks at
+    8.7 and 11, and the raked tip from y 29.9 (TE) and 31 (LE)."""
+    le_x, te = interp(y, _wy, _wle), interp(y, _wy, _wte)
+    th = interp(y, [r[0] for r in P['tc']], [r[1] for r in P['tc']])
+    span_t = max(0.0, min(1.0, (y - P['sob_y']) / (P['span'] / 2 - P['sob_y'])))
+    twist = P['incidence'] + P['washout'] * span_t ** 0.8
+    z = P['root_z'] + (P['tip_z'] - P['root_z']) * (y - P['sob_y']) / (P['span'] / 2 - P['sob_y'])
+    # The chord plane height is at 40% chord (the twist axis); the LE sits on it before twisting.
+    return Vector((le_x, y, z)), te - le_x, th, twist
+
+
+def rear_spar(y):
+    """Chord fraction where the fixed wing ends and the trailing-edge surface starts."""
+    c = wing_frame(y)[1]
+    if y >= P['aileron'][0] - 0.01: return 1 - P['aileron_frac']
+    if y <= 11.0: return 1 - interp(y, [r[0] for r in P['flap_chord']], [r[1] for r in P['flap_chord']]) / c
+    return 1 - P['flap_frac']
+
+
+def slat_chord(y):
+    return P['slat_in_chord'] if y < 9.0 else P['slat_chord']
+
+
+def wing_point(y, u, zc, side=1):
+    """Chord fraction u, thickness coordinate zc (in chords) at span y, twisted about the 40% chord."""
+    le, c, th, tw = wing_frame(y)
+    px, pz = u * c, zc * c
+    a = tw * D2R
+    cx = 0.4 * c
+    rx = cx + (px - cx) * math.cos(a) + pz * math.sin(a)
+    rz = -(px - cx) * math.sin(a) + pz * math.cos(a)
+    return Vector((le.x + rx, side * le.y, le.z + rz))
+
+
+_af = {}
+def airfoil_at(y):
+    th = wing_frame(y)[2]
+    key = round(th, 4)
+    if key not in _af:
+        _af[key] = supercritical(th, n=32, camber=0.016)
+    return _af[key]
+
+
+def wing_panel(part, ys, u0f, u1f, mat, n=16, side=1, top_end=None, close_ends=True, offset=0.0):
+    """Lofts the wing between span stations ys over chord fractions u0f(y)..u1f(y) (functions or
+    constants). Each section is a closed loop; the ends are capped."""
+    f0 = u0f if callable(u0f) else (lambda y, v=u0f: v)
+    f1 = u1f if callable(u1f) else (lambda y, v=u1f: v)
+    rings = []
+    for y in ys:
+        up, lo = airfoil_at(y)
+        loop = section_loop(up, lo, f0(y), f1(y), n)
+        pts = [wing_point(y, u, z + (offset if z > 0 else 0)) for u, z in loop]
+        rings.append(part.verts(pts))
+    m = len(rings[0])
+    part.grid(rings, mat, uv=lambda i, k: (k / m, (ys[i] - ys[0]) / max(1e-6, ys[-1] - ys[0])),
+              mat_fn=None)
+    if close_ends:
+        part.ngon(rings[0], mat, flip=side > 0)
+        part.ngon(rings[-1], mat, flip=side < 0)
+    return rings
+
+
+def span_stations(y0, y1, step=0.6):
+    n = max(2, int(math.ceil((y1 - y0) / step)))
+    return [y0 + (y1 - y0) * i / n for i in range(n + 1)]
+
+
+def hinge_bone(K, name, y0, y1, uf, side, parent='Root', below=False):
+    """Bone along a spanwise hinge line at chord fraction uf(y) (or a constant) from y0 to y1."""
+    f = uf if callable(uf) else (lambda y, v=uf: v)
+    def pt(y):
+        up, lo = airfoil_at(y)
+        zc = 0.0 if not below else pchip([p[0] for p in lo], [p[1] for p in lo])(f(y))
+        return wing_point(y, f(y), zc, side)
+    a, b = pt(y0), pt(y1)
+    return K.bone(name, parent, a, b - a)
+
+
+SURFACES = lambda: (('FlapIn', P['flap_in']), ('Flaperon', P['flaperon']), ('FlapOut', P['flap_out']), ('Aileron', P['aileron']))
+
+
+def build_wings(K):
+    tip = P['span'] / 2
+    all_slats = [P['slat_in']] + P['slats']
+    for side, sname in ((1, 'R'), (-1, 'L')):
+        # Fixed structure. Where a slat sits, the fixed wing starts behind it; where a control
+        # surface sits, the fixed wing ends at the rear spar. Panels break at every planform station
+        # too, so the kinks stay sharp.
+        wing = K.part(f'Wing_{sname}')
+        cuts = sorted({P['sob_y'] - 1.2, *_wy[1:], *[v for s_ in all_slats for v in s_], *P['krueger'],
+                       *[v for _, r in SURFACES() for v in r]})
+        cuts = [c for c in cuts if c <= tip]
+        slat_at = lambda y: any(a <= y <= b for a, b in all_slats)
+        surf_at = lambda y: any(a <= y <= b for _, (a, b) in SURFACES())
+        for y0, y1 in zip(cuts, cuts[1:]):
+            ym = (y0 + y1) / 2
+            u0 = slat_chord if slat_at(ym) else 0.0
+            u1 = rear_spar if surf_at(ym) else 1.0
+            wing_panel(wing, span_stations(y0, y1), u0, u1, 'WingPaint', n=20)
+        # Slats (each its own bone so they can extend down and forward along their tracks).
+        for i, (y0, y1) in enumerate(all_slats):
+            nm = 'SlatIn' if i == 0 else f'Slat{i}'
+            a = wing_point(y0, 0.05, 0, side); bb = wing_point(y1, 0.05, 0, side)
+            s = K.part(f'{nm}_{sname}', K.bone(f'{nm}_{sname}', 'Root', a, bb - a))
+            wing_panel(s, span_stations(y0, y1), 0.0, lambda y: slat_chord(y) - 0.004, 'BareMetal', n=12)
+        # Trailing edge surfaces, hinged just behind the rear spar.
+        for nm, (y0, y1) in SURFACES():
+            b = hinge_bone(K, f'{nm}_{sname}', y0, y1, lambda y: rear_spar(y) + 0.01, side)
+            s = K.part(f'{nm}_{sname}', b)
+            wing_panel(s, span_stations(y0, y1), lambda y: rear_spar(y) + 0.006, 1.0, 'WingPaint', n=12)
+        # Spoilers: thin plates on the upper surface over the flap leading edges.
+        for i, (y0, y1) in enumerate(P['spoilers']):
+            u_from = lambda y: rear_spar(y) - 0.08
+            b = hinge_bone(K, f'Spoiler{i + 1}_{sname}', y0, y1, u_from, side)
+            s = K.part(f'Spoiler{i + 1}_{sname}', b)
+            rings = []
+            for y in span_stations(y0, y1, 0.8):
+                up, lo = airfoil_at(y)
+                fu = pchip([p[0] for p in up], [p[1] for p in up])
+                ua, ub = u_from(y), rear_spar(y) + 0.10
+                us = [ua + (ub - ua) * j / 8 for j in range(9)]
+                top = [wing_point(y, u, fu(u) + 0.0015) for u in us]
+                bot = [wing_point(y, u, fu(u) - 0.004 * (1 - (j / 8) ** 2)) for j, u in enumerate(reversed(us))]
+                rings.append(s.verts(top + bot))
+            s.grid(rings, 'WingPaint', uv=lambda i, k: (0, 0))
+            s.ngon(rings[0], 'WingPaint', flip=True); s.ngon(rings[-1], 'WingPaint')
+        # Krueger flap: a panel under the leading edge just inboard of the pylon.
+        y0, y1 = P['krueger']
+        b = hinge_bone(K, f'Krueger_{sname}', y0, y1, 0.12, side, below=True)
+        s = K.part(f'Krueger_{sname}', b)
+        rings = []
+        for y in span_stations(y0, y1):
+            up, lo = airfoil_at(y)
+            fl = pchip([p[0] for p in lo], [p[1] for p in lo])
+            us = [0.03 + 0.09 * j / 6 for j in range(7)]
+            pts = [wing_point(y, u, fl(u) + 0.002) for u in us] + [wing_point(y, u, fl(u) - 0.002) for u in reversed(us)]
+            rings.append(s.verts(pts))
+        s.grid(rings, 'BareMetal', uv=lambda i, k: (0, 0))
+        # The wing parts were built for the right side; mirror the left ones.
+        if side < 0:
+            for p in K.parts:
+                if p.name.endswith('_L') and not getattr(p, 'mirrored', False):
+                    for v in p.bm.verts:
+                        if v.co.y > 0: v.co.y = -v.co.y
+                    bmesh.ops.reverse_faces(p.bm, faces=p.bm.faces[:])
+                    p.mirrored = True
+        # Flap track fairings ("canoes"), hanging about 0.5 m under the trailing edge.
+        for y in P['canoes']:
+            fx = K.part(f'Canoe_{sname}_{y:.0f}')
+            le, c, th, tw = wing_frame(y)
+            x0 = le.x + c * 0.55
+            x1 = le.x + c * 1.15
+            up, lo = airfoil_at(y)
+            zt = wing_point(y, 0.7, pchip([p[0] for p in lo], [p[1] for p in lo])(0.7)).z
+            prof = [(0, 0.05), (0.1, 0.2), (0.35, 0.3), (0.7, 0.27), (0.92, 0.15), (1.0, 0.03)]
+            fx.revolve((x0, side * y, zt - 0.22), (1, 0, 0.04), [(s_ * (x1 - x0), r) for s_, r in prof], 'WingPaint', n=16,
+                       cap_start='WingPaint', cap_end='WingPaint')
+            # Flatten the top into the wing.
+            for v in fx.bm.verts:
+                if v.co.z > zt + 0.05: v.co.z = zt + 0.05
+
+
+# ====================================================================== engine
+def build_engines(K):
+    lip = P['eng_lip_x']
+    s_fan_exit, s_core, s_plug = P['fan_exit_x'] - lip, P['core_exit_x'] - lip, P['plug_tip_x'] - lip
+    for side, sname in ((1, 'R'), (-1, 'L')):
+        y = side * P['eng_y']
+        o = Vector((lip, y, P['eng_axis_z']))
+        ax = Vector((1, 0, 0))
+        ax.rotate(Matrix.Rotation(-P['eng_pitch'] * D2R, 3, 'Y'))
+        ax.rotate(Matrix.Rotation(side * P['eng_toe'] * D2R, 3, 'Z'))
+        n = 64
+        nac = K.part(f'Nacelle_{sname}')
+        hl, mx = P['nac_hl_r'], P['nac_max_r']
+        rfan, rex = P['fan_d'] / 2, P['fan_exit_r']
+        # Outer cowl: inlet lip, fan cowl (widest at x 27.5-28), thrust reverser, fan nozzle exit.
+        outer = [(0.0, hl), (0.03, hl + 0.08), (0.12, hl + 0.15), (0.45, mx - 0.07), (1.2, mx - 0.01), (2.2, mx),
+                 (3.1, mx - 0.06), (4.0, mx - 0.2), (s_fan_exit, rex + 0.03)]
+        orings, _ = nac.revolve(o, ax, outer, 'Paint', n=n, ref=(0, 0, 1), mat_fn=lambda i, k: 'BareMetal' if i < 2 else 'EnginePaint')
+        # Accessory bulge under the fan case: the nacelle is about 4.0 m deep and 3.85 m wide.
+        for i, ring in enumerate(orings):
+            w = math.sin(math.pi * min(1.0, max(0.0, (outer[i][0] - 0.3) / 4.2)))
+            for v in ring:
+                d = (P['eng_axis_z'] - v.co.z) / outer[i][1]
+                if d > 0: v.co.z -= 0.1 * w * d ** 3
+        # Inlet: lip back in to the fan face.
+        inlet = [(0.0, hl), (0.06, hl - 0.07), (0.25, rfan + 0.04), (P['fan_depth'], rfan + 0.01)]
+        _, fs = nac.revolve(o, ax, inlet, 'Inlet', n=n, ref=(0, 0, 1))
+        for fc in fs: fc.normal_flip()
+        # Bypass duct (inside of the fan cowl) from the fan to the nozzle exit.
+        duct = [(P['fan_depth'] + 0.3, rfan + 0.01), (3.2, rfan - 0.03), (s_fan_exit, rex)]
+        _, fs = nac.revolve(o, ax, duct, 'DarkMetal', n=n, ref=(0, 0, 1))
+        for fc in fs: fc.normal_flip()
+        # Core cowl out to the core nozzle, the nozzle lip and the exhaust plug.
+        core = [(P['fan_depth'] + 0.35, 0.92), (3.0, 1.2), (s_fan_exit - 0.3, 1.18), (s_fan_exit + 0.4, 1.06), (s_core, P['core_exit_r'] + 0.03)]
+        nac.revolve(o, ax, core, 'EnginePaint', n=n, ref=(0, 0, 1))
+        nac.revolve(o, ax, [(s_core, P['core_exit_r'] + 0.03), (s_core + 0.04, P['core_exit_r'] - 0.03)], 'DarkMetal', n=n, ref=(0, 0, 1))
+        plug = [(s_core - 0.3, 0.6), (s_core + 0.25, 0.52), (s_plug - 0.4, 0.2), (s_plug, 0.02)]
+        nac.revolve(o, ax, plug, 'Exhaust', n=n, ref=(0, 0, 1))
+        # The inlet is scarfed: the bottom lip sits about 0.15 m aft of the top lip.
+        for v in nac.bm.verts:
+            s_ = (v.co - o).dot(ax)
+            if s_ < 1.0:
+                v.co += ax * (0.075 * (P['eng_axis_z'] - v.co.z) / hl * (1 - max(0.0, s_) / 1.0))
+        # Fan face hub (behind the spinner) and the fan blades on their own bone.
+        fb = K.bone(f'Fan_{sname}', 'Root', o + ax * P['fan_depth'], ax)
+        fan = K.part(f'Fan_{sname}', fb)
+        fan.revolve(o + ax * (P['fan_depth'] - 0.75), ax, [(0.0, 0.0), (0.05, 0.12), (0.3, 0.36), (0.6, 0.5), (0.75, 0.54), (0.95, 0.56)],
+                    'Spinner', n=40, ref=(0, 0, 1))
+        hub = o + ax * (P['fan_depth'] + 0.05)
+        e1 = Vector((0, 0, 1)); e2 = ax.cross(e1)
+        for b in range(P['n_blades']):
+            a0 = 2 * math.pi * b / P['n_blades']
+            pts = []
+            for j in range(9):
+                r = 0.55 + (rfan - 0.57) * j / 8
+                twist = (58 - 38 * j / 8) * D2R            # steep at the root, flatter at the tip
+                sweep = 0.22 * (j / 8) ** 2                # wide chord, swept at the tip
+                chord = 0.62 + 0.18 * math.sin(math.pi * j / 8)
+                ang = a0 + 0.12 * (j / 8) ** 1.5
+                radial = e1 * math.cos(ang) + e2 * math.sin(ang)
+                tang = ax.cross(radial)
+                lead = hub + radial * r + ax * (-0.25 + sweep)
+                cdir = (ax * math.cos(twist) + tang * math.sin(twist)) * chord
+                thick = radial.cross(cdir).normalized() * 0.012 * (1.5 - j / 8)
+                pts.append((lead, lead + cdir, thick))
+            rows = []
+            for lead, trail, thick in pts:
+                rows.append(fan.verts([lead + (trail - lead) * t + thick * math.sin(math.pi * t) for t in (0, 0.25, 0.5, 0.75, 1.0)] +
+                                      [lead + (trail - lead) * t - thick * math.sin(math.pi * t) for t in (0.75, 0.5, 0.25)]))
+            fan.grid(rows, 'FanBlade', uv=lambda i, k: (0, 0))
+        # Pylon: an airfoil-section strut from the nacelle top (from x 26.3) up into the wing.
+        py = K.part(f'Pylon_{sname}')
+        le = wing_frame(abs(y))[0]
+        wz = wing_point(abs(y), 0.0, 0.0).z
+        z0 = P['eng_axis_z'] + mx - 0.2
+        rings = []
+        for t in cosine_space(0.0, 1.0, 8, ends=False):
+            z = z0 + (wz + 0.35 - z0) * t
+            x0 = 26.3 + t * (le.x - 0.9 - 26.3)
+            x1 = lip + s_fan_exit - 0.2 + t * (le.x + 3.5 - (lip + s_fan_exit - 0.2))
+            up, lo = symmetric(min(0.2, 1.0 / (x1 - x0)), n=14)
+            loop = up + list(reversed(lo))[1:-1]
+            rings.append(py.verts([Vector((x0 + u * (x1 - x0), y + side * zz * (x1 - x0), z)) for u, zz in loop]))
+        py.grid(rings, 'EnginePaint', uv=lambda i, k: (0, 0))
+        py.ngon(rings[-1], 'EnginePaint', flip=False)
+        if side < 0:   # built mirrored on the left, which turns its faces inward
+            bmesh.ops.reverse_faces(py.bm, faces=py.bm.faces[:])
+        # Aft pylon fairing: from behind the fan nozzle, under the wing, to x 40.2 at z 3.9-4.25.
+        af = K.part(f'PylonAft_{sname}')
+        lo_z = lambda x: wing_point(abs(y), (x - le.x) / wing_frame(abs(y))[1], -0.04).z
+        a0 = Vector((lip + s_fan_exit - 0.3, y, lo_z(lip + s_fan_exit) - 0.2))
+        a1 = Vector((40.2, y, 4.05))
+        d = a1 - a0
+        af.revolve(a0, d, [(0, 0.3), (1.2, 0.45), (0.55 * d.length, 0.45), (0.85 * d.length, 0.3), (d.length, 0.04)],
+                   'EnginePaint', n=20, cap_start='EnginePaint', cap_end='EnginePaint')
+
+
+# ====================================================================== tail
+def build_tail(K):
+    # Horizontal stabiliser (all-moving for trim, pivoting near its rear spar, so the whole surface
+    # rides on one bone per side), elevators on their own hinge bones.
+    hy = [r[0] for r in P['hs_stations']]; hle = [r[1] for r in P['hs_stations']]; hte = [r[2] for r in P['hs_stations']]
+    half = hy[-1]
+    dih = math.tan(P['hs_dihedral'] * D2R)
+    up, lo = symmetric(0.10, n=24)
+    for side, sname in ((1, 'R'), (-1, 'L')):
+        def hs_pt(yy, u, zc):
+            le, te = interp(yy, hy, hle), interp(yy, hy, hte)
+            c = te - le
+            return Vector((le + u * c, side * yy, P['hs_z'] + (yy - 2.1) * dih + zc * c))
+        def panel(part, ys, u0, u1, mat):
+            rings = [part.verts([hs_pt(yy, u, z) for u, z in section_loop(up, lo, u0, u1, 14)]) for yy in ys]
+            part.grid(rings, mat, uv=lambda i, k: (0, 0))
+            part.ngon(rings[0], mat, flip=True); part.ngon(rings[-1], mat)
+        piv = hs_pt(1.0, 0.65, 0)
+        st = K.part(f'Stab_{sname}', K.bone(f'Stab_{sname}', 'Root', piv, (0, side, 0)))
+        e = 1 - P['elevator']
+        panel(st, [0.6, 1.6], 0.0, 1.0, 'WingPaint')
+        panel(st, span_stations(1.6, half - 0.2, 0.8), 0.0, e, 'WingPaint')
+        panel(st, [half - 0.2, half], 0.0, 1.0, 'WingPaint')
+        a = hs_pt(1.6, e + 0.01, 0); b = hs_pt(half - 0.2, e + 0.01, 0)
+        el = K.part(f'Elevator_{sname}', K.bone(f'Elevator_{sname}', f'Stab_{sname}', a, b - a))
+        panel(el, span_stations(1.6, half - 0.2, 0.8), e + 0.008, 1.0, 'WingPaint')
+        if side < 0:
+            for p in (st, el):
+                bmesh.ops.reverse_faces(p.bm, faces=p.bm.faces[:])
+    # Fin and rudder: sections stacked upward between Boeing's stations, thickness across y.
+    fz = [r[0] for r in P['fin_stations']]; fle = [r[1] for r in P['fin_stations']]; fte = [r[2] for r in P['fin_stations']]
+    top = fz[-1]
+    def fin_pt(zz, u, zc):
+        le, te = interp(zz, fz, fle), interp(zz, fz, fte)
+        c = te - le
+        return Vector((le + u * c, zc * c, zz))
+    def fpanel(part, hs, u0, u1, mat):
+        rings = []
+        for h in hs:
+            c = interp(h, fz, fte) - interp(h, fz, fle)
+            t = interp(h, [r[0] for r in P['fin_thick']], [r[1] for r in P['fin_thick']]) / c
+            fu, fl = symmetric(t, n=24)
+            rings.append(part.verts([fin_pt(h, u, z) for u, z in section_loop(fu, fl, u0, u1, 16)]))
+        part.grid(rings, mat, uv=lambda i, k: (0, 0))
+        part.ngon(rings[0], mat, flip=True); part.ngon(rings[-1], mat)
+    fin = K.part('Fin')
+    r0 = P['rudder_z0']
+    e = 1 - P['rudder']
+    fpanel(fin, span_stations(fz[0], r0, 0.7), 0.0, 1.0, 'TailPaint')
+    fpanel(fin, span_stations(r0, top - 0.25, 0.8), 0.0, e, 'TailPaint')
+    fpanel(fin, [top - 0.25, top], 0.0, 1.0, 'TailPaint')
+    a = fin_pt(r0, e + 0.01, 0); b = fin_pt(top - 0.25, e + 0.01, 0)
+    rd = K.part('Rudder', K.bone('Rudder', 'Root', a, b - a))
+    fpanel(rd, span_stations(r0, top - 0.25, 0.8), e + 0.008, 1.0, 'TailPaint')
+    for p in (fin, rd):   # sections stacked upward with +y first point the faces inward
+        bmesh.ops.reverse_faces(p.bm, faces=p.bm.faces[:])
+    # Dorsal fillet: leaves the crown at x 58.4 and curves up into the fin's leading edge at (62.3, 10).
+    df = K.part('Dorsal')
+    rings = []
+    for t in cosine_space(0, 1, 12, ends=False):
+        x = 58.4 + 4.3 * t
+        zt = section(x)[1]
+        h = 0.02 + (10.0 + 0.15 * t - 8.86) * t ** 2
+        w = 0.06 + 0.4 * t ** 1.3
+        rings.append(df.verts([(x, -w, zt - 0.15), (x, -w * 0.6, zt + h * 0.6), (x, 0, zt + h), (x, w * 0.6, zt + h * 0.6), (x, w, zt - 0.15)]))
+    df.grid(rings, 'TailPaint', closed=False, uv=lambda i, k: (0, 0))
+    bmesh.ops.reverse_faces(df.bm, faces=df.bm.faces[:])
+
+
+# ====================================================================== landing gear
+def tyre(part, center, axis_y, d, w, side):
+    """Tyre with rounded shoulders, sidewall and hub, on an axle along y."""
+    r = d / 2
+    c = Vector(center)
+    # Sidewall bulge, rounded shoulders, and four circumferential tread grooves 12 mm deep.
+    prof = [(-w / 2 + 0.03, r * 0.6), (-w / 2, r * 0.75), (-w / 2 + 0.005, r * 0.88), (-w / 2 + 0.04, r * 0.97), (-w / 2 + 0.11, r)]
+    tread = w - 0.22
+    for g in range(4):
+        gc = -tread / 2 + tread * (g + 0.5) / 4
+        prof += [(gc - 0.012, r), (gc - 0.008, r - 0.012), (gc + 0.008, r - 0.012), (gc + 0.012, r)]
+    prof += [(w / 2 - 0.11, r), (w / 2 - 0.04, r * 0.97), (w / 2 - 0.005, r * 0.88), (w / 2, r * 0.75), (w / 2 - 0.03, r * 0.6)]
+    part.revolve(c, (0, 1, 0), prof, 'Tyre', n=40, ref=(1, 0, 0))
+    hub = [(-w / 2 + 0.01, 0.0), (-w / 2 + 0.01, r * 0.28), (-w / 2 + 0.05, r * 0.5), (-w / 2 + 0.02, r * 0.6)]
+    part.revolve(c, (0, 1, 0), hub, 'Hub', n=28, ref=(1, 0, 0))
+    hub2 = [(w / 2 - 0.02, r * 0.6), (w / 2 - 0.05, r * 0.5), (w / 2 - 0.01, r * 0.28), (w / 2 - 0.01, 0.0)]
+    part.revolve(c, (0, 1, 0), hub2, 'Hub', n=28, ref=(1, 0, 0))
+
+
+def build_gear(K):
+    # Nose gear: vertical leg at x 5.89 from the axle up into the fuselage, twin wheels, doors.
+    nx = P['nose_gear_x']
+    keel = section(nx)[2]
+    leg_top = keel + 0.9
+    pivot = Vector((nx - 0.55, 0, leg_top))
+    K.bone('NoseGear', 'Root', pivot, (0, 1, 0))
+    ng = K.part('NoseGear', 'NoseGear')
+    axle = Vector((nx, 0, P['nose_axle_z']))
+    ng.tube(pivot, axle + Vector((-0.05, 0, 0.95)), 0.15, 'GearPaint', n=20)
+    ng.tube(axle + Vector((-0.05, 0, 1.0)), axle + Vector((0, 0, 0.12)), 0.1, 'Chrome', n=18)
+    ng.tube(axle + Vector((0, -P['nose_wheel_pitch'] / 2 - 0.1, 0)), axle + Vector((0, P['nose_wheel_pitch'] / 2 + 0.1, 0)), 0.07, 'GearPaint', n=12)
+    ng.tube(pivot + Vector((-0.2, 0, -0.3)), axle + Vector((-1.5, 0, 1.4)), 0.07, 'GearPaint', n=12)   # drag brace
+    for s in (1, -1):
+        tyre(ng, axle + Vector((0, s * P['nose_wheel_pitch'] / 2, 0)), 1, P['nose_tyre_d'], P['nose_tyre_w'], s)
+    for s, nm in ((1, 'R'), (-1, 'L')):
+        b = K.bone(f'NoseDoor_{nm}', 'Root', (nx - 1.3, s * 0.75, keel + 0.12), (1, 0, 0))
+        d = K.part(f'NoseDoor_{nm}', b)
+        d.box((nx + 0.1, s * 0.82, keel - 0.45), (2.6, 0.04, 1.1), 'Paint', bevel=0.02)
+
+    # Main gear: vertical leg at y +-5.485 from the truck (axle z 0.62) to the trunnion at z 3.95,
+    # a side brace inboard and up to (y +-4.0, z 3.35), and a six-wheel truck on three axles.
+    for s, nm in ((1, 'R'), (-1, 'L')):
+        gx, gy = P['main_gear_x'], s * P['main_track'] / 2
+        trunnion = Vector((gx - 0.15, gy, P['main_trunnion_z']))
+        K.bone(f'MainGear_{nm}', 'Root', trunnion, (1, 0, 0))
+        mg = K.part(f'MainGear_{nm}', f'MainGear_{nm}')
+        bogie_c = Vector((gx, gy, P['main_axle_z']))
+        piston_top = bogie_c + Vector((0, 0, 1.15))
+        mg.tube(trunnion + Vector((0, 0, 0.4)), piston_top + Vector((0, 0, 0.1)), 0.26, 'GearPaint', n=24)
+        mg.tube(piston_top + Vector((0, 0, 0.12)), bogie_c + Vector((0, 0, 0.18)), 0.17, 'Chrome', n=20)
+        mg.tube(Vector((gx - 0.1, gy, 1.75)), Vector((gx - 0.1, s * 4.0, 3.35)), 0.09, 'GearPaint', n=12)   # side brace
+        mg.tube(trunnion + Vector((-1.6, 0, 0.1)), trunnion + Vector((-0.1, 0, -1.5)), 0.1, 'GearPaint', n=12)   # drag brace
+        # Torque links.
+        mg.box(piston_top + Vector((0.32, 0, -0.35)), (0.08, 0.2, 0.75), 'GearPaint', rot=Matrix.Rotation(0.35, 3, 'Y'), bevel=0.02)
+        mg.box(piston_top + Vector((0.32, 0, -0.95)), (0.08, 0.2, 0.7), 'GearPaint', rot=Matrix.Rotation(-0.35, 3, 'Y'), bevel=0.02)
+        # Truck beam, axles and wheels.
+        bp = P['axle_pitch']
+        mg.box(bogie_c, (2 * bp + 0.5, 0.26, 0.3), 'GearPaint', bevel=0.06)
+        for a in (-1, 0, 1):
+            ac = bogie_c + Vector((a * bp, 0, 0))
+            mg.tube(ac + Vector((0, -P['wheel_pitch'] / 2 - 0.2, 0)), ac + Vector((0, P['wheel_pitch'] / 2 + 0.2, 0)), 0.09, 'GearPaint', n=12)
+            for k in (1, -1):
+                tyre(mg, ac + Vector((0, k * P['wheel_pitch'] / 2, 0)), 1, P['main_tyre_d'], P['main_tyre_w'], k)
+        # Strut door on the leg's outer side; it closes the slot in the wing's lower surface.
+        zt = trunnion.z + 0.25
+        mg.box((gx - 0.1, gy + s * 0.34, (zt + piston_top.z) / 2), (1.3, 0.05, zt - piston_top.z), 'Paint', bevel=0.02)
+        # Truck bay door in the fairing's flat belly, hinged near the centreline.
+        b = K.bone(f'MainDoor_{nm}', 'Root', (gx - 2.2, s * 0.45, 2.24), (1, 0, 0))
+        d = K.part(f'MainDoor_{nm}', b)
+        d.box((gx - 0.3, s * 1.25, 2.215), (3.9, 1.6, 0.05), 'Paint', bevel=0.02)
+
+
+# ====================================================================== textures
+def paint_textures():
+    """Fuselage livery (base colour and an ORM map: occlusion, roughness, metal) painted in the
+    fuselage's UV space: u along the length, v round from the keel."""
+    W, H = 8192, 2048
+    col = np.ones((H, W, 3), np.float32) * np.array([0.93, 0.94, 0.95], np.float32)
+    orm = np.zeros((H, W, 3), np.float32); orm[..., 0] = 1.0; orm[..., 1] = 0.32; orm[..., 2] = 0.0
+    u = (np.arange(W) + 0.5) / W
+    v = (np.arange(H) + 0.5) / H
+    xs = u * L
+    th = (v * 2 - 1) * math.pi        # -pi .. pi, 0 = crown
+    X, TH = np.meshgrid(xs, th)
+    # Heights of each pixel's surface point (z) so features are placed by height, not angle.
+    secs = [section(x) for x in xs]
+    zt = np.array([q[1] for q in secs]); zb = np.array([q[2] for q in secs]); zm = np.array([q[3] for q in secs])
+    hw = np.array([q[0] for q in secs]); ex = np.array([2 / squareness(x) for x in xs])
+    C = np.cos(TH)
+    Z = np.where(C >= 0, zm + (zt - zm) * np.abs(C) ** ex, zm - (zm - zb) * np.abs(C) ** ex)
+    Y = np.sign(np.sin(TH)) * np.abs(np.sin(TH)) ** ex * hw
+    side = np.sign(np.sin(TH))
+    # Belly: light grey below the wing-root line.
+    belly = Z < ZC - 1.55
+    col[belly] = (0.79, 0.80, 0.81)
+    # Generic livery: a deep blue cheatline under the windows and a lighter one above it.
+    blue = (0.06, 0.14, 0.34)
+    cl = (Z > ZC - 0.25) & (Z < ZC + 0.02) & (X > 8.6) & (X < 66)
+    col[cl] = blue
+    cl2 = (Z > ZC + 0.04) & (Z < ZC + 0.11) & (X > 10.0) & (X < 64)
+    col[cl2] = (0.25, 0.48, 0.80)
+    # Cabin windows: rounded rectangles at the window pitch, 0.6 m clear of each door.
+    wz = P['window_z']
+    doors_x = [(x, w) for _, x, w, _ in P['doors']]
+    win = np.zeros((H, W), bool)
+    x = P['window_x'][0]
+    while x < P['window_x'][1]:
+        if not any(abs(x - dx) < dw / 2 + 0.6 for dx, dw in doors_x):
+            dx = (X - x) / (P['window_w'] / 2); dz = (Z - wz) / (P['window_h'] / 2)
+            win |= (np.abs(dx) ** 3 + np.abs(dz) ** 3 < 1)
+        x += P['window_pitch']
+    col[win] = (0.05, 0.06, 0.08); orm[win, 1] = 0.08; orm[win, 2] = 0.6
+    # Doors: outlines and a small window each.
+    def outline(x0, x1, z0, z1, wpx=0.018):
+        inside = (X > x0) & (X < x1) & (Z > z0) & (Z < z1)
+        inner = (X > x0 + wpx) & (X < x1 - wpx) & (Z > z0 + wpx) & (Z < z1 - wpx)
+        return inside & ~inner
+    for _, dx, dw, dh in P['doors']:
+        z0 = P['door_sill']
+        m = outline(dx - dw / 2, dx + dw / 2, z0, z0 + dh)
+        col[m] = col[m] * 0.45
+        dwm = ((X - dx) / 0.11) ** 2 + ((Z - (wz + 0.15)) / 0.16) ** 2 < 1
+        col[dwm] = (0.05, 0.06, 0.08); orm[dwm, 1] = 0.08
+    for _, dx, dw, dh, sill in P['cargo_doors']:
+        m = outline(dx - dw / 2, dx + dw / 2, sill, sill + dh) & (side > 0)
+        col[m] = col[m] * 0.5
+    # Flight-deck windows in side view (x, z): windscreen on the nose curve (x 1.15-1.9), then two
+    # side windows at x 1.9-2.5 and 2.5-3.05 with sills at z 6.15 and tops at 6.75.
+    def quad(pts):
+        """Pixels inside a convex polygon in (x, z)."""
+        inside = np.ones_like(X, bool)
+        n = len(pts)
+        for i in range(n):
+            (x0, z0), (x1, z1) = pts[i], pts[(i + 1) % n]
+            inside &= ((x1 - x0) * (Z - z0) - (z1 - z0) * (X - x0)) >= 0
+        return inside
+    panes = [
+        [(1.18, 6.08), (1.86, 6.12), (1.86, 6.84), (1.5, 6.64)],     # windscreen
+        [(1.95, 6.13), (2.46, 6.15), (2.46, 6.76), (1.95, 6.86)],    # first side window
+        [(2.55, 6.15), (3.05, 6.17), (2.98, 6.66), (2.55, 6.75)],    # second side window
+    ]
+    for pts in panes:
+        m = quad(pts) & (np.abs(Y) > 0.06)
+        col[m] = (0.04, 0.05, 0.07); orm[m, 1] = 0.05; orm[m, 2] = 0.75
+    # Nose radome a touch greyer.
+    rad = X < 1.6
+    col[rad & ~belly] = col[rad & ~belly] * 0.97
+    # Registration-style tail stripe of the generic livery on the tail cone.
+    def save(arr, name):
+        img = bpy.data.images.new(name, W, H, alpha=False, float_buffer=False)
+        rgba = np.concatenate([np.flipud(arr), np.ones((H, W, 1), np.float32)], axis=2)
+        img.pixels.foreach_set(rgba.ravel())
+        img.filepath_raw = str(OUT / f'{name}.png'); img.file_format = 'PNG'
+        if name.endswith('ORM'): img.colorspace_settings.name = 'Non-Color'
+        img.save()
+        return OUT / f'{name}.png'
+    return save(col, 'T_777_Fuselage_BC'), save(orm, 'T_777_Fuselage_ORM')
+
+
+# ====================================================================== build
+def main():
+    bc, orm = paint_textures()
+    K = kit.Kit('B777_300ER')
+    K.material('Paint', base=(1, 1, 1), rough=0.32, metal=0.0, tex=bc, orm=orm)
+    K.material('WingPaint', base=(0.72, 0.74, 0.77), rough=0.4, metal=0.15)
+    K.material('TailPaint', base=(0.06, 0.14, 0.34), rough=0.3, metal=0.0)
+    K.material('EnginePaint', base=(0.9, 0.91, 0.92), rough=0.3)
+    K.material('BareMetal', base=(0.8, 0.81, 0.83), rough=0.22, metal=1.0)
+    K.material('Inlet', base=(0.7, 0.72, 0.74), rough=0.35, metal=0.6)
+    K.material('DarkMetal', base=(0.12, 0.12, 0.13), rough=0.5, metal=0.6)
+    K.material('Exhaust', base=(0.35, 0.3, 0.27), rough=0.6, metal=0.8)
+    K.material('Spinner', base=(0.1, 0.1, 0.11), rough=0.35, metal=0.3)
+    K.material('FanBlade', base=(0.16, 0.17, 0.19), rough=0.3, metal=0.5)
+    K.material('GearPaint', base=(0.78, 0.8, 0.82), rough=0.45, metal=0.1)
+    K.material('Chrome', base=(0.95, 0.95, 0.96), rough=0.08, metal=1.0)
+    K.material('Tyre', base=(0.03, 0.03, 0.03), rough=0.85)
+    K.material('Hub', base=(0.6, 0.62, 0.64), rough=0.35, metal=0.9)
+    build_fuselage(K)
+    build_fairing(K)
+    build_wings(K)
+    build_engines(K)
+    build_tail(K)
+    build_gear(K)
+    # Frame (x aft, y right, z up) -> Blender (x forward, y left, z up), origin at the nose tip.
+    to_blender = lambda p: Vector((-p.x, -p.y, p.z))
+    K.build(to_blender)
+    K.export(OUT)
+    bpy.ops.wm.save_as_mainfile(filepath=str(OUT / 'B777_300ER.blend'))
+    tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in K.objs)
+    print(f'777-300ER: {len(K.objs)} parts, {len(K.bones)} bones, {tris} triangles')
+
+
+main()

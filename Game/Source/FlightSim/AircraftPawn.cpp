@@ -210,6 +210,47 @@ void AAircraftPawn::SetApproachStart(double SpeedKts)
 	FDM->bStartWithGearDown = true;
 }
 
+void AAircraftPawn::SetWeather(double FromDeg, double Kts, double Gust, int32 Severity)
+{
+	WindFromDeg = FromDeg;
+	WindKts = Kts;
+	GustKts = Gust;
+	TurbulenceSeverity = Severity;
+	bWeatherSet = true;
+}
+
+void AAircraftPawn::UpdateWind(float DeltaSeconds)
+{
+	if (!bWeatherSet)
+	{
+		return;
+	}
+	auto Set = [this](const TCHAR* Property, double Value)
+	{
+		FString Out;
+		FDM->CommandConsole(Property, FString::SanitizeFloat(Value), Out);
+	};
+	if (TurbulenceSeverity > 0)
+	{
+		// Dryden turbulence scaled by the wind at 20 ft (MIL-F-8785C, JSBSim's turbulence type 3).
+		Set(TEXT("atmosphere/turb-type"), 3);
+		Set(TEXT("atmosphere/turbulence/milspec/windspeed_at_20ft_AGL-fps"), WindKts * 1.68781);
+		Set(TEXT("atmosphere/turbulence/milspec/severity"), TurbulenceSeverity);
+		TurbulenceSeverity = -TurbulenceSeverity;  // applied
+	}
+	// The wind is reported 10 m up and grows with the log of height over open ground (a roughness
+	// of 3 cm), to about 1.5 times by 300 m. Gusts come and go over a few seconds.
+	const double HeightM = FMath::Max(1.0, FDM->AircraftState.AltitudeAGLFt * 0.3048 - 4.0);
+	const double Profile = FMath::Clamp(FMath::Loge(HeightM / 0.03) / FMath::Loge(10.0 / 0.03), 0.5, 1.5);
+	const double Tau = 3.0;
+	GustState += -GustState / Tau * DeltaSeconds + 0.6 * FMath::Sqrt(2.0 * DeltaSeconds / Tau) * FMath::Clamp(FMath::FRandRange(-1.7, 1.7), -1.7, 1.7);
+	WindNowKts = WindKts * Profile + GustKts * FMath::Clamp(GustState, 0.0, 1.0);
+	// JSBSim wants where the wind blows to, in feet a second north and east.
+	const double To = FMath::DegreesToRadians(WindFromDeg + 180.0);
+	Set(TEXT("atmosphere/wind-north-fps"), WindNowKts * 1.68781 * FMath::Cos(To));
+	Set(TEXT("atmosphere/wind-east-fps"), WindNowKts * 1.68781 * FMath::Sin(To));
+}
+
 void AAircraftPawn::SetExposureRange(double MinEV, double MaxEV)
 {
 	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get() })
@@ -404,6 +445,7 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	{
 		UpdateFlightTest(DeltaSeconds);
 	}
+	UpdateWind(DeltaSeconds);
 	UpdateAutopilot(DeltaSeconds);
 	UpdateControls(DeltaSeconds);
 	UpdateAnimation(DeltaSeconds);
@@ -700,6 +742,7 @@ void AAircraftPawn::EngageAutopilot()
 	AP.bOn = AP.bAutoThrottle = true;
 	PitchHold = FDM->AircraftState.LocalEulerAngles.Pitch;
 	ThrottleHold = Throttle;
+	RudderHold = 0;
 	bApFirstTick = true;
 	UE_LOG(LogAircraft, Display, TEXT("Autopilot on: heading %.0f, %.0f ft, %.0f kt%s"), AP.HeadingDeg, AP.AltitudeFt, AP.SpeedKts,
 		AP.bApproach ? *(TEXT(", approach to ") + Approach.Name) : TEXT(""));
@@ -770,8 +813,8 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 		{
 			Throttle = 0;
 		}
-		const double HeadingCmd = Approach.HeadingDeg - FMath::Clamp(0.5 * P.Cross, -5.0, 5.0);
-		Rudder = FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(Heading, HeadingCmd) - 0.3 * YawRate, -1.0, 1.0);
+		const double HeadingCmd = Approach.HeadingDeg - FMath::Clamp(0.5 * P.Cross + 1.5 * CrossRate, -5.0, 5.0);
+		Rudder = YawToHeading(FMath::FindDeltaAngleDegrees(Heading, HeadingCmd), 3.0, YawRate, DeltaSeconds);
 		Aileron = FMath::Clamp(-0.05 * Roll - 0.1 * RollRate, -1.0, 1.0);
 		if (S.GroundSpeedKts < 30.0)
 		{
@@ -820,7 +863,9 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 	if (bApp)
 	{
 		const double CrossRateCmd = FMath::Clamp(-0.08 * P.Cross, -25.0, 25.0);
-		RollCmd = P.Height < 15.0 ? 0.0 : FMath::Clamp(1.5 * (CrossRateCmd - CrossRate), -25.0, 25.0);
+		// Near the ground the bank is limited to 6 degrees, so a wing tip or engine stays clear.
+		const double MaxBank = P.Height < 15.0 ? 6.0 : 25.0;
+		RollCmd = FMath::Clamp(1.5 * (CrossRateCmd - CrossRate), -MaxBank, MaxBank);
 		AP.HeadingDeg = FMath::RoundToDouble(Heading);
 	}
 	else
@@ -829,6 +874,13 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 	}
 	Aileron = FMath::Clamp(0.05 * (RollCmd - Roll) - 0.1 * RollRate, -1.0, 1.0);
 	Rudder = FMath::Clamp(-0.1 * YawRate, -1.0, 1.0);
+	if (bApp && AP.bGlideslope && P.Height < 30.0)
+	{
+		// Decrab: in a crosswind the aircraft flies the final crabbed into the wind; the rudder
+		// swings the nose onto the runway heading for touchdown, and the bank above (wing low)
+		// keeps it from drifting off the centreline.
+		Rudder = YawToHeading(FMath::FindDeltaAngleDegrees(Heading, Approach.HeadingDeg), 1.5, YawRate, DeltaSeconds);
+	}
 
 	// Speed on the thrust levers, all off at 6 m in the flare.
 	if (AP.bAutoThrottle)
@@ -837,6 +889,16 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 		ThrottleHold = FMath::Clamp(ThrottleHold + 0.01 * SpeedErr * DeltaSeconds, 0.0, 1.0);
 		Throttle = AP.bFlare && P.Height < 6.0 ? 0.0 : FMath::Clamp(ThrottleHold + 0.05 * SpeedErr, 0.0, 1.0);
 	}
+}
+
+double AAircraftPawn::YawToHeading(double HeadingErrDeg, double MaxRateDegS, double YawRateDegS, double DeltaSeconds)
+{
+	// Turn the heading error into a yaw rate to fly, so a large error swings the nose round
+	// steadily instead of kicking full rudder, and hold that rate with an integrator that learns
+	// the rudder a crosswind's weathervaning needs.
+	const double RateErr = FMath::Clamp(0.5 * HeadingErrDeg, -MaxRateDegS, MaxRateDegS) - YawRateDegS;
+	RudderHold = FMath::Clamp(RudderHold + 0.1 * RateErr * DeltaSeconds, -0.7, 0.7);
+	return FMath::Clamp(RudderHold + 0.3 * RateErr, -1.0, 1.0);
 }
 
 void AAircraftPawn::UpdateLandingTest(float DeltaSeconds)
@@ -857,8 +919,9 @@ void AAircraftPawn::UpdateLandingTest(float DeltaSeconds)
 	{
 		bTouchedDown = true;
 		TouchdownAlong = P.Along;
-		UE_LOG(LogAircraft, Display, TEXT("TOUCHDOWN t=%.1f %.0f m past the threshold, sink %.0f fpm, IAS %.0f kt, %.1f m off the centreline, pitch %.1f"),
-			TestTime, P.Along, -S.AltitudeRateFtps * 60.0, S.CalibratedAirSpeedKts, P.Cross, S.LocalEulerAngles.Pitch);
+		UE_LOG(LogAircraft, Display, TEXT("TOUCHDOWN t=%.1f %.0f m past the threshold, sink %.0f fpm, IAS %.0f kt, %.1f m off the centreline, pitch %.1f, roll %.1f, crab %.1f, drift %.1f m/s"),
+			TestTime, P.Along, -S.AltitudeRateFtps * 60.0, S.CalibratedAirSpeedKts, P.Cross, S.LocalEulerAngles.Pitch, S.LocalEulerAngles.Roll,
+			FMath::FindDeltaAngleDegrees(Approach.HeadingDeg, S.LocalEulerAngles.Yaw), CrossRate);
 	}
 	if (bTouchedDown && bNoseDown)
 	{

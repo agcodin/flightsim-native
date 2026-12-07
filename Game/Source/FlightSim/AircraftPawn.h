@@ -83,6 +83,13 @@ public:
 	void SetApproachStart(double SpeedKts);
 	/** Auto exposure limits (EV100) for both cameras: held to daylight by day, opened up at night. */
 	void SetExposureRange(double MinEV, double MaxEV);
+	/**
+	 * Wind from FromDeg (true) at Kts measured 10 m up, stronger with height; gusts of up to
+	 * GustKts more; turbulence as JSBSim's MIL-F-8785C severity (0 none, 3 light, 4 moderate, 6 severe).
+	 */
+	void SetWeather(double FromDeg, double Kts, double GustKts, int32 TurbulenceSeverity);
+	/** The wind at the aircraft now: from (degrees true) and speed (knots). */
+	void GetWind(double& FromDeg, double& Kts) const { FromDeg = WindFromDeg; Kts = WindNowKts; }
 	/** The runway the ILS display and the approach mode use (the start runway, or the one X picks). */
 	void SetApproachRunway(const FApproachRunway& Runway) { Approach = Runway; }
 	const FApproachRunway& GetApproachRunway() const { return Approach; }
@@ -160,6 +167,7 @@ private:
 	void OnApSpeed(const FInputActionValue& V) { ApSpeedInput = V.Get<float>(); }
 	void EngageAutopilot();
 	void UpdateAutopilot(float DeltaSeconds);
+	void UpdateWind(float DeltaSeconds);
 
 	/** The main gear's position in the approach runway's frame: metres past the threshold, right of the centreline, above the surface. */
 	struct FRunwayPosition { double Along, Cross, Height; };
@@ -184,8 +192,14 @@ private:
 	float PitchInput = 0, RollInput = 0, YawInput = 0, ThrottleInput = 0;
 	float ApHeadingInput = 0, ApAltitudeInput = 0, ApSpeedInput = 0;
 	FApproachRunway Approach;
+	double WindFromDeg = 0, WindKts = 0, GustKts = 0, WindNowKts = 0, GustState = 0;
+	int32 TurbulenceSeverity = 0;
+	bool bWeatherSet = false;
 	FAutopilot AP;
 	double PitchHold = 0, ThrottleHold = 0;   // the autopilot's pitch and thrust integrators
+	/** Rudder that flies a yaw rate towards a heading; used by the decrab and the rollout. */
+	double YawToHeading(double HeadingErrDeg, double MaxRateDegS, double YawRateDegS, double DeltaSeconds);
+	double RudderHold = 0;                    // and its rudder, against a crosswind's weathervaning in the decrab and rollout
 	double CrossRate = 0, LastCross = 0;      // metres a second towards the right of the centreline
 	bool bApFirstTick = false, bNoseDown = false;
 	bool bBrakesHeld = false, bLookHeld = false;

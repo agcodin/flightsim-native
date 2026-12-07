@@ -194,6 +194,24 @@ glideslope 12.9 km out and touches down 0.5 m off the centreline.
 | --- | --- |
 | ![](docs/screens/ksfo_28L_final.png) | ![](docs/screens/ksfo_28L_flare.png) |
 
+`-Wind=208/20` sets a wind from 208 degrees at 20 kt, `-Gust=35` lets it gust up to 35 kt, and
+`-Turbulence=light` (or `moderate` or `severe`) turns on JSBSim's MIL-spec Dryden turbulence. The
+wind follows a log profile over the ground, so it is weaker near the runway than at 1,000 ft, and
+the gusts wander smoothly between the steady speed and the gust speed over a few seconds. The HUD
+shows the wind under the attitude display as direction and speed. In a crosswind the autopilot
+flies the final crabbed into the wind, and from 30 m it yaws the nose round to the runway heading
+at up to 1.5 degrees a second while the localizer loop holds a wing low against the drift. On the
+ground it steers by the centreline and by how fast the aircraft is drifting across it, with an
+integrator on the rudder that learns how much it takes to stop the aircraft weathervaning.
+
+The 777's rudder used to reach only 3.6 degrees, because the command was clipped to a quarter of
+its travel before it was scaled to a quarter of a radian. Full pedal now gives 27 degrees up to
+about 170 kt, and a rudder ratio schedule cuts that to a third by 250 psf of dynamic pressure, as
+the real aircraft's ratio changer does. On 28L with 20 kt straight across from the left the main
+gear touches down 0.1 m off the centreline with 1.6 degrees of crab left, and the rollout stays
+within 8 m of it. With 25 kt gusting 35 and light turbulence it lands 1.4 m off with 3.6 degrees
+of crab and stays within 6.5 m. The same wind from the right lands 0.6 m off.
+
 JSBSim measures height with a ground trace. Where the trace hits nothing, such as over water or
 terrain that hasn't streamed in yet, the plugin now asks the game for the ground height. The game
 answers from the terrain server's tiles (sea level plus the geoid where it has none), so the

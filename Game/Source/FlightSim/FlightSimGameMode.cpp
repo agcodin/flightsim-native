@@ -180,6 +180,24 @@ void AFlightSimGameMode::SetUpWorld()
 			return T ? T->GroundHeightNow(Lat, Lon) : FGeoid::Height(Lat, Lon);
 		};
 
+		// -Wind=270/15 (from degrees true / knots at 10 m), -Gust=10 (knots more at most) and
+		// -Turbulence=light, moderate or severe.
+		FString Wind, Turb;
+		double Gust = 0;
+		FParse::Value(FCommandLine::Get(), TEXT("Gust="), Gust);
+		FParse::Value(FCommandLine::Get(), TEXT("Turbulence="), Turb);
+		const int32 Severity = Turb == TEXT("light") ? 3 : Turb == TEXT("moderate") ? 4 : Turb == TEXT("severe") ? 6 : 0;
+		FString From, Speed;
+		if (FParse::Value(FCommandLine::Get(), TEXT("Wind="), Wind) && Wind.Split(TEXT("/"), &From, &Speed))
+		{
+			Pawn->SetWeather(FCString::Atod(*From), FCString::Atod(*Speed), Gust, Severity);
+			UE_LOG(LogFlightSimWorld, Log, TEXT("Wind %s, gusts %.0f kt, turbulence %s"), *Wind, Gust, Turb.IsEmpty() ? TEXT("none") : *Turb);
+		}
+		else if (Severity > 0 || Gust > 0)
+		{
+			Pawn->SetWeather(0, 0, Gust, Severity);
+		}
+
 		double ApproachNm = 0, ApproachKts = 160;
 		FParse::Value(FCommandLine::Get(), TEXT("Approach="), ApproachNm);
 		FParse::Value(FCommandLine::Get(), TEXT("ApproachSpeed="), ApproachKts);

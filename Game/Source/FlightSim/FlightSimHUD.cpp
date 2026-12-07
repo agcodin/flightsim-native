@@ -43,6 +43,14 @@ void AFlightSimHUD::DrawHUD()
 		FBox2D(FVector2D(Att.Min.X, Att.Max.Y + 42 * S), FVector2D(Att.Max.X, Att.Max.Y + 88 * S)));
 	DrawEnginePanel(Plane, FVector2D(Canvas->ClipX - 330 * S, Canvas->ClipY - 330 * S));
 	DrawIls(Plane, Att);
+	double WindFrom, WindKts;
+	Plane->GetWind(WindFrom, WindKts);
+	if (WindKts >= 0.5)
+	{
+		// The wind at the aircraft, below the speed tape: from (degrees true) and knots.
+		Text(FString::Printf(TEXT("WIND %03.0f/%.0f"), FMath::Fmod(WindFrom + 360.0, 360.0), WindKts), White,
+			Att.Min.X - 100 * S, Att.Max.Y + 50 * S, GEngine->GetSmallFont());
+	}
 	DrawAutopilot(Plane, Att);
 
 	if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())

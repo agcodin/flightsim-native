@@ -222,12 +222,25 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   runways so they stay on top. The terrain server flattens the ground under these too, from level
   12 tiles up, so only airports near the camera cost a query. The start waits up to 100 s for the
   departure airport. An airport built before its data arrived is rebuilt when it does.
+- **Buildings.** The same Overpass query asks for every building inside an aerodrome outline in
+  the box, plus anything tagged as a terminal or hangar. Each closed outline is extruded with
+  walls and an ear-clipped flat roof. The height comes from OSM's `height` tag, else 3.2 m per
+  `building:levels`, else a guess by use: 18 m for terminals, 20 m for hangars, 40 m for towers,
+  12 m for car parks and 8 m otherwise. Terminals are a dark blue-grey and hangars a light grey.
+  Walls run 3 m into the ground, and the terrain is flattened under the outlines as it is under
+  aprons. Canopies (`building=roof`), carports and ruins are left out, and so are holes in
+  multipolygons. SFO gets about 130 buildings and 21,000 triangles. The buildings have no
+  collision. Adding buildings changed the query, so the cache files are now `<ICAO>.v2.json`.
 - **Nearby airports.** Every two seconds the game mode builds the airports within 40 km of the
   aircraft and removes those beyond 60 km. Starting at SFO brings in Oakland, Moffett, Hayward and
   Half Moon Bay.
 
-Buildings, gates and taxiway signs are not generated yet. The HUD credits the open data along the
-bottom of the screen. `-RunwayShotHeight=400` raises the still camera to see a whole airfield.
+Jet bridges, taxiway signs and lights are not generated yet. The HUD credits the open data along
+the bottom of the screen. `-RunwayShotHeight=400` raises the still camera to see a whole airfield,
+and `-ShotCamera=lat,lon,height,lat,lon` puts it anywhere. Its height is in metres above the start
+threshold, and it looks at the second point.
+
+![SFO's terminals from OpenStreetMap](docs/screens/ksfo_terminals.png)
 
 The runway material (`make_materials.py`) feeds vertex colours into the base colour. An earlier
 version named a pin that doesn't exist, which left the colour unconnected, and the triangles were

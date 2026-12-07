@@ -718,7 +718,8 @@ namespace
 
 FString FOpenTerrainServer::OsmCachePath(const FAirport& A) const
 {
-	return FPaths::ProjectSavedDir() / TEXT("OsmCache") / (A.Icao + TEXT(".json"));
+	// v2 added buildings to the query.
+	return FPaths::ProjectSavedDir() / TEXT("OsmCache") / (A.Icao + TEXT(".v2.json"));
 }
 
 void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
@@ -798,7 +799,14 @@ void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Mirror, int32 Round)
 	const double MLon = 1500 / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(A->Lat))));
 	const FString Box = FString::Printf(TEXT("%.6f,%.6f,%.6f,%.6f"),
 		A->Bounds.Min.Y - MLat, A->Bounds.Min.X - MLon, A->Bounds.Max.Y + MLat, A->Bounds.Max.X + MLon);
-	const FString Query = FString::Printf(TEXT("[out:json][timeout:80];(way[\"aeroway\"~\"^(taxiway|taxilane|apron)$\"](%s);relation[\"aeroway\"=\"apron\"](%s););out geom;"), *Box, *Box);
+	// Pavements in the box, and the buildings inside any aerodrome outline in it.
+	const FString Query = FString::Printf(TEXT("[out:json][timeout:80];"
+		"(way[\"aeroway\"~\"^(taxiway|taxilane|apron)$\"](%s);relation[\"aeroway\"=\"apron\"](%s);)->.paved;"
+		"(way[\"aeroway\"=\"aerodrome\"](%s);relation[\"aeroway\"=\"aerodrome\"](%s);)->.fields;"
+		".fields map_to_area->.inside;"
+		"(way[\"building\"](area.inside);relation[\"building\"][\"type\"=\"multipolygon\"](area.inside);"
+		"way[\"aeroway\"~\"^(terminal|hangar)$\"](area.inside);)->.built;"
+		"(.paved;.built;);out geom;"), *Box, *Box, *Box, *Box);
 
 	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Http = FHttpModule::Get().CreateRequest();
 	Http->SetURL(FString(OverpassMirrors[Mirror]) + TEXT("?data=") + FGenericPlatformHttp::UrlEncode(Query));
@@ -846,12 +854,12 @@ void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements)
 {
 	A->Pavements = MoveTemp(Pavements);
 	A->Osm = FAirport::EOsm::Loaded;
-	int32 Ways = 0, Areas = 0;
+	int32 Ways = 0, Areas = 0, Buildings = 0;
 	for (const FPavement& P : A->Pavements)
 	{
-		(P.IsArea() ? Areas : Ways)++;
+		(P.Kind == FPavement::EKind::Building ? Buildings : P.IsArea() ? Areas : Ways)++;
 	}
-	UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways and %d aprons from OpenStreetMap"), *A->Icao, Ways, Areas);
+	UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways, %d aprons and %d buildings from OpenStreetMap"), *A->Icao, Ways, Areas, Buildings);
 	TArray<TFunction<void()>> Callbacks;
 	OsmWaiting.RemoveAndCopyValue(A, Callbacks);
 	for (TFunction<void()>& F : Callbacks)

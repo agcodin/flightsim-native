@@ -217,6 +217,58 @@ namespace
 			}
 		}
 	};
+
+	/**
+	 * Walls and a flat roof for one OpenStreetMap outline, in metres east and north of the airport.
+	 * The walls go 3 m into the ground so no gap shows where the terrain dips. Returns 0 if the
+	 * outline is too small or broken to build.
+	 */
+	int32 AddBuilding(FPavedBuilder& Roofs, TArray<FVector2D> P, const FPavement& B)
+	{
+		if (P.Num() > 1 && P[0].Equals(P.Last(), 0.01))
+		{
+			P.Pop();
+		}
+		double Area = 0;
+		for (int32 K = 0; K < P.Num(); ++K)
+		{
+			Area += FVector2D::CrossProduct(P[K], P[(K + 1) % P.Num()]) / 2;
+		}
+		if (P.Num() < 3 || FMath::Abs(Area) < 15.0)
+		{
+			return 0;
+		}
+		if (Area < 0)
+		{
+			Algo::Reverse(P);  // anticlockwise, so the outside of each edge is on its right
+		}
+		// Linear colours, so they look about twice as light on screen.
+		static const FLinearColor Wall[] = {
+			FLinearColor(0.16f, 0.15f, 0.13f),   // other
+			FLinearColor(0.10f, 0.13f, 0.17f),   // terminal: glass and steel
+			FLinearColor(0.26f, 0.26f, 0.25f),   // hangar
+			FLinearColor(0.30f, 0.30f, 0.29f),   // tower
+			FLinearColor(0.11f, 0.11f, 0.11f) }; // parking
+		const FLinearColor Col = Wall[int32(B.Use)];
+		const FLinearColor RoofCol = Col * 1.3f;
+		const double Base = B.MinHeightM > 0 ? B.MinHeightM : -3.0;
+		FMeshBuilder& Out = Roofs.Out;
+		for (int32 K = 0; K < P.Num(); ++K)
+		{
+			const FVector2D A = P[K], C = P[(K + 1) % P.Num()];
+			const FVector2D Dir = (C - A).GetSafeNormal();
+			if (Dir.IsNearlyZero())
+			{
+				continue;
+			}
+			const FVector2D Outward(Dir.Y, -Dir.X);
+			const FVector2D Mid = (A + C) / 2;
+			const FVector Normal = (Roofs.World(Mid + Outward, B.HeightM) - Roofs.World(Mid, B.HeightM)).GetSafeNormal();
+			Out.Quad(Roofs.World(A, Base), Roofs.World(C, Base), Roofs.World(C, B.HeightM), Roofs.World(A, B.HeightM), Normal, Col);
+		}
+		Roofs.Polygon(MoveTemp(P), B.HeightM, RoofCol);
+		return 1;
+	}
 }
 
 AAirportActor::AAirportActor()
@@ -229,6 +281,10 @@ AAirportActor::AAirportActor()
 	Mesh->SetCollisionObjectType(ECC_GameTraceChannel1);
 	Mesh->bUseAsyncCooking = false;  // collision must exist before the aircraft's first ground trace
 	Mesh->SetCastShadow(false);
+
+	Buildings = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Buildings"));
+	Buildings->SetupAttachment(Mesh);
+	Buildings->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
 FVector AAirportActor::RunwayPoint(const FRunway& Rwy, int32 End, double Along, double Across, double Up, const ACesiumGeoreference* Geo)
@@ -398,12 +454,20 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	{
 		RunwayAxes.Add({ Geo::ToLocal(Airport.Lat, Airport.Lon, R.Ends[0].Lat, R.Ends[0].Lon), Geo::ToLocal(Airport.Lat, Airport.Lon, R.Ends[1].Lat, R.Ends[1].Lon) });
 	}
+	FMeshBuilder Built;
+	FPavedBuilder Roofs{ Built, World, Up };
+	int32 NumBuildings = 0;
 	for (const FPavement& Pv : Airport.Pavements)
 	{
 		TArray<FVector2D> P;
 		for (const FVector2D& LL : Pv.LonLat)
 		{
 			P.Add(Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X));
+		}
+		if (Pv.Kind == FPavement::EKind::Building)
+		{
+			NumBuildings += AddBuilding(Roofs, MoveTemp(P), Pv);
+			continue;
 		}
 		if (Pv.IsArea())
 		{
@@ -472,11 +536,18 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	Mesh->CreateMeshSection_LinearColor(1, Marks.V, Marks.I, Marks.N, {}, Marks.C, {}, /*bCreateCollision=*/false);
 	Mesh->CreateMeshSection_LinearColor(2, Taxi.V, Taxi.I, Taxi.N, {}, Taxi.C, {}, /*bCreateCollision=*/true);
 	Mesh->CreateMeshSection_LinearColor(3, TaxiMarks.V, TaxiMarks.I, TaxiMarks.N, {}, TaxiMarks.C, {}, /*bCreateCollision=*/false);
+	Buildings->ClearAllMeshSections();
+	Buildings->CreateMeshSection_LinearColor(0, Built.V, Built.I, Built.N, {}, Built.C, {}, /*bCreateCollision=*/false);
 	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VertexColor.M_VertexColor")))
 	{
 		for (int32 Section = 0; Section < 4; ++Section)
 		{
 			Mesh->SetMaterial(Section, Mat);
 		}
+		Buildings->SetMaterial(0, Mat);
+	}
+	if (NumBuildings)
+	{
+		UE_LOG(LogTemp, Log, TEXT("%s: %d buildings, %d triangles"), *Icao, NumBuildings, Built.I.Num() / 3);
 	}
 }

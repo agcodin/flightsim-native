@@ -31,12 +31,18 @@ struct FRunway
 	double HeadingDeg() const;
 };
 
-/** A taxiway centreline, or the outline of an apron or a taxiway mapped as an area, from OpenStreetMap. */
+/**
+ * A taxiway centreline, or the outline of an apron, a taxiway mapped as an area or a building, from
+ * OpenStreetMap. The terrain is flattened under all of them.
+ */
 struct FPavement
 {
-	enum class EKind : uint8 { Taxiway, TaxiwayArea, Apron };
+	enum class EKind : uint8 { Taxiway, TaxiwayArea, Apron, Building };
+	enum class EUse : uint8 { Other, Terminal, Hangar, Tower, Parking };
 	EKind Kind = EKind::Taxiway;
 	double WidthM = 0;               // taxiways only
+	double HeightM = 0, MinHeightM = 0;  // buildings only: roof and underside above the ground
+	EUse Use = EUse::Other;          // buildings only
 	TArray<FVector2D> LonLat;        // X longitude, Y latitude; areas are closed (last point = first)
 	bool IsArea() const { return Kind != EKind::Taxiway; }
 };
@@ -59,7 +65,7 @@ struct FAirport
 	double SurfaceHeight(double Lat, double Lon) const;
 	/** Taxiway width for ways OpenStreetMap gives none for, from the longest runway. */
 	double DefaultTaxiwayWidthM() const;
-	/** Fills Pavements from an Overpass JSON answer. Any thread; touches nothing else. */
+	/** Pavements and buildings from an Overpass JSON answer. Any thread; touches nothing else. */
 	static TArray<FPavement> ParseOverpass(const FString& Json, double DefaultWidthM);
 };
 

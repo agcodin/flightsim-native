@@ -203,12 +203,29 @@ void AFlightSimGameMode::SetUpWorld()
 
 	// -RunwayShot: watch from a still camera 60 m (or -RunwayShotHeight=) above the runway, behind the threshold markings,
 	// so the flight test's screenshots show the paint (from the aircraft's camera, blur hides it).
-	if (FParse::Param(FCommandLine::Get(), TEXT("RunwayShot")))
+	// -ShotCamera=lat,lon,height,lat,lon instead puts it anywhere: height metres above the start
+	// threshold, looking at the second point at the threshold's height.
+	FString ShotCamera;
+	TArray<FString> Shot;
+	if (FParse::Value(FCommandLine::Get(), TEXT("ShotCamera="), ShotCamera, /*bShouldStopOnSeparator=*/false))
+	{
+		ShotCamera.ParseIntoArray(Shot, TEXT(","));
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("RunwayShot")) || Shot.Num() == 5)
 	{
 		double ShotHeight = 60;
 		FParse::Value(FCommandLine::Get(), TEXT("RunwayShotHeight="), ShotHeight);
-		const FVector Eye = AAirportActor::RunwayPoint(*Rwy, End, -40, 0, ShotHeight, Geo);
-		const FVector Look = AAirportActor::RunwayPoint(*Rwy, End, 160, 0, 0, Geo);
+		FVector Eye = AAirportActor::RunwayPoint(*Rwy, End, -40, 0, ShotHeight, Geo);
+		FVector Look = AAirportActor::RunwayPoint(*Rwy, End, 160, 0, 0, Geo);
+		if (Shot.Num() == 5)
+		{
+			auto At = [&](int32 I, double H)
+			{
+				return Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(FCString::Atod(*Shot[I + 1]), FCString::Atod(*Shot[I]), StartH + H));
+			};
+			Eye = At(0, FCString::Atod(*Shot[2]));
+			Look = At(3, 0);
+		}
 		ACameraActor* Cam = World->SpawnActor<ACameraActor>(Eye, (Look - Eye).Rotation());
 		FPostProcessSettings& PP = Cam->GetCameraComponent()->PostProcessSettings;
 		PP.bOverride_MotionBlurAmount = PP.bOverride_AutoExposureMinBrightness = PP.bOverride_AutoExposureMaxBrightness = true;

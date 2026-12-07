@@ -245,17 +245,48 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 			continue;
 		}
 		const FString Aeroway = Str((*Tags), TEXT("aeroway"));
+		const FString Building = Str((*Tags), TEXT("building"));
 		const bool bApron = Aeroway == TEXT("apron");
 		const bool bTaxi = Aeroway == TEXT("taxiway") || Aeroway == TEXT("taxilane");
-		if (!bApron && !bTaxi)
+		// Canopies, carports and ruins would hide what is under them or isn't there.
+		const bool bBuilding = !bApron && !bTaxi
+			&& ((!Building.IsEmpty() && Building != TEXT("no") && Building != TEXT("roof") && Building != TEXT("carport") && Building != TEXT("ruins"))
+				|| Aeroway == TEXT("terminal") || Aeroway == TEXT("hangar"));
+		if (!bApron && !bTaxi && !bBuilding)
 		{
 			continue;
 		}
+		FPavement Template;
+		if (bBuilding)
+		{
+			Template.Kind = FPavement::EKind::Building;
+			Template.Use = Aeroway == TEXT("terminal") || Building == TEXT("terminal") || Building == TEXT("transportation") ? FPavement::EUse::Terminal
+				: Aeroway == TEXT("hangar") || Building == TEXT("hangar") ? FPavement::EUse::Hangar
+				: Aeroway == TEXT("control_tower") || Building == TEXT("control_tower") || Str((*Tags), TEXT("man_made")) == TEXT("tower") ? FPavement::EUse::Tower
+				: Building == TEXT("parking") || Str((*Tags), TEXT("amenity")) == TEXT("parking") ? FPavement::EUse::Parking
+				: FPavement::EUse::Other;
+			// "12", "12 m", "40 ft" or "40'"; else 3.2 m a storey; else a guess by use.
+			auto Metres = [&](const TCHAR* Field)
+			{
+				const FString V = Str((*Tags), Field);
+				return FCString::Atod(*V) * (V.Contains(TEXT("ft")) || V.Contains(TEXT("'")) ? 0.3048 : 1.0);
+			};
+			const double Levels = FCString::Atod(*Str((*Tags), TEXT("building:levels")));
+			const double Guess[] = { 8.0, 18.0, 20.0, 40.0, 12.0 };
+			const double H = Metres(TEXT("height"));
+			Template.HeightM = H > 2 && H < 300 ? H : Levels >= 1 ? Levels * 3.2 + 1.0 : Guess[int32(Template.Use)];
+			Template.MinHeightM = FMath::Clamp(Metres(TEXT("min_height")), 0.0, Template.HeightM - 1.0);
+		}
+		else if (bApron)
+		{
+			Template.Kind = FPavement::EKind::Apron;
+		}
 		if (Str(E, TEXT("type")) == TEXT("relation"))
 		{
-			// Multipolygon aprons: each closed outer ring on its own (holes and split rings are skipped).
+			// Multipolygon aprons and buildings: each closed outer ring on its own (holes and split
+			// rings are skipped).
 			const TArray<TSharedPtr<FJsonValue>>* Members;
-			if (bApron && E->TryGetArrayField(TEXT("members"), Members))
+			if (!bTaxi && E->TryGetArrayField(TEXT("members"), Members))
 			{
 				for (const TSharedPtr<FJsonValue>& M : *Members)
 				{
@@ -263,7 +294,8 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 					const TArray<TSharedPtr<FJsonValue>>* Geometry;
 					if (MO && Str(MO, TEXT("role")) == TEXT("outer") && MO->TryGetArrayField(TEXT("geometry"), Geometry))
 					{
-						FPavement P{ FPavement::EKind::Apron, 0, Points(*Geometry) };
+						FPavement P = Template;
+						P.LonLat = Points(*Geometry);
 						if (Closed(P.LonLat))
 						{
 							Out.Add(MoveTemp(P));
@@ -278,10 +310,18 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 		{
 			continue;
 		}
-		FPavement P;
+		FPavement P = Template;
 		P.LonLat = Points(*Geometry);
 		if (P.LonLat.Num() < 2)
 		{
+			continue;
+		}
+		if (bBuilding)
+		{
+			if (Closed(P.LonLat))
+			{
+				Out.Add(MoveTemp(P));
+			}
 			continue;
 		}
 		if (bApron || (Closed(P.LonLat) && Str((*Tags), TEXT("area")) == TEXT("yes")))

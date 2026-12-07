@@ -25,3 +25,6 @@ Game/*.xcworkspace
 Game/.vscode/
 Game/Content/Aircraft/
 __pycache__/
+# Cesium for Unreal 2.32.0 (5.6 GB, unpacked from its GitHub release, see README)
+Game/Plugins/CesiumForUnreal/
+Game/cesium-request-cache.sqlite*

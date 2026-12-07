@@ -17,6 +17,7 @@ third-party 3D model licence applies. The first is the Boeing 777-300ER.
 - `ThirdParty/jsbsim/`: JSBSim source, built as a native library for its Unreal plugin
 - `Game/`: the Unreal 5.8 project (`FlightSim.uproject`) with the JSBSim plugin in `Game/Plugins`
 - `tools/stage_jsbsim.sh`: copies JSBSim's headers, library and our `FDM/` files into the plugin
+- `tools/install_cesium.sh`: downloads, checks and unpacks Cesium for Unreal into `Game/Plugins`, with the Xcode 27 fix
 
 ## Building the 777 model
 
@@ -78,6 +79,26 @@ The plugin in `Game/Plugins/JSBSimFlightDynamicsModel` is JSBSim's own, with fiv
 This brings in the skeletal mesh, skeleton, materials, the fuselage texture and the clips (as
 `AS_Flaps`, `AS_Gear` and `AS_Spoilers`). The mesh lands in centimetres with the nose at the origin
 and the aircraft facing +X. The imported assets are not in git, so run this after a fresh clone.
+
+## Cesium for Unreal
+
+Cesium for Unreal 2.32.0 (the UE 5.8 build) is not in git because it unpacks to 5.6 GB. Install it with
+
+```bash
+tools/install_cesium.sh
+```
+
+which downloads the 1.2 GB release zip from GitHub, checks its SHA-256 against the one GitHub
+publishes, unpacks it into `Game/Plugins/CesiumForUnreal` and applies `tools/patch_cesium.py`.
+Unreal compiles plugins that live in a project, and one Cesium editor file fails under Xcode 27's
+`-Werror,-Wuninitialized`; the patch is three lines and changes no behaviour.
+
+`Game/Scripts/make_ksfo_level.py` builds `/Game/Maps/KSFO` (the startup map): a Cesium
+georeference on the threshold of runway 28L at San Francisco, a sun and sky, Cesium World Terrain,
+Google Photorealistic 3D Tiles and the 777. Run the aircraft import first. The two tilesets stream
+from Cesium ion and stay empty until the project has a Cesium ion access token: open the Cesium
+panel in the editor and press Connect, or paste a token in Project Settings > Plugins > Cesium.
+The Google tiles also need adding to your ion account from its Asset Depot (asset 2275207).
 
 ## Licences
 

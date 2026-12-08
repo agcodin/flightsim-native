@@ -1321,7 +1321,7 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 	// Vertical: a sink rate to fly, held with pitch. Altitude hold climbs or descends at up to
 	// about 2,000 fpm. The glideslope is captured once the aircraft is within 10 m below to 30 m
 	// above it (normally from below, holding altitude) with the localizer nearly centred, then
-	// followed down to the flare at 15 m, which asks for a sink rate that shrinks with height and
+	// followed down to the flare at 17 m, which asks for a sink rate that shrinks with height and
 	// keeps the pitch under 7.5 degrees, clear of a tail strike.
 	const double Tan3 = FMath::Tan(FMath::DegreesToRadians(3.0));
 	const double PathHeight = FMath::Max(0.0, 305.0 - P.Along) * Tan3;
@@ -1330,12 +1330,12 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 		AP.bGlideslope = true;
 		UE_LOG(LogAircraft, Display, TEXT("Glideslope captured %.0f m out"), -P.Along);
 	}
-	AP.bFlare = AP.bFlare || (AP.bGlideslope && P.Height < 15.0);
+	AP.bFlare = AP.bFlare || (AP.bGlideslope && P.Height < 17.0);
 	const double AltitudeFt = S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084;
 	double SinkCmd;
 	if (AP.bFlare)
 	{
-		SinkCmd = FMath::Max(0.5, 0.25 * P.Height);
+		SinkCmd = FMath::Max(0.6, 0.22 * P.Height);
 	}
 	else if (AP.bGlideslope)
 	{

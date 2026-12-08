@@ -254,9 +254,9 @@ Every touchdown shows its landing rate at the top for 15 s, which is the sink ra
 frame before the main gear touched. It is green below 360 fpm, amber below 600 and red above, with
 the speed and, on a runway, how far past the threshold and off the centreline the aircraft landed.
 Each take-off and landing is also added to `Game/Saved/FlightLog.csv` with the time, runway,
-position, sink rate and speed. Measured this way the autoland touches down at about 480 fpm, which
-is firm. The flight test's TOUCHDOWN line reads the sink rate one frame after contact, when the gear
-has already slowed it, and so it shows about 290.
+position, sink rate and speed. Measured this way the autoland touched down at about 480 fpm, which
+led to the softer flare described above. The flight test's TOUCHDOWN line reads the sink rate one
+frame after contact, when the gear has already slowed it, so it shows less than the readout.
 
 ![The landing rate after an autoland on 28L](docs/screens/touchdown_rate.png)
 
@@ -296,7 +296,15 @@ about 170 kt, and a rudder ratio schedule cuts that to a third by 250 psf of dyn
 the real aircraft's ratio changer does. On 28L with 20 kt straight across from the left the main
 gear touches down 0.1 m off the centreline with 1.6 degrees of crab left, and the rollout stays
 within 8 m of it. With 25 kt gusting 35 and light turbulence it lands 1.4 m off with 3.6 degrees
-of crab and stays within 6.5 m. The same wind from the right lands 0.6 m off.
+of crab and stays within 6.5 m. The same wind from the right lands 0.6 m off. (These numbers are
+from before the flare change below.)
+
+The flare now starts at 17 m instead of 15 and asks for a sink rate of 0.22 m/s per metre of height
+with a floor of 0.6 m/s, because the landing rate readout showed the autoland touching down at
+about 480 fpm. It now lands at 357 fpm in calm air, 395 fpm with 20 kt straight across and 290 fpm
+with 25 gusting 35 and light turbulence, about 380 to 400 m past the threshold. The rollout wanders
+a little more than before, staying within 10.9 m of the centreline in the 20 kt crosswind and 9.8 m
+in the gusts.
 
 `-Clouds=BKN015` adds one cloud layer, written as in a METAR, with FEW, SCT, BKN or OVC and the
 base in hundreds of feet above the runway. Unreal's volumetric clouds draw it with the engine's

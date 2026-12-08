@@ -117,6 +117,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | LNAV on / off (flies the `-Route=` waypoints) | N | |
 | Moving map on / off | M | |
 | Taxi route to the departure runway, or clear it | K | |
+| Pause, simulation rate (1x, 2x, 4x) | Space, Tab | |
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
@@ -211,6 +212,12 @@ OpenStreetMap become a graph where ways that share a node join, and a shortest-p
 from the node nearest the stand to the node nearest the runway's end. The map draws the route in
 green with the taxiways to follow along the bottom, such as "TAXI 28L VIA Y A G L F" (2.8 km from
 B12 at SFO). K plans a new route from wherever the aircraft is, and pressing it again clears it.
+
+Space pauses the aircraft and Tab steps the simulation rate through 1x, 2x and 4x (`-SimRate=`
+sets it from the start, up to 8x). Both work through the pawn's time dilation, so JSBSim takes more
+or fewer of its 120 Hz steps per frame and the camera can still look around while paused. The HUD
+shows PAUSED or the rate at the top. At 4x the route above flies the same way, within 36 m of each
+leg after the turns.
 
 | Taxi map and route at SFO's B12 | LNAV turning onto the second leg |
 | --- | --- |

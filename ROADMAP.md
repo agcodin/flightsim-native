@@ -80,7 +80,7 @@ order they should be built in, since later items lean on earlier ones.
 
 - A main menu to pick the airport, the stand or runway, the time, the weather and the aircraft,
   instead of command-line flags.
-- Save and load a flight, pause, and simulation rate (2x and 4x for long cruise legs).
+- Save and load a flight (pause and simulation rate up to 4x were done on 2026-12-07).
 - Replay of the last few minutes from any camera.
 - Joystick, rudder pedal and throttle quadrant setup with custom bindings and curves.
 - More aircraft, starting with the 737, A320 and C172 that the web sim already has.

@@ -162,6 +162,9 @@ public:
 	void SetTaxiRoute(const TArray<FVector2D>& LonLatPath, const FString& Text) { TaxiPath = LonLatPath; TaxiText = Text; }
 	const TArray<FVector2D>& GetTaxiPath() const { return TaxiPath; }
 	const FString& GetTaxiText() const { return TaxiText; }
+	/** Space pauses the aircraft; Tab steps the simulation rate through 1x, 2x and 4x (also -SimRate=). */
+	bool IsPaused() const { return bPaused; }
+	double GetSimRate() const { return SimRate; }
 	/** Whether the HUD draws the moving map (M toggles it). */
 	bool IsMapShown() const { return bShowMap; }
 
@@ -215,6 +218,12 @@ private:
 	double LightBrightness = 400, LightClock = 0;
 	bool bLandingLights = false;
 	bool bShowMap = true;
+	bool bPaused = false;
+	double SimRate = 1.0;
+	/** Runs the aircraft (JSBSim and all of this pawn's updates) at SimRate, or stops it when paused. */
+	void ApplySimRate() { CustomTimeDilation = bPaused ? 0.0f : float(SimRate); }
+	void OnPauseToggle() { bPaused = !bPaused; ApplySimRate(); }
+	void OnSimRate() { SimRate = SimRate >= 4.0 ? 1.0 : SimRate * 2.0; ApplySimRate(); }
 	TArray<FVector2D> TaxiPath;
 	FString TaxiText;
 	void OnTaxiRoute();

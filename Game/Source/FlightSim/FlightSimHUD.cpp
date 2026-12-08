@@ -56,6 +56,13 @@ void AFlightSimHUD::DrawHUD()
 	{
 		DrawMap(Plane);
 	}
+	if (Plane->IsPaused() || Plane->GetSimRate() != 1.0)
+	{
+		const FString State = Plane->IsPaused() ? TEXT("PAUSED") : FString::Printf(TEXT("SIM RATE %gX"), Plane->GetSimRate());
+		const FVector2D At(Canvas->ClipX / 2, 40 * S);
+		Frame(FBox2D(At - FVector2D(90, 6) * S, At + FVector2D(90, 26) * S), Panel);
+		Text(State, Plane->IsPaused() ? FLinearColor(1.0f, 0.75f, 0.2f) : White, At.X, At.Y, GEngine->GetMediumFont(), true);
+	}
 
 	if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
 	{

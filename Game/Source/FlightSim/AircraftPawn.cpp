@@ -248,6 +248,11 @@ void AAircraftPawn::BeginPlay()
 	bTestAutopilot = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestAutopilot"));
 	bTestPushback = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestPushback"));
 	FParse::Value(FCommandLine::Get(), TEXT("TaxiTurnKts="), TaxiTurnKts);
+	if (FParse::Value(FCommandLine::Get(), TEXT("SimRate="), SimRate))
+	{
+		SimRate = FMath::Clamp(SimRate, 0.25, 8.0);
+		ApplySimRate();
+	}
 	FString RouteText;
 	if (FParse::Value(FCommandLine::Get(), TEXT("Route="), RouteText, /*bShouldStopOnSeparator=*/false))
 	{
@@ -402,6 +407,8 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Lnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnLnavToggle);
 	Input->BindAction(Actions["Map"], ETriggerEvent::Started, this, &AAircraftPawn::OnMapToggle);
 	Input->BindAction(Actions["TaxiRoute"], ETriggerEvent::Started, this, &AAircraftPawn::OnTaxiRoute);
+	Input->BindAction(Actions["Pause"], ETriggerEvent::Started, this, &AAircraftPawn::OnPauseToggle);
+	Input->BindAction(Actions["SimRate"], ETriggerEvent::Started, this, &AAircraftPawn::OnSimRate);
 	Axis("ApHeading", &AAircraftPawn::OnApHeading);
 	Axis("ApAltitude", &AAircraftPawn::OnApAltitude);
 	Axis("ApSpeed", &AAircraftPawn::OnApSpeed);
@@ -456,6 +463,8 @@ void AAircraftPawn::BuildInput()
 	Map(Action("Lnav", EV::Boolean), EKeys::N);
 	Map(Action("Map", EV::Boolean), EKeys::M);
 	Map(Action("TaxiRoute", EV::Boolean), EKeys::K);
+	Map(Action("Pause", EV::Boolean), EKeys::SpaceBar);
+	Map(Action("SimRate", EV::Boolean), EKeys::Tab);
 	// Autopilot targets while held: heading (comma and full stop), altitude (minus and equals),
 	// speed (semicolon and apostrophe).
 	UInputAction* ApHdg = Action("ApHeading", EV::Axis1D);
@@ -651,6 +660,10 @@ double AAircraftPawn::ReadProperty(const TCHAR* Name)
 void AAircraftPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (DeltaSeconds <= 0.0f)
+	{
+		return;   // paused: JSBSim isn't stepping either
+	}
 	if (bFlightTest)
 	{
 		UpdateFlightTest(DeltaSeconds);

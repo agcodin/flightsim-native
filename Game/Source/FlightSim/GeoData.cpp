@@ -1,4 +1,5 @@
 #include "GeoData.h"
+#include "Algo/Reverse.h"
 
 #include "Dom/JsonObject.h"
 #include "Misc/FileHelper.h"
@@ -201,6 +202,144 @@ double FAirport::DefaultTaxiwayWidthM() const
 		Longest = FMath::Max(Longest, R.LengthM);
 	}
 	return Longest >= 2400 ? 23.0 : Longest >= 1500 ? 15.0 : 10.5;
+}
+
+const FStand* FAirport::FindStand(const FString& Ref) const
+{
+	return Stands.FindByPredicate([&](const FStand& S) { return S.Ref.Equals(Ref, ESearchCase::IgnoreCase); });
+}
+
+TArray<FStand> FAirport::ParseStands(const FString& Json)
+{
+	TArray<FStand> Out;
+	TSharedPtr<FJsonObject> Root;
+	const TArray<TSharedPtr<FJsonValue>>* Elements;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root || !Root->TryGetArrayField(TEXT("elements"), Elements))
+	{
+		return Out;
+	}
+	struct FGateNode { FString Ref; FVector2D LonLat; };
+	struct FLine { FString Ref; TArray<FVector2D> LonLat; };
+	TArray<FGateNode> Gates;
+	TArray<FLine> Lines;
+	for (const TSharedPtr<FJsonValue>& V : *Elements)
+	{
+		const TSharedPtr<FJsonObject> E = V->AsObject();
+		const TSharedPtr<FJsonObject>* Tags;
+		if (!E || !E->TryGetObjectField(TEXT("tags"), Tags))
+		{
+			continue;
+		}
+		FString Aeroway, Ref, Type;
+		(*Tags)->TryGetStringField(TEXT("aeroway"), Aeroway);
+		(*Tags)->TryGetStringField(TEXT("ref"), Ref);
+		E->TryGetStringField(TEXT("type"), Type);
+		if (Aeroway != TEXT("gate") && Aeroway != TEXT("parking_position"))
+		{
+			continue;
+		}
+		FLine L{ Ref.TrimStartAndEnd(), {} };
+		if (Type == TEXT("node"))
+		{
+			L.LonLat.Add(FVector2D(E->GetNumberField(TEXT("lon")), E->GetNumberField(TEXT("lat"))));
+		}
+		else if (const TArray<TSharedPtr<FJsonValue>>* Geometry; E->TryGetArrayField(TEXT("geometry"), Geometry))
+		{
+			for (const TSharedPtr<FJsonValue>& G : *Geometry)
+			{
+				if (const TSharedPtr<FJsonObject> O = G->AsObject(); O && O->HasField(TEXT("lat")))
+				{
+					L.LonLat.Add(FVector2D(O->GetNumberField(TEXT("lon")), O->GetNumberField(TEXT("lat"))));
+				}
+			}
+		}
+		if (L.LonLat.IsEmpty())
+		{
+			continue;
+		}
+		if (Aeroway == TEXT("gate"))
+		{
+			Gates.Add({ L.Ref, L.LonLat[0] });
+		}
+		else if (!L.Ref.IsEmpty())
+		{
+			Lines.Add(MoveTemp(L));
+		}
+	}
+
+	// The gate a stop point belongs to: the one with the stand's ref, else the nearest within 80 m.
+	auto Dist = [](const FVector2D& A, const FVector2D& B) { return Geo::DistanceM(A.Y, A.X, B.Y, B.X); };
+	auto GateFor = [&](const FString& Ref, const FVector2D& P, double MaxM) -> const FGateNode*
+	{
+		const FGateNode* Best = Gates.FindByPredicate([&](const FGateNode& G) { return G.Ref.Equals(Ref, ESearchCase::IgnoreCase); });
+		if (Best && Dist(Best->LonLat, P) < 250.0)
+		{
+			return Best;
+		}
+		Best = nullptr;
+		for (const FGateNode& G : Gates)
+		{
+			if (Dist(G.LonLat, P) < MaxM && (!Best || Dist(G.LonLat, P) < Dist(Best->LonLat, P)))
+			{
+				Best = &G;
+			}
+		}
+		return Best;
+	};
+	for (FLine& L : Lines)
+	{
+		const FGateNode* Gate = nullptr;
+		FStand S;
+		S.Ref = L.Ref;
+		if (L.LonLat.Num() == 1)
+		{
+			// A stand mapped as a point faces its gate, so without one its heading is unknown.
+			Gate = GateFor(L.Ref, L.LonLat[0], 80.0);
+			if (!Gate)
+			{
+				continue;
+			}
+			S.HeadingDeg = Geo::BearingDeg(L.LonLat[0].Y, L.LonLat[0].X, Gate->LonLat.Y, Gate->LonLat.X);
+		}
+		else
+		{
+			// A lead-in line: the nose stops at the end nearer the gate, facing along the last 15 m.
+			const FGateNode* G0 = GateFor(L.Ref, L.LonLat[0], 150.0);
+			const FGateNode* G1 = GateFor(L.Ref, L.LonLat.Last(), 150.0);
+			const double D0 = G0 ? Dist(G0->LonLat, L.LonLat[0]) : 1e9, D1 = G1 ? Dist(G1->LonLat, L.LonLat.Last()) : 1e9;
+			if (!G0 && !G1)
+			{
+				continue;
+			}
+			if (D0 < D1)
+			{
+				Algo::Reverse(L.LonLat);
+			}
+			Gate = D0 < D1 ? G0 : G1;
+			const FVector2D Stop = L.LonLat.Last();
+			FVector2D Back = L.LonLat[0];
+			for (int32 i = L.LonLat.Num() - 2; i >= 0; --i)
+			{
+				Back = L.LonLat[i];
+				if (Dist(Back, Stop) >= 15.0)
+				{
+					break;
+				}
+			}
+			S.HeadingDeg = Geo::BearingDeg(Back.Y, Back.X, Stop.Y, Stop.X);
+		}
+		S.Lon = L.LonLat.Last().X;
+		S.Lat = L.LonLat.Last().Y;
+		// A gate on the terminal beside the nose, not one across the apron.
+		if (Gate && Dist(Gate->LonLat, L.LonLat.Last()) < 80.0)
+		{
+			S.bHasGate = true;
+			S.GateLon = Gate->LonLat.X;
+			S.GateLat = Gate->LonLat.Y;
+		}
+		Out.Add(MoveTemp(S));
+	}
+	return Out;
 }
 
 TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWidthM)

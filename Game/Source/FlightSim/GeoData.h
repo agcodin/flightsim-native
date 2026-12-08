@@ -47,6 +47,19 @@ struct FPavement
 	bool IsArea() const { return Kind != EKind::Taxiway; }
 };
 
+/**
+ * A stand from OpenStreetMap (aeroway=parking_position): where the nose stops and the heading it
+ * faces there, from the end of the lead-in line nearer the terminal, and the gate (aeroway=gate)
+ * on the terminal beside it, if one is mapped.
+ */
+struct FStand
+{
+	FString Ref;
+	double Lat = 0, Lon = 0, HeadingDeg = 0;
+	bool bHasGate = false;
+	double GateLat = 0, GateLon = 0;
+};
+
 struct FAirport
 {
 	FString Icao, Name, City;
@@ -57,6 +70,9 @@ struct FAirport
 	enum class EOsm : uint8 { NotLoaded, Loading, Loaded };
 	EOsm Osm = EOsm::NotLoaded;
 	TArray<FPavement> Pavements;
+	TArray<FStand> Stands;
+	/** The stand with this ref (case ignored), or null. */
+	const FStand* FindStand(const FString& Ref) const;
 
 	/**
 	 * Ellipsoid height of the airport's paved surface at a point: each runway's own profile on and
@@ -67,6 +83,8 @@ struct FAirport
 	double DefaultTaxiwayWidthM() const;
 	/** Pavements and buildings from an Overpass JSON answer. Any thread; touches nothing else. */
 	static TArray<FPavement> ParseOverpass(const FString& Json, double DefaultWidthM);
+	/** Stands and their gates from the same answer. Any thread. */
+	static TArray<FStand> ParseStands(const FString& Json);
 };
 
 /**

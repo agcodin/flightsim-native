@@ -234,11 +234,12 @@
 </ground_reactions>
 
 <external_reactions>
+  <!-- The tug's tow bar, on the nose gear's axle; the game sets external_reactions/pushback/magnitude (lbf, negative pushes back). -->
   <force name="pushback" frame="BODY">
     <location unit="IN">
-      <x>-612.06718</x>
+      <x>-953.5</x>
       <y>0</y>
-      <z>-100</z>
+      <z>-229.8</z>
     </location>
     <direction>
       <x>1</x>

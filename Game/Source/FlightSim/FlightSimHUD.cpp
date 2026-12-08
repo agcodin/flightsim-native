@@ -280,7 +280,7 @@ void AFlightSimHUD::DrawHeadingTape(double Deg, const FBox2D& Box)
 void AFlightSimHUD::DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D& O)
 {
 	const UJSBSimMovementComponent* FDM = Plane->FDM;
-	const FBox2D Box(O, O + FVector2D(300, 290) * S);
+	const FBox2D Box(O, O + FVector2D(300, 310) * S);
 	Frame(Box, Panel);
 	UFont* Small = GEngine->GetSmallFont();
 	UFont* Medium = GEngine->GetMediumFont();
@@ -311,6 +311,10 @@ void AFlightSimHUD::DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D&
 	Row(TEXT("GEAR"), Gear > 0.99 ? TEXT("DOWN") : Gear < 0.01 ? TEXT("UP") : TEXT("IN TRANSIT"), Gear > 0.99 ? Green : Gear < 0.01 ? White : Amber);
 	Row(TEXT("SPEEDBRAKE"), FDM->Commands.SpeedBrake > 0.5 ? TEXT("EXTENDED") : TEXT("STOWED"), FDM->Commands.SpeedBrake > 0.5 ? Amber : White);
 	Row(TEXT("PARKING BRAKE"), FDM->Commands.ParkingBrake > 0.5 ? TEXT("SET") : TEXT("OFF"), FDM->Commands.ParkingBrake > 0.5 ? Amber : White);
+	if (Plane->IsPushingBack())
+	{
+		Row(TEXT("PUSHBACK TUG"), TEXT("PUSHING"), Magenta);
+	}
 }
 
 void AFlightSimHUD::ClippedLine(FVector2D A, FVector2D B, const FBox2D& Box, const FLinearColor& Color, float Thickness)

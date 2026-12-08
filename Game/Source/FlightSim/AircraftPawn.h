@@ -155,6 +155,12 @@ private:
 	void OnGearToggle();
 	void OnSpeedbrakeToggle();
 	void OnParkingBrakeToggle();
+	/** U: connects or disconnects the pushback tug. */
+	void OnPushbackToggle();
+	/** The tug pushes on the nose gear (JSBSim's external_reactions/pushback) to hold about 3 kt backwards; Q and E steer it. */
+	void UpdatePushback(float DeltaSeconds);
+	bool bPushback = false;
+	double PushForceHold = 0, PushRamp = 0;
 	void OnCameraToggle();
 	void OnReverseToggle();
 	bool IsOnGround() const;
@@ -180,6 +186,11 @@ private:
 	void UpdateLandingTest(float DeltaSeconds);
 	void LogTest();
 	double ReadProperty(const TCHAR* Name);
+public:
+	/** Engines at idle and the parking brake set, as at a gate. */
+	void SetParkedAtGate();
+	bool IsPushingBack() const { return bPushback; }
+private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> InputContext;
@@ -221,6 +232,9 @@ private:
 	bool bTestHandsOff = false;
 	// -FlightTestTaxi: taxi at 15 kt, a full tiller turn, then a stop.
 	bool bTestTaxi = false;
+	bool bTestPushback = false;
+	FVector PushStart = FVector::ZeroVector;
+	double PushStartHeading = 0;
 	double TaxiTurnKts = 10;
 	// -FlightTestAutopilot: the take-off, then heading, altitude and speed hold from 1,000 ft.
 	bool bTestAutopilot = false;

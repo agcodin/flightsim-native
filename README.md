@@ -109,6 +109,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Gear | G (stays down while on the ground) | |
 | Speedbrake | `/` | |
 | Brakes, parking brake | B (hold), P | |
+| Pushback tug on / off (Q / E steer it) | U | |
 | Chase / nose camera | V | |
 | Autopilot on / off (holds the present heading, altitude and speed) | Z | |
 | Approach to the runway ahead (localizer, glideslope, autoland) | X | |
@@ -225,6 +226,18 @@ dark at night.
 | --- | --- |
 | ![](docs/screens/ksfo_28L_fog_sct.png) | ![](docs/screens/ksfo_28L_ovc005.png) |
 
+`-Gate=B12` starts at a stand instead of on the runway, with the nose on the stop mark, the
+engines idling and the parking brake set. It lists the stands it knows if the ref isn't one.
+U connects the pushback tug, which releases the parking brake and pushes on the nose gear
+through a JSBSim external force (`external_reactions/pushback`, up to 40,000 lbf) to hold 3 kt
+backwards. Q and E steer the nosewheel as the tug turns it, and pressing U again disconnects the
+tug and sets the parking brake. `-FlightTestPushback` checks this from a gate. It pushes straight
+back for 23 s, then with full left steering for 30 s, which turns the aircraft about 150 degrees
+as its tail swings left, then straight again until the tug disconnects at 65 s. From B12 at SFO
+the aircraft breaks away after about 8 s, holds 1.5 to 1.75 m/s and ends 90 m from the stand.
+
+![Pushing back from B12 at SFO](docs/screens/ksfo_b12_pushback.png)
+
 JSBSim measures height with a ground trace. Where the trace hits nothing, such as over water or
 terrain that hasn't streamed in yet, the plugin now asks the game for the ground height. The game
 answers from the terrain server's tiles (sea level plus the geoid where it has none), so the
@@ -286,11 +299,20 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   aprons. Canopies (`building=roof`), carports and ruins are left out, and so are holes in
   multipolygons. SFO gets about 130 buildings and 21,000 triangles. The buildings have no
   collision. Adding buildings changed the query, so the cache files are now `<ICAO>.v2.json`.
+- **Stands and gates.** A second, smaller Overpass query per airport asks for stands
+  (`aeroway=parking_position`) and gates (`aeroway=gate`), cached in `<ICAO>.stands.json` so the
+  bigger pavement cache stays valid. Most stands are mapped as lead-in lines. The nose stops at the
+  end nearer the stand's gate, which is the gate with the same ref or else the nearest one, and
+  faces along the last 15 m of the line. A stand mapped as a point faces its gate. SFO has 115
+  stands. Each one also gets a concrete pad 70 m wide, from 5 m ahead of the nose to 85 m behind
+  it, because OpenStreetMap's aprons often stop short of the terminal. Without the pad, the nose
+  gear's ground trace found raw terrain a metre above the apron and threw the aircraft into the
+  air as soon as the terrain tiles loaded.
 - **Nearby airports.** Every two seconds the game mode builds the airports within 40 km of the
   aircraft and removes those beyond 60 km. Starting at SFO brings in Oakland, Moffett, Hayward and
   Half Moon Bay.
 
-Jet bridges, taxiway signs and lights are not generated yet. The HUD credits the open data along
+Jet bridges and taxiway signs are not generated yet. The HUD credits the open data along
 the bottom of the screen. `-RunwayShotHeight=400` raises the still camera to see a whole airfield,
 and `-ShotCamera=lat,lon,height,lat,lon` puts it anywhere. Its height is in metres above the start
 threshold, and it looks at the second point.

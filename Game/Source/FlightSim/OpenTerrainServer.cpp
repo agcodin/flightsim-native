@@ -716,10 +716,10 @@ namespace
 	};
 }
 
-FString FOpenTerrainServer::OsmCachePath(const FAirport& A) const
+FString FOpenTerrainServer::OsmCachePath(const FAirport& A, int32 Part) const
 {
-	// v2 added buildings to the query.
-	return FPaths::ProjectSavedDir() / TEXT("OsmCache") / (A.Icao + TEXT(".v2.json"));
+	// Part 0, pavements and buildings (v2 added buildings to the query); part 1, stands and gates.
+	return FPaths::ProjectSavedDir() / TEXT("OsmCache") / (A.Icao + (Part == 0 ? TEXT(".v2.json") : TEXT(".stands.json")));
 }
 
 void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
@@ -735,28 +735,53 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 		return;
 	}
 	A.Osm = FAirport::EOsm::Loading;
-	const FString File = OsmCachePath(A);
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	FAirport* Ap = &A;
+	GetOsmPart(Ap, 0, [Weak, Ap](FString&& Main)
+	{
+		if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+		{
+			Self->GetOsmPart(Ap, 1, [Weak, Ap, Main = MoveTemp(Main)](FString&& StandsJson) mutable
+			{
+				const double Width = Ap->DefaultTaxiwayWidthM();
+				Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, Main = MoveTemp(Main), StandsJson = MoveTemp(StandsJson)]
+				{
+					TArray<FPavement> P = FAirport::ParseOverpass(Main, Width);
+					TArray<FStand> St = FAirport::ParseStands(StandsJson);
+					AsyncTask(ENamedThreads::GameThread, [Weak, Ap, P = MoveTemp(P), St = MoveTemp(St)]() mutable
+					{
+						if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+						{
+							Self->FinishOsm(Ap, MoveTemp(P), MoveTemp(St));
+						}
+					});
+				});
+			});
+		}
+	});
+}
+
+void FOpenTerrainServer::GetOsmPart(FAirport* A, int32 Part, TFunction<void(FString&&)> Done)
+{
+	const FString File = OsmCachePath(*A, Part);
 	if (IFileManager::Get().FileExists(*File))
 	{
-		TWeakPtr<FOpenTerrainServer> Weak = AsShared();
-		FAirport* Ap = &A;
-		const double Width = A.DefaultTaxiwayWidthM();
-		Async(EAsyncExecution::ThreadPool, [Weak, Ap, File, Width]
+		Async(EAsyncExecution::ThreadPool, [File, Done = MoveTemp(Done)]() mutable
 		{
 			FString Json;
 			FFileHelper::LoadFileToString(Json, *File);
-			TArray<FPavement> P = FAirport::ParseOverpass(Json, Width);
-			AsyncTask(ENamedThreads::GameThread, [Weak, Ap, P = MoveTemp(P)]() mutable
-			{
-				if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
-				{
-					Self->FinishOsm(Ap, MoveTemp(P));
-				}
-			});
+			AsyncTask(ENamedThreads::GameThread, [Json = MoveTemp(Json), Done = MoveTemp(Done)]() mutable { Done(MoveTemp(Json)); });
 		});
 		return;
 	}
-	OsmQueue.Add(&A);
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	OsmQueue.Add([Weak, A, Part, Done = MoveTemp(Done)]() mutable
+	{
+		if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+		{
+			Self->FetchOsm(A, Part, 0, 0, MoveTemp(Done));
+		}
+	});
 	NextOsm();
 }
 
@@ -766,22 +791,23 @@ void FOpenTerrainServer::NextOsm()
 	if (!bOsmBusy && !OsmQueue.IsEmpty())
 	{
 		bOsmBusy = true;
-		FetchOsm(OsmQueue[0], 0, 0);
+		TFunction<void()> Job = MoveTemp(OsmQueue[0]);
 		OsmQueue.RemoveAt(0);
+		Job();
 	}
 }
 
-void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Mirror, int32 Round)
+void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Part, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done)
 {
 	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors) && Round < 3)
 	{
 		// Busy servers answer 502 or 504 for a while; go round the mirrors again after a pause.
 		TWeakPtr<FOpenTerrainServer> Weak = AsShared();
-		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, A, Round](float)
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, A, Part, Round, Done = MoveTemp(Done)](float) mutable
 		{
 			if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
 			{
-				Self->FetchOsm(A, 0, Round + 1);
+				Self->FetchOsm(A, Part, 0, Round + 1, MoveTemp(Done));
 			}
 			return false;
 		}), 5.0f * (Round + 1));
@@ -789,9 +815,9 @@ void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Mirror, int32 Round)
 	}
 	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors))
 	{
-		UE_LOG(LogOpenTerrain, Warning, TEXT("No Overpass mirror answered for %s; it gets runways only"), *A->Icao);
+		UE_LOG(LogOpenTerrain, Warning, TEXT("No Overpass mirror answered for %s; it gets %s"), *A->Icao, Part == 0 ? TEXT("runways only") : TEXT("no stands"));
 		bOsmBusy = false;
-		FinishOsm(A, {});
+		Done(FString());
 		NextOsm();
 		return;
 	}
@@ -799,14 +825,18 @@ void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Mirror, int32 Round)
 	const double MLon = 1500 / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(A->Lat))));
 	const FString Box = FString::Printf(TEXT("%.6f,%.6f,%.6f,%.6f"),
 		A->Bounds.Min.Y - MLat, A->Bounds.Min.X - MLon, A->Bounds.Max.Y + MLat, A->Bounds.Max.X + MLon);
-	// Pavements in the box, and the buildings inside any aerodrome outline in it.
-	const FString Query = FString::Printf(TEXT("[out:json][timeout:80];"
-		"(way[\"aeroway\"~\"^(taxiway|taxilane|apron)$\"](%s);relation[\"aeroway\"=\"apron\"](%s);)->.paved;"
-		"(way[\"aeroway\"=\"aerodrome\"](%s);relation[\"aeroway\"=\"aerodrome\"](%s);)->.fields;"
-		".fields map_to_area->.inside;"
-		"(way[\"building\"](area.inside);relation[\"building\"][\"type\"=\"multipolygon\"](area.inside);"
-		"way[\"aeroway\"~\"^(terminal|hangar)$\"](area.inside);)->.built;"
-		"(.paved;.built;);out geom;"), *Box, *Box, *Box, *Box);
+	// Part 0: pavements in the box, and the buildings inside any aerodrome outline in it.
+	// Part 1: stands (points or lead-in lines) and the gates on the terminals.
+	const FString Query = Part == 0
+		? FString::Printf(TEXT("[out:json][timeout:80];"
+			"(way[\"aeroway\"~\"^(taxiway|taxilane|apron)$\"](%s);relation[\"aeroway\"=\"apron\"](%s);)->.paved;"
+			"(way[\"aeroway\"=\"aerodrome\"](%s);relation[\"aeroway\"=\"aerodrome\"](%s);)->.fields;"
+			".fields map_to_area->.inside;"
+			"(way[\"building\"](area.inside);relation[\"building\"][\"type\"=\"multipolygon\"](area.inside);"
+			"way[\"aeroway\"~\"^(terminal|hangar)$\"](area.inside);)->.built;"
+			"(.paved;.built;);out geom;"), *Box, *Box, *Box, *Box)
+		: FString::Printf(TEXT("[out:json][timeout:60];"
+			"(node[\"aeroway\"~\"^(gate|parking_position)$\"](%s);way[\"aeroway\"=\"parking_position\"](%s););out geom;"), *Box, *Box);
 
 	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Http = FHttpModule::Get().CreateRequest();
 	Http->SetURL(FString(OverpassMirrors[Mirror]) + TEXT("?data=") + FGenericPlatformHttp::UrlEncode(Query));
@@ -816,7 +846,7 @@ void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Mirror, int32 Round)
 	Http->SetTimeout(90);
 	Http->SetActivityTimeout(90);
 	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
-	Http->OnProcessRequestComplete().BindLambda([Weak, A, Mirror, Round](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk)
+	Http->OnProcessRequestComplete().BindLambda([Weak, A, Part, Mirror, Round, Done = MoveTemp(Done)](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk) mutable
 	{
 		const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
 		if (!Self)
@@ -826,40 +856,49 @@ void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Mirror, int32 Round)
 		if (!bOk || !Resp || Resp->GetResponseCode() != 200 || !Resp->GetContentAsString().Contains(TEXT("\"elements\"")))
 		{
 			UE_LOG(LogOpenTerrain, Log, TEXT("Overpass mirror %d failed for %s (%d); trying the next"), Mirror, *A->Icao, Resp ? Resp->GetResponseCode() : 0);
-			Self->FetchOsm(A, Mirror + 1, Round);
+			Self->FetchOsm(A, Part, Mirror + 1, Round, MoveTemp(Done));
 			return;
 		}
 		FString Json = Resp->GetContentAsString();
-		const FString File = Self->OsmCachePath(*A);
-		const double Width = A->DefaultTaxiwayWidthM();
-		Async(EAsyncExecution::ThreadPool, [Weak, A, File, Width, Json = MoveTemp(Json)]
+		const FString File = Self->OsmCachePath(*A, Part);
+		Async(EAsyncExecution::ThreadPool, [File, Json]
 		{
 			FFileHelper::SaveStringToFile(Json, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
-			TArray<FPavement> P = FAirport::ParseOverpass(Json, Width);
-			AsyncTask(ENamedThreads::GameThread, [Weak, A, P = MoveTemp(P)]() mutable
-			{
-				if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
-				{
-					Self->bOsmBusy = false;
-					Self->FinishOsm(A, MoveTemp(P));
-					Self->NextOsm();
-				}
-			});
 		});
+		Self->bOsmBusy = false;
+		Done(MoveTemp(Json));
+		Self->NextOsm();
 	});
 	Http->ProcessRequest();
 }
 
-void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements)
+void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands)
 {
 	A->Pavements = MoveTemp(Pavements);
+	A->Stands = MoveTemp(Stands);
+	// A concrete pad under each stand, 70 m wide from 5 m ahead of the nose to 85 m behind it.
+	// OpenStreetMap's aprons often stop short of the terminal, and an aircraft parked off them
+	// would stand on raw terrain; as apron the pad is drawn, collides and flattens the ground.
+	for (const FStand& S : A->Stands)
+	{
+		FPavement Pad;
+		Pad.Kind = FPavement::EKind::Apron;
+		for (const FVector2D& C : { FVector2D(5, -35), FVector2D(5, 35), FVector2D(-85, 35), FVector2D(-85, -35), FVector2D(5, -35) })
+		{
+			double Lat, Lon;
+			Geo::Offset(S.Lat, S.Lon, S.HeadingDeg, C.X, Lat, Lon);
+			Geo::Offset(Lat, Lon, S.HeadingDeg + 90.0, C.Y, Lat, Lon);
+			Pad.LonLat.Add(FVector2D(Lon, Lat));
+		}
+		A->Pavements.Add(MoveTemp(Pad));
+	}
 	A->Osm = FAirport::EOsm::Loaded;
 	int32 Ways = 0, Areas = 0, Buildings = 0;
 	for (const FPavement& P : A->Pavements)
 	{
 		(P.Kind == FPavement::EKind::Building ? Buildings : P.IsArea() ? Areas : Ways)++;
 	}
-	UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways, %d aprons and %d buildings from OpenStreetMap"), *A->Icao, Ways, Areas, Buildings);
+	UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways, %d aprons, %d buildings and %d stands from OpenStreetMap"), *A->Icao, Ways, Areas, Buildings, A->Stands.Num());
 	TArray<TFunction<void()>> Callbacks;
 	OsmWaiting.RemoveAndCopyValue(A, Callbacks);
 	for (TFunction<void()>& F : Callbacks)

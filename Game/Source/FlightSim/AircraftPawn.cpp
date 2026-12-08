@@ -155,6 +155,7 @@ void AAircraftPawn::BeginPlay()
 	bTestHandsOff = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestHandsOff"));
 	bTestTaxi = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestTaxi"));
 	bTestAutopilot = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestAutopilot"));
+	bTestPushback = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestPushback"));
 	FParse::Value(FCommandLine::Get(), TEXT("TaxiTurnKts="), TaxiTurnKts);
 
 	Super::BeginPlay();
@@ -290,6 +291,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Gear"], ETriggerEvent::Started, this, &AAircraftPawn::OnGearToggle);
 	Input->BindAction(Actions["Speedbrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnSpeedbrakeToggle);
 	Input->BindAction(Actions["ParkingBrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnParkingBrakeToggle);
+	Input->BindAction(Actions["Pushback"], ETriggerEvent::Started, this, &AAircraftPawn::OnPushbackToggle);
 	Input->BindAction(Actions["Camera"], ETriggerEvent::Started, this, &AAircraftPawn::OnCameraToggle);
 	Input->BindAction(Actions["Reverse"], ETriggerEvent::Started, this, &AAircraftPawn::OnReverseToggle);
 	Input->BindAction(Actions["Autopilot"], ETriggerEvent::Started, this, &AAircraftPawn::OnAutopilotToggle);
@@ -333,6 +335,7 @@ void AAircraftPawn::BuildInput()
 	Map(Thr, EKeys::Gamepad_RightTriggerAxis); Map(Thr, EKeys::Gamepad_LeftTriggerAxis, true);
 	Map(Action("Brakes", EV::Boolean), EKeys::B);
 	Map(Action("ParkingBrake", EV::Boolean), EKeys::P);
+	Map(Action("Pushback", EV::Boolean), EKeys::U);
 	Map(Action("Gear", EV::Boolean), EKeys::G);
 	UInputAction* FlapsDown = Action("FlapsDown", EV::Boolean);
 	Map(FlapsDown, EKeys::RightBracket); Map(FlapsDown, EKeys::F7);
@@ -424,6 +427,56 @@ void AAircraftPawn::OnReverseToggle()
 void AAircraftPawn::OnSpeedbrakeToggle() { FDM->Commands.SpeedBrake = FDM->Commands.SpeedBrake > 0.5 ? 0.0 : 1.0; }
 void AAircraftPawn::OnParkingBrakeToggle() { FDM->Commands.ParkingBrake = FDM->Commands.ParkingBrake > 0.5 ? 0.0 : 1.0; }
 
+void AAircraftPawn::OnPushbackToggle()
+{
+	// The tug connects only when the aircraft is (nearly) stopped on the ground.
+	const bool bOnGround = FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel; });
+	if (!bPushback && (!bOnGround || FDM->AircraftState.GroundSpeedKts > 2.0))
+	{
+		return;
+	}
+	bPushback = !bPushback;
+	PushForceHold = PushRamp = 0;
+	if (bPushback)
+	{
+		FDM->Commands.ParkingBrake = 0;
+		Throttle = 0;
+	}
+	else
+	{
+		FString Out;
+		FDM->CommandConsole(TEXT("external_reactions/pushback/magnitude"), TEXT("0"), Out);
+		FDM->Commands.ParkingBrake = 1;
+	}
+	UE_LOG(LogAircraft, Display, TEXT("Pushback tug %s"), bPushback ? TEXT("connected") : TEXT("disconnected, parking brake set"));
+}
+
+void AAircraftPawn::UpdatePushback(float DeltaSeconds)
+{
+	if (!bPushback)
+	{
+		return;
+	}
+	// Forward speed along the body, negative going backwards. The tug eases up to 3 kt (1.5 m/s)
+	// over 10 s and holds it with up to 40,000 lbf, and it brakes the aircraft too if need be.
+	const double U = ReadProperty(TEXT("velocities/u-fps")) * 0.3048;
+	PushRamp = FMath::Min(1.0, PushRamp + DeltaSeconds / 10.0);
+	const double Err = -1.5 * PushRamp - U;   // negative: not going back fast enough
+	PushForceHold = FMath::Clamp(PushForceHold + 4000.0 * Err * DeltaSeconds, -30000.0, 10000.0);
+	const double Force = FMath::Clamp(PushForceHold + 15000.0 * Err, -40000.0, 15000.0);
+	FString Out;
+	FDM->CommandConsole(TEXT("external_reactions/pushback/magnitude"), *FString::Printf(TEXT("%.0f"), Force), Out);
+	FDM->Commands.ParkingBrake = 0;
+	bBrakesHeld = false;
+	Throttle = 0;
+}
+
+void AAircraftPawn::SetParkedAtGate()
+{
+	Throttle = 0;
+	FDM->Commands.ParkingBrake = 1;
+}
+
 void AAircraftPawn::OnCameraToggle()
 {
 	const bool bNose = !NoseCamera->IsActive();
@@ -447,6 +500,7 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	}
 	UpdateWind(DeltaSeconds);
 	UpdateAutopilot(DeltaSeconds);
+	UpdatePushback(DeltaSeconds);
 	UpdateControls(DeltaSeconds);
 	UpdateAnimation(DeltaSeconds);
 	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
@@ -604,6 +658,37 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 		Elevator = 0;
 		Aileron = 0;
 		Rudder = 0;
+		LogTest();
+		return;
+	}
+	if (bTestPushback)
+	{
+		// From a gate (-Gate=): connect the tug at 2 s, push straight back to 25 s, then with full
+		// left steering (the tail swings left) to 55 s, straight again to 65 s, and disconnect.
+		Elevator = Aileron = 0;
+		FlapDetent = 0;
+		if (TestTime <= DeltaSeconds)
+		{
+			PushStart = GetActorLocation();
+			PushStartHeading = S.LocalEulerAngles.Yaw;
+			FDM->Commands.ParkingBrake = 1;
+		}
+		else
+		{
+			FDM->Commands.ParkingBrake = bPushback ? 0.0 : 1.0;
+		}
+		if ((TestTime > 2.0 && TestTime <= 2.0 + DeltaSeconds) || (TestTime > 65.0 && bPushback))
+		{
+			OnPushbackToggle();
+		}
+		Rudder = TestTime > 25.0 && TestTime < 55.0 ? -1.0 : 0.0;
+		if (TestTime >= NextLog)
+		{
+			UE_LOG(LogAircraft, Display, TEXT("PUSH t=%.0f u=%+.2f m/s heading %.1f (turned %+.1f) moved %.1f m, tug force %.0f lbf"),
+				TestTime, ReadProperty(TEXT("velocities/u-fps")) * 0.3048, S.LocalEulerAngles.Yaw,
+				FMath::FindDeltaAngleDegrees(PushStartHeading, S.LocalEulerAngles.Yaw), (GetActorLocation() - PushStart).Size() / 100.0,
+				ReadProperty(TEXT("external_reactions/pushback/magnitude")));
+		}
 		LogTest();
 		return;
 	}

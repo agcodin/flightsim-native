@@ -7,6 +7,7 @@ class IHttpRouter;
 struct FAirport;
 struct FPavement;
 struct FRunway;
+struct FStand;
 
 /**
  * Serves Cesium quantized-mesh terrain from 127.0.0.1, so the globe needs no Cesium ion token.
@@ -16,8 +17,8 @@ struct FRunway;
  * sea-level heights clamped at 0 plus the EGM96 geoid, with the ground under every runway in
  * Game/Data/runways.json flattened 30 cm below the runway's own surface.
  *
- * It also fetches each airport's taxiways and aprons from OpenStreetMap through Overpass, one query
- * at a time with mirrors as fallbacks, cached under Saved/OsmCache. The ground under those is
+ * It also fetches each airport's taxiways, aprons, buildings and stands from OpenStreetMap through
+ * Overpass, one query at a time with mirrors as fallbacks, cached under Saved/OsmCache. The ground under those is
  * flattened too, in tiles of level 12 and up.
  */
 class FLIGHTSIM_API FOpenTerrainServer : public TSharedFromThis<FOpenTerrainServer>
@@ -83,11 +84,13 @@ private:
 	TArray<uint64> TileOrder;                         // oldest first, for eviction
 	TMap<uint64, TArray<TFunction<void()>>> Waiting;  // tiles being fetched
 
+	/** Part 0 (pavements and buildings) or 1 (stands) of an airport's OpenStreetMap JSON, from the cache or Overpass; empty if none. Done runs on the game thread. */
+	void GetOsmPart(FAirport* Airport, int32 Part, TFunction<void(FString&&)> Done);
 	void NextOsm();
-	void FetchOsm(FAirport* Airport, int32 Mirror, int32 Round);
-	void FinishOsm(FAirport* Airport, TArray<FPavement>&& Pavements);
-	FString OsmCachePath(const FAirport& Airport) const;
+	void FetchOsm(FAirport* Airport, int32 Part, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done);
+	void FinishOsm(FAirport* Airport, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands);
+	FString OsmCachePath(const FAirport& Airport, int32 Part) const;
 	TMap<FAirport*, TArray<TFunction<void()>>> OsmWaiting;
-	TArray<FAirport*> OsmQueue;
+	TArray<TFunction<void()>> OsmQueue;   // Overpass queries waiting their turn
 	bool bOsmBusy = false;
 };

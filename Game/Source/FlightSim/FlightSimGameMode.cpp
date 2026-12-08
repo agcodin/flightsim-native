@@ -222,6 +222,34 @@ void AFlightSimGameMode::SetUpWorld()
 			UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft on a %.1f nm final to %s runway %s at %.0f kt, heading %.1f"),
 				ApproachNm, *Airport->Icao, *Start.Ident, ApproachKts, HeadingDeg);
 		}
+		else if (FString GateRef; FParse::Value(FCommandLine::Get(), TEXT("Gate="), GateRef))
+		{
+			// -Gate=B12: the nose on the stand's stop mark, facing in, engines idling and the
+			// parking brake set. U calls the pushback tug.
+			if (const FStand* Stand = Airport->FindStand(GateRef))
+			{
+				double AheadLat, AheadLon;
+				Geo::Offset(Stand->Lat, Stand->Lon, Stand->HeadingDeg, 20.0, AheadLat, AheadLon);
+				const FVector Nose = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(Stand->Lon, Stand->Lat, Airport->SurfaceHeight(Stand->Lat, Stand->Lon)));
+				const FVector Ahead = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(AheadLon, AheadLat, Airport->SurfaceHeight(AheadLat, AheadLon)));
+				Pawn->SetActorLocationAndRotation(Nose, FRotator(0, (Ahead - Nose).Rotation().Yaw, 0));
+				Pawn->SetParkedAtGate();
+				UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft at %s stand %s (%.6f, %.6f), heading %.1f%s"), *Airport->Icao, *Stand->Ref,
+					Stand->Lat, Stand->Lon, Stand->HeadingDeg, Stand->bHasGate ? TEXT(", beside its gate") : TEXT(""));
+			}
+			else
+			{
+				TArray<FString> Refs;
+				for (const FStand& St : Airport->Stands)
+				{
+					Refs.Add(St.Ref);
+				}
+				Refs.Sort();
+				UE_LOG(LogFlightSimWorld, Warning, TEXT("%s has no stand %s in OpenStreetMap; it has %s. Starting on the runway."), *Airport->Icao, *GateRef,
+					Refs.IsEmpty() ? TEXT("none") : *FString::Join(Refs, TEXT(" ")));
+				Pawn->SetActorLocationAndRotation(AAirportActor::RunwayPoint(*Rwy, End, 70, 0, 0, Geo), Facing);
+			}
+		}
 		else
 		{
 			Pawn->SetActorLocationAndRotation(AAirportActor::RunwayPoint(*Rwy, End, 70, 0, 0, Geo), Facing);

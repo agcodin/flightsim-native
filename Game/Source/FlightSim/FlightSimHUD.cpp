@@ -58,6 +58,35 @@ void AFlightSimHUD::DrawHUD()
 	}
 	DrawWarnings(Plane);
 	DrawAtc(Plane);
+	// The keys, on H, and as a hint for the first 12 s.
+	const double Since = GetWorld()->GetTimeSeconds();
+	if (Plane->IsHelpShown())
+	{
+		static const TCHAR* Keys[][2] = {
+			{ TEXT("W S / A D"), TEXT("pitch / roll") }, { TEXT("Q E"), TEXT("rudder and nosewheel") }, { TEXT("R F"), TEXT("throttle") },
+			{ TEXT("T"), TEXT("thrust reversers") }, { TEXT("[ ]"), TEXT("flaps") }, { TEXT("G"), TEXT("gear") }, { TEXT("/"), TEXT("speedbrake") },
+			{ TEXT("B / P"), TEXT("brakes / parking brake") }, { TEXT("U"), TEXT("pushback tug") }, { TEXT("L"), TEXT("landing lights") },
+			{ TEXT("V"), TEXT("chase / nose camera") }, { TEXT("Z"), TEXT("autopilot") }, { TEXT("X"), TEXT("ILS approach and autoland") },
+			{ TEXT("N"), TEXT("LNAV (fly the -Route=)") }, { TEXT(", .  - =  ; '"), TEXT("autopilot heading, altitude, speed") },
+			{ TEXT("M / O"), TEXT("map on / map range") }, { TEXT("K"), TEXT("taxi route to the runway") }, { TEXT("I"), TEXT("ATIS") },
+			{ TEXT("Space / Tab"), TEXT("pause / sim rate") }, { TEXT("H"), TEXT("this list") } };
+		const double LineH = 19 * S;
+		const FBox2D Box(FVector2D(24 * S, 24 * S), FVector2D(360 * S, 24 * S + LineH * (UE_ARRAY_COUNT(Keys) + 1) + 8 * S));
+		Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.85f));
+		double Y = Box.Min.Y + 6 * S;
+		Text(TEXT("KEYS"), Amber, Box.Min.X + 10 * S, Y, GEngine->GetSmallFont());
+		Y += LineH;
+		for (const auto& K : Keys)
+		{
+			Text(K[0], White, Box.Min.X + 10 * S, Y, GEngine->GetSmallFont());
+			Text(K[1], FLinearColor(0.75f, 0.85f, 0.95f), Box.Min.X + 130 * S, Y, GEngine->GetSmallFont());
+			Y += LineH;
+		}
+	}
+	else if (Since < 12.0)
+	{
+		Text(TEXT("H shows the keys"), FLinearColor(1, 1, 1, 0.8f), 24 * S, 24 * S, GEngine->GetSmallFont());
+	}
 	// The landing rate for 15 s after each touchdown, green when gentle, amber when firm, red when hard.
 	const AAircraftPawn::FLanding& Landing = Plane->GetLastLanding();
 	if (Landing.Time >= 0 && GetWorld()->GetTimeSeconds() - Landing.Time < 15.0)

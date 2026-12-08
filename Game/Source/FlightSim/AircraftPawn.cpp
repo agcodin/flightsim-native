@@ -252,6 +252,7 @@ void AAircraftPawn::BeginPlay()
 	bTestPushback = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestPushback"));
 	FParse::Value(FCommandLine::Get(), TEXT("TaxiTurnKts="), TaxiTurnKts);
 	AtisRequests = FParse::Param(FCommandLine::Get(), TEXT("Atis")) ? 1 : 0;   // -Atis plays it at the start
+	bShowHelp = FParse::Param(FCommandLine::Get(), TEXT("Help"));
 	if (FParse::Value(FCommandLine::Get(), TEXT("MapRange="), MapRange))
 	{
 		MapRange = FMath::Clamp(MapRange, 0, 4);
@@ -418,6 +419,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Pause"], ETriggerEvent::Started, this, &AAircraftPawn::OnPauseToggle);
 	Input->BindAction(Actions["Atis"], ETriggerEvent::Started, this, &AAircraftPawn::OnAtis);
 	Input->BindAction(Actions["MapRange"], ETriggerEvent::Started, this, &AAircraftPawn::OnMapRange);
+	Input->BindAction(Actions["Help"], ETriggerEvent::Started, this, &AAircraftPawn::OnHelp);
 	Input->BindAction(Actions["SimRate"], ETriggerEvent::Started, this, &AAircraftPawn::OnSimRate);
 	Axis("ApHeading", &AAircraftPawn::OnApHeading);
 	Axis("ApAltitude", &AAircraftPawn::OnApAltitude);
@@ -476,6 +478,7 @@ void AAircraftPawn::BuildInput()
 	Map(Action("Pause", EV::Boolean), EKeys::SpaceBar);
 	Map(Action("Atis", EV::Boolean), EKeys::I);
 	Map(Action("MapRange", EV::Boolean), EKeys::O);
+	Map(Action("Help", EV::Boolean), EKeys::H);
 	Map(Action("SimRate", EV::Boolean), EKeys::Tab);
 	// Autopilot targets while held: heading (comma and full stop), altitude (minus and equals),
 	// speed (semicolon and apostrophe).

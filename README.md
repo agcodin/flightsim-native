@@ -119,6 +119,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Taxi route to the departure runway, or clear it | K | |
 | Pause, simulation rate (1x, 2x, 4x) | Space, Tab | |
 | Play the ATIS | I | |
+| List of keys on screen (`-Help` shows it from the start) | H | |
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 

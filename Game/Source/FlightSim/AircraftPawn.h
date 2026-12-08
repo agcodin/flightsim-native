@@ -158,6 +158,8 @@ public:
 	/** Matches the airport lights: about 400 by day and 2.5 at night (set by the game mode). */
 	void SetLightBrightness(double Brightness);
 	bool AreLandingLightsOn() const { return bLandingLights; }
+	/** Whether the HUD draws the moving map (M toggles it). */
+	bool IsMapShown() const { return bShowMap; }
 
 	/** Position-keyed clips by role: Flaps, Spoilers, Gear, AileronL, AileronR, Elevator, Rudder, Fans. */
 	UPROPERTY(EditAnywhere, Category = "Aircraft")
@@ -208,6 +210,8 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> WindowMaterial;
 	double LightBrightness = 400, LightClock = 0;
 	bool bLandingLights = false;
+	bool bShowMap = true;
+	void OnMapToggle() { bShowMap = !bShowMap; }
 	/** U: connects or disconnects the pushback tug. */
 	void OnPushbackToggle();
 	/** The tug pushes on the nose gear (JSBSim's external_reactions/pushback) to hold about 3 kt backwards; Q and E steer it. */

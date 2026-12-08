@@ -52,6 +52,10 @@ void AFlightSimHUD::DrawHUD()
 			Att.Min.X - 100 * S, Att.Max.Y + 50 * S, GEngine->GetSmallFont());
 	}
 	DrawAutopilot(Plane, Att);
+	if (Plane->IsMapShown())
+	{
+		DrawMap(Plane);
+	}
 
 	if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
 	{
@@ -96,6 +100,146 @@ void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
 		AP.bOn && AP.bApproach && !AP.bGlideslope ? TEXT("G/S") : FString(),
 		AP.bOn && !AP.bGlideslope ? FString::Printf(TEXT("%.0f FT"), AP.AltitudeFt) : FString());
 	Column(3, AP.bOn ? TEXT("AP") : FString(), FString(), AP.bOn && AP.bApproach ? Plane->GetApproachRunway().Name : FString());
+}
+
+void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
+{
+	const FAircraftState& St = Plane->FDM->AircraftState;
+	const bool bGround = St.AltitudeAGLFt < 300.0 && St.GroundSpeedKts < 60.0;
+	const double RangeM = bGround ? 1000.0 : 15.0 * 1852.0;   // from the aircraft to the top edge
+	const double Size = 440 * S;
+	const FBox2D Box(FVector2D(Canvas->ClipX - Size - 24 * S, 24 * S), FVector2D(Canvas->ClipX - 24 * S, 24 * S + Size));
+	Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.82f));
+	// The aircraft sits a quarter of the way up, so most of the map is ahead of it.
+	const FVector2D Me(Box.GetCenter().X, Box.Max.Y - Size * 0.25);
+	const double PxPerM = (Me.Y - Box.Min.Y) / RangeM;
+	const double Lat0 = St.Latitude, Lon0 = St.Longitude;
+	const double CosLat = FMath::Cos(FMath::DegreesToRadians(Lat0));
+	const double Hdg = FMath::DegreesToRadians(St.LocalEulerAngles.Yaw);
+	const double Ch = FMath::Cos(Hdg), Sh = FMath::Sin(Hdg);
+	auto ToScreen = [&](double Lat, double Lon)
+	{
+		const double E = (Lon - Lon0) * CosLat * 111320.0, N = (Lat - Lat0) * 110540.0;
+		const double Right = E * Ch - N * Sh, Ahead = E * Sh + N * Ch;
+		return FVector2D(Me.X + Right * PxPerM, Me.Y - Ahead * PxPerM);
+	};
+	auto Inside = [&](const FVector2D& P) { return Box.ExpandBy(-4 * S).IsInside(P); };
+	UFont* Small = GEngine->GetSmallFont();
+	UFont* Tiny = GEngine->GetTinyFont();
+	const FLinearColor Taxi(0.85f, 0.72f, 0.2f), Area(0.35f, 0.38f, 0.42f), Bldg(0.3f, 0.4f, 0.65f), Rwy(0.85f, 0.85f, 0.88f);
+
+	for (const FAirport* A : FAirportDatabase::Get().Near(Lat0, Lon0, RangeM * 1.6 + 5000.0))
+	{
+		for (const FPavement& P : A->Pavements)
+		{
+			const bool bTaxiway = P.Kind == FPavement::EKind::Taxiway;
+			if (!bGround && !bTaxiway)
+			{
+				continue;
+			}
+			const FLinearColor& Col = bTaxiway ? Taxi : P.Kind == FPavement::EKind::Building ? Bldg : Area;
+			const float Thick = bTaxiway ? float(FMath::Max(1.0, P.WidthM * PxPerM * 0.6)) : 1.0f;
+			FVector2D Prev = ToScreen(P.LonLat[0].Y, P.LonLat[0].X);
+			double Longest = 0;
+			FVector2D LabelAt = FVector2D::ZeroVector;
+			for (int32 K = 1; K < P.LonLat.Num(); ++K)
+			{
+				const FVector2D Cur = ToScreen(P.LonLat[K].Y, P.LonLat[K].X);
+				ClippedLine(Prev, Cur, Box.ExpandBy(-Thick / 2), Col, Thick);
+				if (FVector2D::DistSquared(Prev, Cur) > Longest)
+				{
+					Longest = FVector2D::DistSquared(Prev, Cur);
+					LabelAt = (Prev + Cur) / 2;
+				}
+				Prev = Cur;
+			}
+			// Taxiway names on the ground, on each named way's longest segment.
+			if (bGround && bTaxiway && !P.Ref.IsEmpty() && Longest > FMath::Square(40 * S) && Inside(LabelAt))
+			{
+				Text(P.Ref, FLinearColor(1.0f, 0.9f, 0.4f), LabelAt.X, LabelAt.Y - 7 * S, Tiny, true);
+			}
+		}
+		for (const FRunway& R : A->Runways)
+		{
+			const FVector2D P0 = ToScreen(R.Ends[0].Lat, R.Ends[0].Lon), P1 = ToScreen(R.Ends[1].Lat, R.Ends[1].Lon);
+			// Clipped to a box shrunk by half the width, so the thick line stays inside the frame.
+			const double RwyPx = FMath::Max(3.0, R.WidthM * PxPerM);
+			ClippedLine(P0, P1, Box.ExpandBy(-RwyPx / 2), Rwy, float(RwyPx));
+			for (int32 E = 0; E < 2; ++E)
+			{
+				// The runway number just beyond its threshold, outside the pavement.
+				const FVector2D At = E == 0 ? P0 : P1, Away = ((E == 0 ? P0 : P1) - (E == 0 ? P1 : P0)).GetSafeNormal();
+				const FVector2D L = At + Away * 12 * S;
+				if (Inside(L))
+				{
+					Text(R.Ends[E].Ident, White, L.X, L.Y - 7 * S, Small, true);
+				}
+			}
+		}
+		if (bGround)
+		{
+			for (const FStand& Sd : A->Stands)
+			{
+				const FVector2D P = ToScreen(Sd.Lat, Sd.Lon);
+				if (Inside(P))
+				{
+					Canvas->K2_DrawBox(P - FVector2D(2, 2) * S, FVector2D(4, 4) * S, 1.0f, FLinearColor(0.4f, 0.8f, 1.0f));
+					if (PxPerM * 1000.0 > 200 * S)
+					{
+						Text(Sd.Ref, FLinearColor(0.5f, 0.8f, 1.0f, 0.8f), P.X, P.Y + 3 * S, Tiny, true);
+					}
+				}
+			}
+		}
+		else
+		{
+			const FVector2D P = ToScreen(A->Lat, A->Lon);
+			if (Inside(P))
+			{
+				Text(A->Icao, FLinearColor(0.6f, 0.9f, 1.0f), P.X + 8 * S, P.Y - 16 * S, Small);
+			}
+		}
+	}
+
+	// The route in magenta: from the aircraft to the active waypoint, then on to the last.
+	const TArray<FWaypoint>& Route = Plane->GetRoute();
+	const FAutopilot& AP = Plane->GetAutopilot();
+	const FLinearColor RouteCol(1.0f, 0.35f, 1.0f);
+	for (int32 K = 0; K < Route.Num(); ++K)
+	{
+		const FVector2D P = ToScreen(Route[K].Lat, Route[K].Lon);
+		if (K + 1 < Route.Num())
+		{
+			ClippedLine(P, ToScreen(Route[K + 1].Lat, Route[K + 1].Lon), Box, K + 1 == Plane->GetActiveWaypoint() && AP.bLnav ? RouteCol : RouteCol * 0.6f, 2.0f);
+		}
+		if (Inside(P))
+		{
+			ClippedLine(P + FVector2D(0, -6) * S, P + FVector2D(6, 0) * S, Box, RouteCol, 2.0f);
+			ClippedLine(P + FVector2D(6, 0) * S, P + FVector2D(0, 6) * S, Box, RouteCol, 2.0f);
+			ClippedLine(P + FVector2D(0, 6) * S, P + FVector2D(-6, 0) * S, Box, RouteCol, 2.0f);
+			ClippedLine(P + FVector2D(-6, 0) * S, P + FVector2D(0, -6) * S, Box, RouteCol, 2.0f);
+			Text(Route[K].Name, RouteCol, P.X + 9 * S, P.Y - 7 * S, Tiny);
+		}
+	}
+
+	// The aircraft, pointing up.
+	const FLinearColor Me1(1, 1, 1);
+	ClippedLine(Me + FVector2D(0, -12) * S, Me + FVector2D(0, 12) * S, Box, Me1, 2.0f);
+	ClippedLine(Me + FVector2D(-10, 0) * S, Me + FVector2D(10, 0) * S, Box, Me1, 2.0f);
+	ClippedLine(Me + FVector2D(-5, 10) * S, Me + FVector2D(5, 10) * S, Box, Me1, 2.0f);
+	// Heading and range along the top.
+	Text(FString::Printf(TEXT("%03.0f"), FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0)), White, Box.GetCenter().X, Box.Min.Y + 4 * S, Small, true);
+	Text(bGround ? TEXT("1 KM") : TEXT("15 NM"), FLinearColor(1, 1, 1, 0.7f), Box.Min.X + 8 * S, Box.Min.Y + 4 * S, Tiny);
+	// A range ring at half the distance to the top.
+	const double Ring = (Me.Y - Box.Min.Y) / 2;
+	for (int32 K = 0; K < 48; ++K)
+	{
+		const double A0 = K * UE_TWO_PI / 48, A1 = (K + 1) * UE_TWO_PI / 48;
+		if (K % 2 == 0)
+		{
+			ClippedLine(Me + FVector2D(FMath::Sin(A0), -FMath::Cos(A0)) * Ring, Me + FVector2D(FMath::Sin(A1), -FMath::Cos(A1)) * Ring, Box, FLinearColor(1, 1, 1, 0.3f), 1.0f);
+		}
+	}
 }
 
 void AFlightSimHUD::DrawIls(const AAircraftPawn* Plane, const FBox2D& Att)

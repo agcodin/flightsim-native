@@ -29,6 +29,12 @@ private:
 	void DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att);
 	/** Localizer and glideslope scales on the attitude window's bottom and right edges. */
 	void DrawIls(const AAircraftPawn* Plane, const FBox2D& Att);
+	/**
+	 * A heading-up moving map in the upper right: runways, taxiways with their names, aprons,
+	 * buildings and stands from OpenStreetMap, and the route. It shows 1 km around the aircraft on
+	 * the ground and 15 nm in the air.
+	 */
+	void DrawMap(const AAircraftPawn* Plane);
 
 	/** A line clipped to Box, so tapes and the attitude scene stay inside their windows. */
 	void ClippedLine(FVector2D A, FVector2D B, const FBox2D& Box, const FLinearColor& Color, float Thickness);

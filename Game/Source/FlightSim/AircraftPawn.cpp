@@ -400,6 +400,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Autopilot"], ETriggerEvent::Started, this, &AAircraftPawn::OnAutopilotToggle);
 	Input->BindAction(Actions["ApproachMode"], ETriggerEvent::Started, this, &AAircraftPawn::OnApproachToggle);
 	Input->BindAction(Actions["Lnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnLnavToggle);
+	Input->BindAction(Actions["Map"], ETriggerEvent::Started, this, &AAircraftPawn::OnMapToggle);
 	Axis("ApHeading", &AAircraftPawn::OnApHeading);
 	Axis("ApAltitude", &AAircraftPawn::OnApAltitude);
 	Axis("ApSpeed", &AAircraftPawn::OnApSpeed);
@@ -452,6 +453,7 @@ void AAircraftPawn::BuildInput()
 	Map(Action("Autopilot", EV::Boolean), EKeys::Z);
 	Map(Action("ApproachMode", EV::Boolean), EKeys::X);
 	Map(Action("Lnav", EV::Boolean), EKeys::N);
+	Map(Action("Map", EV::Boolean), EKeys::M);
 	// Autopilot targets while held: heading (comma and full stop), altitude (minus and equals),
 	// speed (semicolon and apostrophe).
 	UInputAction* ApHdg = Action("ApHeading", EV::Axis1D);

@@ -22,8 +22,8 @@ order they should be built in, since later items lean on earlier ones.
 
 ## Airports and ground operations
 
-- Taxiway maps, a moving map of the airport with taxiway names, runways, stands and the aircraft,
-  which the OpenStreetMap data already supports.
+- Taxiway maps, a moving map of the airport with taxiway names, runways, stands and the aircraft
+  (done on 2026-12-07 as a heading-up HUD map). Zoom levels and a north-up mode are still to add.
 - Taxi routing that finds a path along the taxiway graph from the stand to the runway (and back
   after landing) and draws it on the ground or on the map.
 - Jet bridges and taxiway signs (done on 2026-12-07).

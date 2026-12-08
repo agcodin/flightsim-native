@@ -115,6 +115,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Autopilot on / off (holds the present heading, altitude and speed) | Z | |
 | Approach to the runway ahead (localizer, glideslope, autoland) | X | |
 | LNAV on / off (flies the `-Route=` waypoints) | N | |
+| Moving map on / off | M | |
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
@@ -197,6 +198,16 @@ The yaw damper used to damp all yaw, including the yaw a coordinated turn needs,
 bank turned the aircraft at only 1.3 degrees a second. It now damps only the yaw beyond that (except
 on the approach, where the bank holds a wing low rather than turning). The flight tests also stopped
 holding the runway heading with the rudder once the autopilot is on, which had fought every turn.
+
+The HUD has a heading-up moving map in the upper right, which M hides and shows. On the ground and
+below 300 ft it covers 1 km around the aircraft, with OpenStreetMap's taxiways drawn to scale in
+yellow and labelled with their names, apron and building outlines, the stands with their refs and
+the runways with their numbers. In the air it covers 15 nm with the runways, airport codes and the
+route in magenta, the active leg brighter than the rest.
+
+| Taxi map at SFO's B12 | LNAV turning onto the second leg |
+| --- | --- |
+| ![](docs/screens/ksfo_taxi_map.png) | ![](docs/screens/lnav_route.png) |
 
 `-Approach=5` starts the aircraft 5 nm out on a 3 degree final instead (`-ApproachSpeed=`, default
 160 kt), with the gear down, flaps 30, and JSBSim's trim setting pitch and thrust for the glide path.

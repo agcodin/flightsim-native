@@ -110,6 +110,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Speedbrake | `/` | |
 | Brakes, parking brake | B (hold), P | |
 | Pushback tug on / off (Q / E steer it) | U | |
+| Landing lights on / off | L | |
 | Chase / nose camera | V | |
 | Autopilot on / off (holds the present heading, altitude and speed) | Z | |
 | Approach to the runway ahead (localizer, glideslope, autoland) | X | |
@@ -237,6 +238,21 @@ as its tail swings left, then straight again until the tug disconnects at 65 s. 
 the aircraft breaks away after about 8 s, holds 1.5 to 1.75 m/s and ends 90 m from the stand.
 
 ![Pushing back from B12 at SFO](docs/screens/ksfo_b12_pushback.png)
+
+The 777 carries its lights. The nav lights sit on the wingtips (red on the left, green on the
+right) and white on the tail cone. The wingtip and tail strobes double-flash every 1.2 s once the
+aircraft is moving faster than 30 kt or is airborne, and the red beacons on top and underneath
+flash once a second, half a second apart, from the moment the engines run. At night the strobes
+and beacons also light the ground and the aircraft around them, and the cabin windows glow warm
+along both sides with gaps at the doors. L switches the two landing lights in the wing roots on
+and off, and the approach test turns them on. All of these follow the time of day like the
+airport lights, so they glow faintly by day and stand out at night.
+
+![The 777 at B12 at 21:00, with its cabin windows, starboard nav light and beacon](docs/screens/ksfo_b12_night_lights.png)
+
+The sun now fades out as it sets. Below the horizon Unreal's sun still lit every surface turned
+down towards it, such as the jet bridges and the aircraft's belly, and the night exposure turned
+those into a white glare that hid the whole airport.
 
 JSBSim measures height with a ground trace. Where the trace hits nothing, such as over water or
 terrain that hasn't streamed in yet, the plugin now asks the game for the ground height. The game

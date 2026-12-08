@@ -116,6 +116,30 @@ public:
 	UPROPERTY(VisibleAnywhere, Category = "Camera")
 	TObjectPtr<UCameraComponent> NoseCamera;
 
+	/**
+	 * Outside lights as glowing spheres (M_AirportLight): red and green nav lights on the wingtips
+	 * and a white one on the tail cone, white strobes beside them and red beacons on top of and
+	 * under the fuselage. In ExtLight order.
+	 */
+	UPROPERTY(VisibleAnywhere, Category = "Lights")
+	TArray<TObjectPtr<UStaticMeshComponent>> ExtLights;
+
+	/** Point lights that flash with the wingtip strobes and the beacons, to light up what is near. */
+	UPROPERTY(VisibleAnywhere, Category = "Lights")
+	TArray<TObjectPtr<class UPointLightComponent>> FlashLights;
+
+	/** Two landing lights in the wing roots (L). */
+	UPROPERTY(VisibleAnywhere, Category = "Lights")
+	TArray<TObjectPtr<class USpotLightComponent>> LandingLights;
+
+	/** Lit cabin windows down both sides, shown at night. */
+	UPROPERTY(VisibleAnywhere, Category = "Lights")
+	TObjectPtr<class UInstancedStaticMeshComponent> Windows;
+
+	/** Matches the airport lights: about 400 by day and 2.5 at night (set by the game mode). */
+	void SetLightBrightness(double Brightness);
+	bool AreLandingLightsOn() const { return bLandingLights; }
+
 	/** Position-keyed clips by role: Flaps, Spoilers, Gear, AileronL, AileronR, Elevator, Rudder, Fans. */
 	UPROPERTY(EditAnywhere, Category = "Aircraft")
 	TMap<FName, TObjectPtr<UAnimSequence>> Clips;
@@ -155,6 +179,16 @@ private:
 	void OnGearToggle();
 	void OnSpeedbrakeToggle();
 	void OnParkingBrakeToggle();
+	void OnLandingLightsToggle();
+	/** Flashes the strobes and beacons and dims the windows by day. */
+	void UpdateLights(float DeltaSeconds);
+	enum EExtLight : int32 { NavLeft, NavRight, NavTail, StrobeLeft, StrobeRight, StrobeTail, BeaconTop, BeaconBottom, NumExtLights };
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> ExtLightMaterials;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> WindowMaterial;
+	double LightBrightness = 400, LightClock = 0;
+	bool bLandingLights = false;
 	/** U: connects or disconnects the pushback tug. */
 	void OnPushbackToggle();
 	/** The tug pushes on the nose gear (JSBSim's external_reactions/pushback) to hold about 3 kt backwards; Q and E steer it. */

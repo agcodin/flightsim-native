@@ -2,6 +2,12 @@
 
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/Engine.h"
@@ -98,6 +104,70 @@ AAircraftPawn::AAircraftPawn()
 		Mesh->SetSkinnedAssetAndUpdate(MeshAsset.Object);
 	}
 
+	// Outside lights, placed from the model's build script (Aircraft/B777_300ER/build.py): x aft of
+	// the nose tip, y to the right, z up from the ground, in metres. The raked wingtip ends at x
+	// 48.5 to 49.1, y 32.4 and z 7.7; the fuselage is a 3.1 m circle centred 5.76 m up.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	auto At = [](double X, double Y, double Z) { return FVector(-X * 100.0, Y * 100.0, Z * 100.0); };
+	const FVector LightPos[NumExtLights] = {
+		At(48.6, -32.5, 7.78), At(48.6, 32.5, 7.78), At(73.2, 0, 7.0),
+		At(49.0, -32.45, 7.75), At(49.0, 32.45, 7.75), At(73.25, 0, 7.25),
+		At(30.0, 0, 8.95), At(22.0, 0, 2.55) };
+	for (int32 K = 0; K < NumExtLights; ++K)
+	{
+		UStaticMeshComponent* L = CreateDefaultSubobject<UStaticMeshComponent>(*FString::Printf(TEXT("ExtLight%d"), K));
+		L->SetupAttachment(Mesh);
+		L->SetStaticMesh(Sphere.Object);
+		L->SetRelativeLocation(LightPos[K]);
+		L->SetRelativeScale3D(FVector(0.22));
+		L->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		L->SetCastShadow(false);
+		ExtLights.Add(L);
+	}
+	for (const int32 K : { int32(StrobeLeft), int32(StrobeRight), int32(BeaconTop), int32(BeaconBottom) })
+	{
+		UPointLightComponent* P = CreateDefaultSubobject<UPointLightComponent>(*FString::Printf(TEXT("FlashLight%d"), K));
+		P->SetupAttachment(Mesh);
+		P->SetRelativeLocation(LightPos[K] + (K == BeaconBottom ? FVector(0, 0, -30) : FVector::ZeroVector));
+		P->SetLightColor(K >= BeaconTop ? FLinearColor(1.0f, 0.05f, 0.02f) : FLinearColor::White);
+		P->SetAttenuationRadius(K >= BeaconTop ? 1500.0f : 3000.0f);
+		P->SetCastShadows(false);
+		P->SetIntensityUnits(ELightUnits::Candelas);
+		P->SetIntensity(0);
+		FlashLights.Add(P);
+	}
+	for (const double Side : { -1.0, 1.0 })
+	{
+		USpotLightComponent* Spot = CreateDefaultSubobject<USpotLightComponent>(Side < 0 ? TEXT("LandingLightL") : TEXT("LandingLightR"));
+		Spot->SetupAttachment(Mesh);
+		Spot->SetRelativeLocationAndRotation(At(25.5, Side * 4.2, 3.6), FRotator(-2.5, Side * -1.5, 0));
+		Spot->SetIntensityUnits(ELightUnits::Candelas);
+		Spot->SetIntensity(0);
+		Spot->SetAttenuationRadius(120000.0f);
+		Spot->SetInnerConeAngle(4.0f);
+		Spot->SetOuterConeAngle(11.0f);
+		Spot->SetCastShadows(false);
+		LandingLights.Add(Spot);
+	}
+	Windows = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Windows"));
+	Windows->SetupAttachment(Mesh);
+	Windows->SetStaticMesh(Cube.Object);
+	Windows->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Windows->SetCastShadow(false);
+	// Cabin windows 0.56 m apart along the constant-section fuselage, skipping the doors.
+	for (double X = 10.2; X < 55.0; X += 0.56)
+	{
+		if (FMath::Abs(X - 17.07) < 0.8 || FMath::Abs(X - 32.92) < 0.8 || FMath::Abs(X - 46.46) < 0.8)
+		{
+			continue;
+		}
+		for (const double Side : { -1.0, 1.0 })
+		{
+			Windows->AddInstance(FTransform(FRotator::ZeroRotator, At(X, Side * 3.085, 6.15), FVector(0.25, 0.02, 0.38)));
+		}
+	}
+
 	// The mesh has its nose tip at the origin, +X forward and z 0 on the ground. JSBSim's structural
 	// frame puts x aft and z up from its own origin: this offset puts the FDM's main gear contact
 	// (x 275.6 in, z -226 in) under our main gear axles (37.11 m aft of the nose), with the tyres on
@@ -142,6 +212,27 @@ AAircraftPawn::AAircraftPawn()
 
 void AAircraftPawn::BeginPlay()
 {
+	if (UMaterialInterface* Glow = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_AirportLight.M_AirportLight")))
+	{
+		// Linear colours: aviation red, green and white, the strobes a bluer white.
+		const FLinearColor Red(1.0f, 0.03f, 0.02f), Green(0.05f, 1.0f, 0.3f), White(1.0f, 0.85f, 0.65f), Strobe(0.85f, 0.9f, 1.0f);
+		const FLinearColor Colours[NumExtLights] = { Red, Green, White, Strobe, Strobe, Strobe, Red, Red };
+		for (int32 K = 0; K < NumExtLights; ++K)
+		{
+			UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Glow, this);
+			M->SetVectorParameterValue(TEXT("Colour"), Colours[K]);
+			ExtLights[K]->SetMaterial(0, M);
+			ExtLightMaterials.Add(M);
+		}
+	}
+	if (UMaterialInterface* Plain = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Emissive.M_Emissive")))
+	{
+		WindowMaterial = UMaterialInstanceDynamic::Create(Plain, this);
+		WindowMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(1.0f, 0.72f, 0.4f));
+		Windows->SetMaterial(0, WindowMaterial);
+	}
+	SetLightBrightness(LightBrightness);
+
 	// A pawn placed from code never ran the editor's property-change hook, which is what fills the
 	// gear, tank and engine tables from the model. Fill them before the component starts JSBSim.
 	if (FDM->Gears.Num() == 0)
@@ -292,6 +383,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Speedbrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnSpeedbrakeToggle);
 	Input->BindAction(Actions["ParkingBrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnParkingBrakeToggle);
 	Input->BindAction(Actions["Pushback"], ETriggerEvent::Started, this, &AAircraftPawn::OnPushbackToggle);
+	Input->BindAction(Actions["LandingLights"], ETriggerEvent::Started, this, &AAircraftPawn::OnLandingLightsToggle);
 	Input->BindAction(Actions["Camera"], ETriggerEvent::Started, this, &AAircraftPawn::OnCameraToggle);
 	Input->BindAction(Actions["Reverse"], ETriggerEvent::Started, this, &AAircraftPawn::OnReverseToggle);
 	Input->BindAction(Actions["Autopilot"], ETriggerEvent::Started, this, &AAircraftPawn::OnAutopilotToggle);
@@ -336,6 +428,7 @@ void AAircraftPawn::BuildInput()
 	Map(Action("Brakes", EV::Boolean), EKeys::B);
 	Map(Action("ParkingBrake", EV::Boolean), EKeys::P);
 	Map(Action("Pushback", EV::Boolean), EKeys::U);
+	Map(Action("LandingLights", EV::Boolean), EKeys::L);
 	Map(Action("Gear", EV::Boolean), EKeys::G);
 	UInputAction* FlapsDown = Action("FlapsDown", EV::Boolean);
 	Map(FlapsDown, EKeys::RightBracket); Map(FlapsDown, EKeys::F7);
@@ -471,6 +564,53 @@ void AAircraftPawn::UpdatePushback(float DeltaSeconds)
 	Throttle = 0;
 }
 
+void AAircraftPawn::OnLandingLightsToggle()
+{
+	bLandingLights = !bLandingLights;
+}
+
+void AAircraftPawn::SetLightBrightness(double Brightness)
+{
+	LightBrightness = Brightness;
+	// 0 by day, 1 at night, on the same scale as the airport lights.
+	const double Night = FMath::Clamp((400.0 - Brightness) / (400.0 - 2.5), 0.0, 1.0);
+	if (WindowMaterial)
+	{
+		WindowMaterial->SetScalarParameterValue(TEXT("Brightness"), float(0.12 * Night));
+	}
+	Windows->SetVisibility(Night > 0.3);
+	for (int32 K = 0; K < ExtLightMaterials.Num(); ++K)
+	{
+		ExtLightMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(Brightness * (K >= StrobeLeft && K <= StrobeTail ? 4.0 : 1.0)));
+	}
+}
+
+void AAircraftPawn::UpdateLights(float DeltaSeconds)
+{
+	// Strobes: a double flash every 1.2 s once on the runway (above 30 kt) or flying. Beacons:
+	// one flash a second whenever the aircraft is powered, top and bottom half a second apart.
+	LightClock += DeltaSeconds;
+	const bool bOnGround = FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel; });
+	const bool bStrobes = !bOnGround || FDM->AircraftState.GroundSpeedKts > 30.0;
+	const double S = FMath::Fmod(LightClock, 1.2), B = FMath::Fmod(LightClock, 1.0);
+	const bool bStrobeNow = bStrobes && (S < 0.06 || (S > 0.16 && S < 0.22));
+	const bool bTopNow = B < 0.12, bBottomNow = B > 0.5 && B < 0.62;
+	ExtLights[StrobeLeft]->SetVisibility(bStrobeNow);
+	ExtLights[StrobeRight]->SetVisibility(bStrobeNow);
+	ExtLights[StrobeTail]->SetVisibility(bStrobeNow);
+	ExtLights[BeaconTop]->SetVisibility(bTopNow);
+	ExtLights[BeaconBottom]->SetVisibility(bBottomNow);
+	const double Night = FMath::Clamp((400.0 - LightBrightness) / (400.0 - 2.5), 0.0, 1.0);
+	FlashLights[0]->SetIntensity(bStrobeNow ? 800.0f * Night : 0.0f);
+	FlashLights[1]->SetIntensity(bStrobeNow ? 800.0f * Night : 0.0f);
+	FlashLights[2]->SetIntensity(bTopNow ? 60.0f * Night : 0.0f);
+	FlashLights[3]->SetIntensity(bBottomNow ? 60.0f * Night : 0.0f);
+	for (USpotLightComponent* L : LandingLights)
+	{
+		L->SetIntensity(bLandingLights ? 300000.0f : 0.0f);
+	}
+}
+
 void AAircraftPawn::SetParkedAtGate()
 {
 	Throttle = 0;
@@ -503,6 +643,7 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	UpdatePushback(DeltaSeconds);
 	UpdateControls(DeltaSeconds);
 	UpdateAnimation(DeltaSeconds);
+	UpdateLights(DeltaSeconds);
 	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
 }
 
@@ -993,6 +1134,7 @@ void AAircraftPawn::UpdateLandingTest(float DeltaSeconds)
 	if (TestTime <= DeltaSeconds)
 	{
 		AP.bApproach = true;
+		bLandingLights = true;
 		AP.HeadingDeg = Approach.HeadingDeg;
 		AP.SpeedKts = ApproachSpeedKts;
 		AP.AltitudeFt = S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084;   // held until the glideslope

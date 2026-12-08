@@ -177,6 +177,7 @@ void AFlightSimGameMode::SetUpWorld()
 		const FRotator Facing(0, FMath::RadiansToDegrees(FMath::Atan2(Runway.Along.Y, Runway.Along.X)), 0);
 		Pawn->SetApproachRunway(Runway);
 		Pawn->SetExposureRange(ExposureMin, ExposureMax);
+		Pawn->SetLightBrightness(LightBrightness);
 		// The georeference keeps JSBSim's ground trace and the terrain server agreeing when the
 		// trace finds nothing yet (over water, or before tiles stream in).
 		TWeakPtr<FOpenTerrainServer> WeakTerrain = Terrain;
@@ -367,6 +368,15 @@ void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 		{
 			// The light shines along its forward vector; the world's up is +Z at the origin.
 			SunElevation = FMath::RadiansToDegrees(FMath::Asin(-It->DirectionalLight->GetForwardVector().Z));
+			// A sun below the horizon still lights every face turned down towards it (buildings,
+			// jet bridges, the aircraft's belly), and the night exposure turns that into a white
+			// glare, so fade it out as it sets.
+			const double SunUp = FMath::SmoothStep(-4.0, 0.0, SunElevation);
+			It->DirectionalLight->SetIntensity(It->DirectionalLight->Intensity * float(SunUp));
+			if (SunUp <= 0.0)
+			{
+				It->DirectionalLight->SetVisibility(false);
+			}
 		}
 	}
 	// From day to night as the sun goes from 4 degrees above the horizon to 6 below (civil dusk):

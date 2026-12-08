@@ -1,6 +1,7 @@
 """Creates /Game/Materials/M_VertexColor, a lit, rough material whose base colour is the mesh's
 vertex colour, which the generated runways use for asphalt and paint. Also creates
-/Game/Materials/M_AirportLight for the runway and taxiway lights.
+/Game/Materials/M_AirportLight for the runway and taxiway lights, and /Game/Materials/M_Emissive
+for the aircraft's cabin windows.
 
 usage: UnrealEditor-Cmd Game/FlightSim.uproject -run=pythonscript -script=Game/Scripts/make_materials.py
 """
@@ -80,6 +81,26 @@ link(to_world, offset, 'A')
 link(extra, offset, 'B')
 if not lib.connect_material_property(offset, '', unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET):
     raise RuntimeError('could not connect the world position offset')
+lib.recompile_material(mat)
+unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
+unreal.log(f'MATERIAL {PATH}/{NAME} saved')
+
+# /Game/Materials/M_Emissive: plain unlit glow, Colour times Brightness, for the aircraft's
+# cabin windows (instanced cubes). Unlike M_AirportLight it keeps its size at any distance.
+PATH, NAME = '/Game/Materials', 'M_Emissive'
+if unreal.EditorAssetLibrary.does_asset_exist(f'{PATH}/{NAME}'):
+    unreal.EditorAssetLibrary.delete_asset(f'{PATH}/{NAME}')
+mat = tools.create_asset(NAME, PATH, unreal.Material, unreal.MaterialFactoryNew())
+mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
+mat.set_editor_property('used_with_instanced_static_meshes', True)
+colour = node(unreal.MaterialExpressionVectorParameter, -600, 0, parameter_name='Colour',
+              default_value=unreal.LinearColor(1, 1, 1, 1))
+bright = node(unreal.MaterialExpressionScalarParameter, -600, 150, parameter_name='Brightness', default_value=1.0)
+glow = node(unreal.MaterialExpressionMultiply, -300, 50)
+link(colour, glow, 'A')
+link(bright, glow, 'B')
+if not lib.connect_material_property(glow, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+    raise RuntimeError('could not connect the emissive colour')
 lib.recompile_material(mat)
 unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
 unreal.log(f'MATERIAL {PATH}/{NAME} saved')

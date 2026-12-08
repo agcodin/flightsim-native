@@ -312,12 +312,25 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   aircraft and removes those beyond 60 km. Starting at SFO brings in Oakland, Moffett, Hayward and
   Half Moon Bay.
 
-Jet bridges and taxiway signs are not generated yet. The HUD credits the open data along
+Stands whose gate is mapped on the terminal get a jet bridge in its parked position. Each bridge
+is a rotunda on a column at the gate, a two-part telescoping tunnel with a band of windows, a
+support leg on a wheeled bogie and a glazed cab drawn back 3 m from where a 777's forward left door
+would be. SFO gets 102. Taxiway signs follow FAA colours. A red runway holding position sign such
+as `10R-28L` stands 9 m to the left of the taxiway at every hold-short line, naming first the
+runway end whose threshold is to the pilot's left, with the black and yellow location sign for the
+taxiway outboard of it. Thirty metres before each junction of differently named taxiways a sign
+array shows the taxiway's own name with yellow direction signs for the taxiways turning off, left
+turns to its left and right turns to its right. The legends are text on both faces, drawn out to
+1.5 km. SFO gets 96 sign arrays. The signs aren't lit at night yet. The HUD credits the open data along
 the bottom of the screen. `-RunwayShotHeight=400` raises the still camera to see a whole airfield,
 and `-ShotCamera=lat,lon,height,lat,lon` puts it anywhere. Its height is in metres above the start
 threshold, and it looks at the second point.
 
 ![SFO's terminals from OpenStreetMap](docs/screens/ksfo_terminals.png)
+
+| Jet bridges along SFO's B and C piers | A direction sign array at SFO |
+| --- | --- |
+| ![](docs/screens/ksfo_jet_bridges.png) | ![](docs/screens/ksfo_taxiway_signs.png) |
 
 The runway material (`make_materials.py`) feeds vertex colours into the base colour. An earlier
 version named a pin that doesn't exist, which left the colour unconnected, and the triangles were

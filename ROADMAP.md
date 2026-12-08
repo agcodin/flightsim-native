@@ -1,0 +1,88 @@
+# What a flight sim still needs
+
+This list covers what FlightSim Native lacks before it feels like a complete flight simulator. Items
+already started are marked with the date they landed. The order inside each group is roughly the
+order they should be built in, since later items lean on earlier ones.
+
+## Navigation and the autopilot
+
+- A flight plan of waypoints (airports, navaids, fixes and lat/lon points) loaded from a simple
+  text file or typed in, with the autopilot's LNAV mode flying great-circle legs between them and
+  turning early so it rolls out on the next leg.
+- VNAV that holds a cruise altitude and plans the top of descent so the aircraft reaches the
+  approach at the right height and speed.
+- A navigation database of VORs, NDBs, ILS frequencies and named fixes (OurAirports has navaids as
+  public domain data), so routes can use real names.
+- SIDs, STARs and published approaches. These need procedure data, and the open sources are thin,
+  so this may stay limited to straight-in ILS approaches built from runway data.
+- A navigation display showing the route, the aircraft's track, nearby airports and navaids, and
+  weather radar later on.
+- A simple flight management page on the HUD to see the route, the next waypoint, the distance and
+  the time to go.
+
+## Airports and ground operations
+
+- Taxiway maps, a moving map of the airport with taxiway names, runways, stands and the aircraft,
+  which the OpenStreetMap data already supports.
+- Taxi routing that finds a path along the taxiway graph from the stand to the runway (and back
+  after landing) and draws it on the ground or on the map.
+- Jet bridges and taxiway signs (in progress on 2026-12-07).
+- Red runway end lights, touchdown zone lights and colour-coded centreline lights (next on the
+  current list).
+- Stop bars, runway guard lights and lit signs at night.
+- Ground vehicles such as tugs, fuel trucks, catering trucks and baggage carts parked around stands.
+- Doors that open, and the jet bridge docking to the aircraft at the gate.
+
+## Air traffic control
+
+- A tower and ground controller that gives taxi clearances, take-off and landing clearances, and
+  holds short instructions, at first as text on screen.
+- Departure and approach control with vectors, altitude assignments and handoffs between
+  frequencies.
+- Radio frequencies tuned on the HUD, so the right controller answers on the right frequency.
+- Speech for the controllers using the operating system's text to speech, and later speech
+  recognition for the pilot's replies.
+- ATIS with the weather, active runway and altimeter setting, built from the sim's own weather.
+
+## Traffic
+
+- AI aircraft that taxi, take off, fly circuits or simple routes, and land, using the same
+  JSBSim model or a much cheaper kinematic model for distant aircraft.
+- Parked airliners at stands so busy airports don't look empty.
+- Live traffic from public ADS-B feeds as an optional mode, shown as simple models.
+- TCAS with traffic symbols on the display and resolution advisories.
+
+## Aircraft systems and the cockpit
+
+- Engine start from cold and dark, with the APU, bleed air and fuel cutoff levers.
+- Electrical, hydraulic and fuel systems with failures that can be switched on for training.
+- A full 3D cockpit for the 777 with working primary flight displays, the mode control panel and
+  the overhead panel, clicked with the mouse.
+- Aircraft lights (nav lights, strobes, beacon, landing lights and cabin window glow), which are
+  on the current list.
+- Weight and balance with payload and fuel settings, and V-speeds computed for take-off.
+- Warnings such as stall warning, overspeed, GPWS callouts ("five hundred", "retard"), and the
+  master caution.
+- Sound for the engines, wind, gear, flaps, touchdown and cockpit callouts.
+
+## Weather and the world
+
+- Wind, gusts and turbulence (done on 2026-12-07).
+- Clouds and fog from the command line (done on 2026-12-07), next driven from live METARs for the
+  nearest airport, with several cloud layers.
+- Rain and snow, wet runways that lengthen the stopping distance, and icing.
+- Live weather download, and weather that changes over a flight.
+- Seasons and snow cover on the terrain, and water that moves.
+- Autogen buildings and trees outside airports from OpenStreetMap, so cities look like cities.
+
+## Simulation and usability
+
+- A main menu to pick the airport, the stand or runway, the time, the weather and the aircraft,
+  instead of command-line flags.
+- Save and load a flight, pause, and simulation rate (2x and 4x for long cruise legs).
+- Replay of the last few minutes from any camera.
+- Joystick, rudder pedal and throttle quadrant setup with custom bindings and curves.
+- More aircraft, starting with the 737, A320 and C172 that the web sim already has.
+- Multiplayer, where two players can see each other at the same airport.
+- A flight log that records each flight's route, times and landing rate.
+- VR support.

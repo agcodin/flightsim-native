@@ -43,6 +43,7 @@ struct FPavement
 	double WidthM = 0;               // taxiways only
 	double HeightM = 0, MinHeightM = 0;  // buildings only: roof and underside above the ground
 	EUse Use = EUse::Other;          // buildings only
+	FString Ref;                     // taxiways only: the name painted on its signs, e.g. "A" or "K1"
 	TArray<FVector2D> LonLat;        // X longitude, Y latitude; areas are closed (last point = first)
 	bool IsArea() const { return Kind != EKind::Taxiway; }
 };

@@ -481,6 +481,7 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 				Width *= 0.3048;
 			}
 			P.WidthM = Width >= 5 && Width <= 60 ? Width : DefaultWidthM * (Aeroway == TEXT("taxilane") ? 0.7 : 1.0);
+			P.Ref = Str((*Tags), TEXT("ref")).TrimStartAndEnd();
 		}
 		Out.Add(MoveTemp(P));
 	}

@@ -16,7 +16,8 @@ struct FRunway;
  * ground traces land on them) and FAA-style painted markings, namely threshold keys, the runway
  * number and L/C/R letter, centreline dashes, aiming points, touchdown zone bars and edge lines.
  * Taxiways and aprons come from OpenStreetMap, with yellow centrelines and hold-short lines, and so
- * do the buildings, extruded from their outlines.
+ * do the buildings, extruded from their outlines, and the stands, which get jet bridges. Taxiway
+ * signs stand at the hold-short lines and before junctions of named taxiways.
  */
 UCLASS()
 class FLIGHTSIM_API AAirportActor : public AActor
@@ -45,6 +46,10 @@ public:
 	 */
 	UPROPERTY(VisibleAnywhere)
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> Lights;
+
+	/** Taxiway sign legends, one per sign face; the sign boards themselves are in Buildings. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UTextRenderComponent>> SignTexts;
 
 	/** How strongly the lights glow: high by day, low at night (set by the game mode). */
 	void SetLightBrightness(double Brightness);

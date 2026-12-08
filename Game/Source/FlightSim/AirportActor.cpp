@@ -3,6 +3,7 @@
 #include "CesiumGeoreference.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -276,6 +277,90 @@ namespace
 		Roofs.Polygon(MoveTemp(P), B.HeightM, RoofCol);
 		return 1;
 	}
+
+	/**
+	 * A box Length long along Dir and Width across, from Z0 to Z1 above the airport surface, in
+	 * metres east and north of the airport. All six faces, so it can be seen from below.
+	 */
+	void AddBox(FPavedBuilder& B, const FVector2D& Centre, const FVector2D& Dir, double Length, double Width, double Z0, double Z1, const FLinearColor& Col)
+	{
+		const FVector2D Left(-Dir.Y, Dir.X);
+		const FVector2D P[4] = {
+			Centre - Dir * Length / 2 - Left * Width / 2, Centre + Dir * Length / 2 - Left * Width / 2,
+			Centre + Dir * Length / 2 + Left * Width / 2, Centre - Dir * Length / 2 + Left * Width / 2 };  // anticlockwise from above
+		const FVector Up = (B.World(Centre, Z1 + 1.0) - B.World(Centre, Z1)).GetSafeNormal();
+		for (int32 K = 0; K < 4; ++K)
+		{
+			const FVector2D& A = P[K];
+			const FVector2D& C = P[(K + 1) % 4];
+			const FVector2D Mid = (A + C) / 2, Outward = (Mid - Centre).GetSafeNormal();
+			const FVector Normal = (B.World(Mid + Outward, Z0) - B.World(Mid, Z0)).GetSafeNormal();
+			B.Out.Quad(B.World(A, Z0), B.World(C, Z0), B.World(C, Z1), B.World(A, Z1), Normal, Col);
+		}
+		B.Out.Quad(B.World(P[0], Z1), B.World(P[1], Z1), B.World(P[2], Z1), B.World(P[3], Z1), Up, Col * 1.15f);
+		B.Out.Quad(B.World(P[0], Z0), B.World(P[3], Z0), B.World(P[2], Z0), B.World(P[1], Z0), -Up, Col * 0.6f);
+	}
+
+	/**
+	 * A jet bridge in its parked position beside a stand: a rotunda on the terminal at the gate, a
+	 * two-part telescoping tunnel, a support leg on wheels and a cab drawn back 3 m from where a
+	 * 777's forward left door (13 m behind the nose, sill 4.7 m up) would be. Returns false if the
+	 * gate is too close to the stand or too far from it for a bridge to reach.
+	 */
+	bool AddJetBridge(FPavedBuilder& B, const FVector2D& Gate, const FVector2D& Nose, const FVector2D& Forward)
+	{
+		const FVector2D Left(-Forward.Y, Forward.X);
+		const FVector2D Cab = Nose - Forward * 13.0 + Left * (3.1 + 3.0 + 2.0);
+		const FVector2D Span = Cab - Gate;
+		const double Len = Span.Size();
+		if (Len < 10.0 || Len > 55.0)
+		{
+			return false;
+		}
+		const FVector2D Dir = Span / Len;
+		const FLinearColor Steel(0.30f, 0.31f, 0.32f), Tunnel(0.42f, 0.43f, 0.44f), Dark(0.04f, 0.04f, 0.045f), Glass(0.05f, 0.07f, 0.09f);
+		const double Floor = 4.6;
+		// Rotunda on a column.
+		AddBox(B, Gate, Dir, 1.4, 1.4, -1.0, Floor, Steel);
+		AddBox(B, Gate, Dir, 4.6, 4.6, Floor - 0.3, Floor + 3.2, Steel);
+		// Tunnel: the outer section from the rotunda, the inner one sliding out of it to the cab.
+		const double Start = 2.3, End = Len - 2.0, Split = Start + (End - Start) * 0.55;
+		AddBox(B, Gate + Dir * (Start + Split) / 2, Dir, Split - Start, 3.2, Floor - 0.2, Floor + 3.0, Tunnel);
+		AddBox(B, Gate + Dir * (Split - 0.5 + End) / 2, Dir, End - Split + 0.5, 2.8, Floor, Floor + 2.8, Tunnel * 0.9f);
+		// A band of windows along each side of the inner tunnel.
+		AddBox(B, Gate + Dir * (Split + End) / 2, Dir, End - Split - 1.0, 2.84, Floor + 1.4, Floor + 2.1, Glass);
+		// Cab, turned a little towards the aircraft, with dark glass and a canopy.
+		const FVector2D CabDir = (Dir + Forward * 0.3).GetSafeNormal();
+		AddBox(B, Cab, CabDir, 3.4, 4.0, Floor - 0.2, Floor + 3.0, Steel);
+		AddBox(B, Cab, CabDir, 3.5, 3.2, Floor + 1.2, Floor + 2.4, Glass);
+		// Support leg three quarters of the way out: two columns on a wheeled bogie.
+		const FVector2D LegPos = Gate + Dir * (Start + (End - Start) * 0.72);
+		const FVector2D Across(-Dir.Y, Dir.X);
+		for (const double Side : { -1.0, 1.0 })
+		{
+			AddBox(B, LegPos + Across * Side * 1.0, Dir, 0.45, 0.45, 0.8, Floor - 0.2, Steel * 0.8f);
+		}
+		AddBox(B, LegPos, Dir, 1.4, 3.4, 0.25, 0.9, Steel * 0.7f);
+		for (const double Side : { -1.0, 1.0 })
+		{
+			AddBox(B, LegPos + Across * Side * 1.3, Dir, 1.0, 0.5, -0.1, 0.9, Dark);
+		}
+		return true;
+	}
+
+	/** One panel of an airport sign: its legend and FAA colours. */
+	struct FSignPanel
+	{
+		enum EStyle : uint8 { Mandatory, Location, Direction };
+		FString Text;
+		EStyle Style;
+	};
+	/** A sign array beside a taxiway: panels left to right as a pilot facing it reads them. */
+	struct FSignSpot
+	{
+		FVector2D Pos, Facing;   // Facing: towards the pilot who reads it
+		TArray<FSignPanel> Panels;
+	};
 }
 
 AAirportActor::AAirportActor()
@@ -591,6 +676,9 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	FMeshBuilder Built;
 	FPavedBuilder Roofs{ Built, World, Up };
 	int32 NumBuildings = 0;
+	TArray<FSignSpot> SignSpots;
+	struct FNamedWay { FString Ref; double HW; TArray<FVector2D> P; };
+	TArray<FNamedWay> NamedWays;
 	for (const FPavement& Pv : Airport.Pavements)
 	{
 		TArray<FVector2D> P;
@@ -610,6 +698,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			continue;
 		}
 		const double HW = Pv.WidthM / 2;
+		if (!Pv.Ref.IsEmpty())
+		{
+			NamedWays.Add({ Pv.Ref, HW, P });
+		}
 		double Carry = 0;  // metres to the next green centreline light, every 30 m along the way
 		for (int32 K = 0; K + 1 < P.Num(); ++K)
 		{
@@ -652,6 +744,20 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 						continue;
 					}
 					const FVector2D Away = Left * Side;
+					// A runway holding position sign on the left as the pilot taxis towards the
+					// runway, with the taxiway's location sign outboard of it. The runway end whose
+					// threshold is to the pilot's left is named first, as in "10R-28L".
+					{
+						const FVector2D ToRunway = -Away, PilotLeft(-ToRunway.Y, ToRunway.X);
+						const bool bEnd1Left = FVector2D::DotProduct(U, PilotLeft) > 0;
+						FSignSpot Spot{ X + PilotLeft * (HW + 9.0), Away, {} };
+						if (!Pv.Ref.IsEmpty())
+						{
+							Spot.Panels.Add({ Pv.Ref, FSignPanel::Location });
+						}
+						Spot.Panels.Add({ R.Ends[bEnd1Left ? 1 : 0].Ident + TEXT("-") + R.Ends[bEnd1Left ? 0 : 1].Ident, FSignPanel::Mandatory });
+						SignSpots.Add(MoveTemp(Spot));
+					}
 					const double Span = HW * 1.1;
 					for (int32 L = 0; L < 4; ++L)
 					{
@@ -670,6 +776,149 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			}
 		}
 	}
+	// Direction signs 30 m before each junction of differently named taxiways, on the pilot's left:
+	// the taxiway's own name (location sign) with the names of the ones turning off to the left
+	// before it and to the right after it, each with an arrow.
+	{
+		TMap<FIntPoint, TArray<TPair<int32, int32>>> Nodes;   // half-metre cell -> (way, point)
+		auto Cell = [](const FVector2D& P) { return FIntPoint(FMath::RoundToInt32(P.X * 2), FMath::RoundToInt32(P.Y * 2)); };
+		for (int32 W = 0; W < NamedWays.Num(); ++W)
+		{
+			for (int32 K = 0; K < NamedWays[W].P.Num(); ++K)
+			{
+				Nodes.FindOrAdd(Cell(NamedWays[W].P[K])).Add({ W, K });
+			}
+		}
+		int32 Junctions = 0;
+		for (const TPair<FIntPoint, TArray<TPair<int32, int32>>>& N : Nodes)
+		{
+			if (N.Value.Num() < 2 || Junctions >= 200)
+			{
+				continue;
+			}
+			for (const TPair<int32, int32>& In : N.Value)
+			{
+				const FNamedWay& Way = NamedWays[In.Key];
+				const FVector2D J = Way.P[In.Value];
+				for (const int32 Prev : { In.Value - 1, In.Value + 1 })
+				{
+					if (!Way.P.IsValidIndex(Prev) || FVector2D::Distance(Way.P[Prev], J) < 45.0)
+					{
+						continue;
+					}
+					const FVector2D D = (J - Way.P[Prev]).GetSafeNormal();
+					TArray<FString> LeftTurns, RightTurns;
+					for (const TPair<int32, int32>& Out : N.Value)
+					{
+						const FNamedWay& Other = NamedWays[Out.Key];
+						if (Other.Ref == Way.Ref)
+						{
+							continue;
+						}
+						for (const int32 Next : { Out.Value - 1, Out.Value + 1 })
+						{
+							if (!Other.P.IsValidIndex(Next))
+							{
+								continue;
+							}
+							const FVector2D E = (Other.P[Next] - J).GetSafeNormal();
+							const double Turn = FMath::RadiansToDegrees(FMath::Atan2(FVector2D::CrossProduct(D, E), FVector2D::DotProduct(D, E)));
+							if (Turn > 25.0 && Turn < 160.0)
+							{
+								LeftTurns.AddUnique(TEXT("<") + Other.Ref);
+							}
+							else if (Turn < -25.0 && Turn > -160.0)
+							{
+								RightTurns.AddUnique(Other.Ref + TEXT(">"));
+							}
+						}
+					}
+					if (LeftTurns.IsEmpty() && RightTurns.IsEmpty())
+					{
+						continue;
+					}
+					FSignSpot Spot{ J - D * 30.0 + FVector2D(-D.Y, D.X) * (Way.HW + 9.0), -D, {} };
+					for (const FString& T : LeftTurns)
+					{
+						Spot.Panels.Add({ T, FSignPanel::Direction });
+					}
+					Spot.Panels.Add({ Way.Ref, FSignPanel::Location });
+					for (const FString& T : RightTurns)
+					{
+						Spot.Panels.Add({ T, FSignPanel::Direction });
+					}
+					SignSpots.Add(MoveTemp(Spot));
+					++Junctions;
+				}
+			}
+		}
+	}
+
+	// Jet bridges at stands whose gate is mapped on the terminal.
+	int32 NumBridges = 0;
+	for (const FStand& St : Airport.Stands)
+	{
+		if (St.bHasGate)
+		{
+			const FVector2D Nose = Geo::ToLocal(Airport.Lat, Airport.Lon, St.Lat, St.Lon);
+			const FVector2D Gate = Geo::ToLocal(Airport.Lat, Airport.Lon, St.GateLat, St.GateLon);
+			const double H = FMath::DegreesToRadians(St.HeadingDeg);
+			NumBridges += AddJetBridge(Roofs, Gate, Nose, FVector2D(FMath::Sin(H), FMath::Cos(H))) ? 1 : 0;
+		}
+	}
+
+	// The signs: boards on a dark base in the building mesh, legends as text on both faces.
+	for (UTextRenderComponent* T : SignTexts)
+	{
+		if (T)
+		{
+			T->DestroyComponent();
+		}
+	}
+	SignTexts.Reset();
+	constexpr double SignBottom = 0.55, SignTop = 1.65, Glyph = 0.75;
+	for (const FSignSpot& Spot : SignSpots)
+	{
+		// The pilot looks along -Facing, so their right is this way.
+		const FVector2D Right(-Spot.Facing.Y, Spot.Facing.X);
+		TArray<double> Widths;
+		double Total = 0;
+		for (const FSignPanel& Panel : Spot.Panels)
+		{
+			Widths.Add(Panel.Text.Len() * Glyph * 0.62 + 0.7);
+			Total += Widths.Last();
+		}
+		AddBox(Roofs, Spot.Pos, Right, Total + 0.3, 0.5, -0.3, SignBottom, FLinearColor(0.03f, 0.03f, 0.03f));
+		double X = -Total / 2;
+		for (int32 K = 0; K < Spot.Panels.Num(); ++K)
+		{
+			const FSignPanel& Panel = Spot.Panels[K];
+			const FVector2D C = Spot.Pos + Right * (X + Widths[K] / 2);
+			X += Widths[K];
+			// Linear colours for the boards; sRGB for the text.
+			static const FLinearColor Board[] = { FLinearColor(0.6f, 0.01f, 0.01f), FLinearColor(0.01f, 0.01f, 0.01f), FLinearColor(0.75f, 0.5f, 0.01f) };
+			static const FColor Legend[] = { FColor::White, FColor(255, 205, 30), FColor(10, 10, 10) };
+			AddBox(Roofs, C, Right, Widths[K] - 0.04, 0.3, SignBottom, SignTop, Board[Panel.Style]);
+			for (const double Side : { 1.0, -1.0 })
+			{
+				const FVector Pos = World(C + Spot.Facing * Side * 0.16, (SignBottom + SignTop) / 2);
+				const FVector Out = (World(C + Spot.Facing * Side * 2.0, 0) - World(C, 0)).GetSafeNormal2D();
+				UTextRenderComponent* T = NewObject<UTextRenderComponent>(this);
+				T->SetupAttachment(Mesh);
+				T->SetRelativeLocationAndRotation(Pos, Out.Rotation());
+				T->SetHorizontalAlignment(EHTA_Center);
+				T->SetVerticalAlignment(EVRTA_TextCenter);
+				T->SetWorldSize(float(Glyph * M));
+				T->SetTextRenderColor(Legend[Panel.Style]);
+				T->SetText(FText::FromString(Panel.Text));
+				T->SetCastShadow(false);
+				T->LDMaxDrawDistance = float(1500.0 * M);
+				T->RegisterComponent();
+				SignTexts.Add(T);
+			}
+		}
+	}
+
 	bBuiltWithOsm = Airport.Osm == FAirport::EOsm::Loaded;
 
 	Mesh->ClearAllMeshSections();
@@ -705,7 +954,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	}
 	if (NumBuildings)
 	{
-		UE_LOG(LogTemp, Log, TEXT("%s: %d buildings, %d triangles"), *Icao, NumBuildings, Built.I.Num() / 3);
+		UE_LOG(LogTemp, Log, TEXT("%s: %d buildings, %d jet bridges, %d signs, %d triangles"), *Icao, NumBuildings, NumBridges, SignSpots.Num(), Built.I.Num() / 3);
 	}
 	{
 		UE_LOG(LogTemp, Log, TEXT("%s: %d white, %d green and %d red lights, %d PAPI boxes"), *Icao, Lights[White]->GetInstanceCount(),

@@ -57,6 +57,15 @@ struct FAutopilot
 	bool bApproach = false;      // APP: localizer at once, glideslope once it is reached from below
 	bool bGlideslope = false, bFlare = false, bRollout = false;
 	double HeadingDeg = 0, AltitudeFt = 0, SpeedKts = 0;
+	bool bLnav = false;          // LNAV: steers along the route's legs instead of holding HeadingDeg
+};
+
+/** A point on the route: an airport (its reference point) or a latitude and longitude, with an optional altitude to cross at. */
+struct FWaypoint
+{
+	FString Name;
+	double Lat = 0, Lon = 0;
+	double AltitudeFt = -1;   // the autopilot's altitude once this leg is active; -1 keeps it
 };
 
 /**
@@ -94,6 +103,16 @@ public:
 	void SetApproachRunway(const FApproachRunway& Runway) { Approach = Runway; }
 	const FApproachRunway& GetApproachRunway() const { return Approach; }
 	const FAutopilot& GetAutopilot() const { return AP; }
+	/** The route from -Route= and the waypoint LNAV is flying to (Route.Num() once it is done). */
+	const TArray<FWaypoint>& GetRoute() const { return Route; }
+	int32 GetActiveWaypoint() const { return ActiveWp; }
+	/** Great-circle distance (m) and initial bearing (degrees true) between two points. */
+	static double GreatCircle(double Lat1, double Lon1, double Lat2, double Lon2, double& BearingDeg);
+	/**
+	 * Parses a route such as "KSFO+37.75,-122.75@6000+37.9,-122.6+KOAK": waypoints split by '+',
+	 * each an airport's ICAO code or "lat,lon", optionally with "@feet". Unknown entries are skipped.
+	 */
+	static TArray<FWaypoint> ParseRoute(const FString& Text);
 	/**
 	 * ILS deviations in dots (two dots is full scale: 2.5 degrees for the localizer, 0.7 for the
 	 * glideslope), positive when the aircraft is right of or above the beam. False with no runway
@@ -202,6 +221,13 @@ private:
 	// autothrottle), X arms the approach to the runway ahead, and these keys move the targets.
 	void OnAutopilotToggle();
 	void OnApproachToggle();
+	/** N: LNAV on or off (engaging the autopilot if needed); flies the -Route= legs. */
+	void OnLnavToggle();
+	/** Sets AP.HeadingDeg to fly the active leg and moves to the next waypoint before reaching this one. */
+	void UpdateLnav();
+	TArray<FWaypoint> Route;
+	int32 ActiveWp = 0;
+	double LegStartLat = 0, LegStartLon = 0;
 	void OnApHeading(const FInputActionValue& V) { ApHeadingInput = V.Get<float>(); }
 	void OnApAltitude(const FInputActionValue& V) { ApAltitudeInput = V.Get<float>(); }
 	void OnApSpeed(const FInputActionValue& V) { ApSpeedInput = V.Get<float>(); }

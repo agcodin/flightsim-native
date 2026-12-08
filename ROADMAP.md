@@ -6,9 +6,9 @@ order they should be built in, since later items lean on earlier ones.
 
 ## Navigation and the autopilot
 
-- A flight plan of waypoints (airports, navaids, fixes and lat/lon points) loaded from a simple
-  text file or typed in, with the autopilot's LNAV mode flying great-circle legs between them and
-  turning early so it rolls out on the next leg.
+- A flight plan of waypoints with LNAV flying great-circle legs and turning early onto the next
+  leg (done on 2026-12-07 for airports and lat/lon points from `-Route=`). Still to add are navaids
+  and named fixes, loading plans from a file, and editing the route in flight.
 - VNAV that holds a cruise altitude and plans the top of descent so the aircraft reaches the
   approach at the right height and speed.
 - A navigation database of VORs, NDBs, ILS frequencies and named fixes (OurAirports has navaids as

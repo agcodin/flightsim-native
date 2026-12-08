@@ -80,8 +80,18 @@ void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
 	Column(0, AP.bAutoThrottle ? (AP.bFlare ? TEXT("RETARD") : TEXT("SPD")) : FString(), FString(),
 		AP.bAutoThrottle ? FString::Printf(TEXT("%.0f KT"), AP.SpeedKts) : FString());
 	const bool bLoc = AP.bOn && AP.bApproach;
-	Column(1, !AP.bOn ? FString() : AP.bRollout ? TEXT("ROLLOUT") : bLoc ? TEXT("LOC") : TEXT("HDG"), FString(),
-		AP.bOn && !bLoc ? FString::Printf(TEXT("%03.0f"), AP.HeadingDeg) : FString());
+	const bool bLnav = AP.bOn && AP.bLnav && !bLoc && Plane->GetRoute().IsValidIndex(Plane->GetActiveWaypoint());
+	FString LateralTarget = AP.bOn && !bLoc ? FString::Printf(TEXT("%03.0f"), AP.HeadingDeg) : FString();
+	if (bLnav)
+	{
+		// The waypoint LNAV is flying to and how far it is.
+		const FWaypoint& Wp = Plane->GetRoute()[Plane->GetActiveWaypoint()];
+		const FAircraftState& St = Plane->FDM->AircraftState;
+		double Brg;
+		const double Nm = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, Wp.Lat, Wp.Lon, Brg) / 1852.0;
+		LateralTarget = FString::Printf(TEXT("%s %.1f NM"), *Wp.Name, Nm);
+	}
+	Column(1, !AP.bOn ? FString() : AP.bRollout ? TEXT("ROLLOUT") : bLoc ? TEXT("LOC") : bLnav ? TEXT("LNAV") : TEXT("HDG"), FString(), LateralTarget);
 	Column(2, !AP.bOn ? FString() : AP.bFlare ? TEXT("FLARE") : AP.bGlideslope ? TEXT("G/S") : TEXT("ALT"),
 		AP.bOn && AP.bApproach && !AP.bGlideslope ? TEXT("G/S") : FString(),
 		AP.bOn && !AP.bGlideslope ? FString::Printf(TEXT("%.0f FT"), AP.AltitudeFt) : FString());

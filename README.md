@@ -114,6 +114,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Chase / nose camera | V | |
 | Autopilot on / off (holds the present heading, altitude and speed) | Z | |
 | Approach to the runway ahead (localizer, glideslope, autoland) | X | |
+| LNAV on / off (flies the `-Route=` waypoints) | N | |
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
@@ -179,6 +180,23 @@ reversers, which logs the stopping distance (about 1,140 m from brake release).
 `-FlightTestAutopilot` checks the modes after a take-off. From 1,000 ft the autopilot climbs to
 5,000 ft at 230 kt while turning 90 degrees right, then turns back through 180. It levels within a
 few feet of 5,000 and holds 230 kt.
+
+`-Route=` gives the autopilot a flight plan, with waypoints joined by `+`. Each one is an airport's
+ICAO code (its reference point) or `lat,lon`, and either can end in `@feet` to set the autopilot's
+altitude once that leg is active, for example
+`-Route=37.70,-122.60@6000+37.85,-122.55+37.78,-122.30@4000+KOAK`. N turns LNAV on (engaging the
+autopilot if it was off) and the aircraft flies great-circle legs from waypoint to waypoint. It
+steers by L1 guidance, aiming at the point on the leg about two turn radii ahead and correcting the
+heading for wind drift, and starts each turn early enough to roll out on the next leg. The mode line
+shows LNAV with the next waypoint and its distance. After the last waypoint it holds the heading it
+has, and X still arms the approach. With `-FlightTestAutopilot` and a route, the test flies the route
+after take-off and logs the cross-track error every second. On the route above it holds the first
+leg within 15 m and rolls out of the 81 and 94 degree turns within 36 m and 12 m of the new legs.
+
+The yaw damper used to damp all yaw, including the yaw a coordinated turn needs, so a 23 degree
+bank turned the aircraft at only 1.3 degrees a second. It now damps only the yaw beyond that (except
+on the approach, where the bank holds a wing low rather than turning). The flight tests also stopped
+holding the runway heading with the rudder once the autopilot is on, which had fought every turn.
 
 `-Approach=5` starts the aircraft 5 nm out on a 3 degree final instead (`-ApproachSpeed=`, default
 160 kt), with the gear down, flaps 30, and JSBSim's trim setting pitch and thrust for the glide path.

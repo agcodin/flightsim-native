@@ -248,6 +248,17 @@ void AAircraftPawn::BeginPlay()
 	bTestAutopilot = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestAutopilot"));
 	bTestPushback = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestPushback"));
 	FParse::Value(FCommandLine::Get(), TEXT("TaxiTurnKts="), TaxiTurnKts);
+	FString RouteText;
+	if (FParse::Value(FCommandLine::Get(), TEXT("Route="), RouteText, /*bShouldStopOnSeparator=*/false))
+	{
+		Route = ParseRoute(RouteText);
+		FString Names;
+		for (const FWaypoint& W : Route)
+		{
+			Names += (Names.IsEmpty() ? TEXT("") : TEXT(" ")) + W.Name + (W.AltitudeFt >= 0 ? FString::Printf(TEXT("@%.0f"), W.AltitudeFt) : FString());
+		}
+		UE_LOG(LogAircraft, Display, TEXT("Route: %s"), *Names);
+	}
 
 	Super::BeginPlay();
 
@@ -388,6 +399,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Reverse"], ETriggerEvent::Started, this, &AAircraftPawn::OnReverseToggle);
 	Input->BindAction(Actions["Autopilot"], ETriggerEvent::Started, this, &AAircraftPawn::OnAutopilotToggle);
 	Input->BindAction(Actions["ApproachMode"], ETriggerEvent::Started, this, &AAircraftPawn::OnApproachToggle);
+	Input->BindAction(Actions["Lnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnLnavToggle);
 	Axis("ApHeading", &AAircraftPawn::OnApHeading);
 	Axis("ApAltitude", &AAircraftPawn::OnApAltitude);
 	Axis("ApSpeed", &AAircraftPawn::OnApSpeed);
@@ -439,6 +451,7 @@ void AAircraftPawn::BuildInput()
 	Map(Action("Reverse", EV::Boolean), EKeys::T);
 	Map(Action("Autopilot", EV::Boolean), EKeys::Z);
 	Map(Action("ApproachMode", EV::Boolean), EKeys::X);
+	Map(Action("Lnav", EV::Boolean), EKeys::N);
 	// Autopilot targets while held: heading (comma and full stop), altitude (minus and equals),
 	// speed (semicolon and apostrophe).
 	UInputAction* ApHdg = Action("ApHeading", EV::Axis1D);
@@ -867,7 +880,11 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 		TestHeading = S.LocalEulerAngles.Yaw;
 	}
 	const double YawRate = FMath::RadiansToDegrees(S.EulerRates.Z);
-	Rudder = bTestHandsOff ? 0.0 : FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(S.LocalEulerAngles.Yaw, TestHeading) - 0.3 * YawRate, -1.0, 1.0);
+	if (!AP.bOn)
+	{
+		// The take-off run holds the runway heading; once the autopilot flies, the rudder is its.
+		Rudder = bTestHandsOff ? 0.0 : FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(S.LocalEulerAngles.Yaw, TestHeading) - 0.3 * YawRate, -1.0, 1.0);
+	}
 	if (S.AltitudeAGLFt > 50.0 && S.AltitudeRateFtps > 5.0)
 	{
 		FDM->Commands.GearDown = 0.0;
@@ -883,6 +900,12 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 			AP.SpeedKts = 230;
 			EngageAutopilot();
 			ApTurnTime = TestTime + 60.0;
+			if (!Route.IsEmpty())
+			{
+				// With -Route= the test flies the route instead of the two turns.
+				ApTurnTime = -1;
+				OnLnavToggle();
+			}
 		}
 		if (AP.bOn)
 		{
@@ -897,6 +920,17 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 				UE_LOG(LogAircraft, Display, TEXT("AP t=%.0f hdg %.0f/%.0f alt %.0f/%.0f ft IAS %.0f/%.0f roll %+.0f VS %+.0f"),
 					TestTime, S.LocalEulerAngles.Yaw, AP.HeadingDeg, S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084, AP.AltitudeFt,
 					S.CalibratedAirSpeedKts, AP.SpeedKts, Roll, S.AltitudeRateFtps * 60.0);
+				if (AP.bLnav && Route.IsValidIndex(ActiveWp))
+				{
+					double Brg, LegCrs;
+					const double Dist = GreatCircle(S.Latitude, S.Longitude, Route[ActiveWp].Lat, Route[ActiveWp].Lon, Brg);
+					const double Leg = GreatCircle(LegStartLat, LegStartLon, Route[ActiveWp].Lat, Route[ActiveWp].Lon, LegCrs);
+					double StartBrg;
+					const double FromStart = GreatCircle(LegStartLat, LegStartLon, S.Latitude, S.Longitude, StartBrg);
+					const double Xtk = FromStart * FMath::Sin(FMath::DegreesToRadians(StartBrg - LegCrs));
+					UE_LOG(LogAircraft, Display, TEXT("LNAV t=%.0f to %s %.1f nm, leg %.0f, cross-track %+.0f m, lat %.4f lon %.4f"),
+						TestTime, *Route[ActiveWp].Name, Dist / 1852.0, LegCrs, Xtk, S.Latitude, S.Longitude);
+				}
 			}
 		}
 		LogTest();
@@ -995,6 +1029,155 @@ void AAircraftPawn::OnApproachToggle()
 		OnAutopilotToggle();
 	}
 	UE_LOG(LogAircraft, Display, TEXT("Approach armed: %s"), *Approach.Name);
+}
+
+double AAircraftPawn::GreatCircle(double Lat1, double Lon1, double Lat2, double Lon2, double& BearingDeg)
+{
+	const double P1 = FMath::DegreesToRadians(Lat1), P2 = FMath::DegreesToRadians(Lat2);
+	const double DL = FMath::DegreesToRadians(Lon2 - Lon1);
+	BearingDeg = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(FMath::Sin(DL) * FMath::Cos(P2),
+		FMath::Cos(P1) * FMath::Sin(P2) - FMath::Sin(P1) * FMath::Cos(P2) * FMath::Cos(DL))) + 360.0, 360.0);
+	const double A = FMath::Square(FMath::Sin((P2 - P1) / 2)) + FMath::Cos(P1) * FMath::Cos(P2) * FMath::Square(FMath::Sin(DL / 2));
+	return 2.0 * Geo::EarthRadiusM * FMath::Asin(FMath::Min(1.0, FMath::Sqrt(A)));
+}
+
+TArray<FWaypoint> AAircraftPawn::ParseRoute(const FString& Text)
+{
+	TArray<FWaypoint> Out;
+	TArray<FString> Parts;
+	Text.ParseIntoArray(Parts, TEXT("+"));
+	for (FString Part : Parts)
+	{
+		FWaypoint W;
+		FString Alt;
+		if (Part.Split(TEXT("@"), &Part, &Alt))
+		{
+			W.AltitudeFt = FCString::Atod(*Alt);
+		}
+		FString LatText, LonText;
+		if (Part.Split(TEXT(","), &LatText, &LonText))
+		{
+			W.Lat = FCString::Atod(*LatText);
+			W.Lon = FCString::Atod(*LonText);
+			W.Name = FString::Printf(TEXT("%.2f,%.2f"), W.Lat, W.Lon);
+		}
+		else if (const FAirport* A = FAirportDatabase::Get().Find(Part.ToUpper()))
+		{
+			W.Lat = A->Lat;
+			W.Lon = A->Lon;
+			W.Name = A->Icao;
+		}
+		else
+		{
+			UE_LOG(LogAircraft, Warning, TEXT("Route: no airport called %s, skipped"), *Part);
+			continue;
+		}
+		Out.Add(W);
+	}
+	return Out;
+}
+
+void AAircraftPawn::OnLnavToggle()
+{
+	if (AP.bLnav)
+	{
+		AP.bLnav = false;
+		UE_LOG(LogAircraft, Display, TEXT("LNAV off"));
+		return;
+	}
+	if (Route.IsEmpty())
+	{
+		UE_LOG(LogAircraft, Display, TEXT("No route for LNAV (start with -Route=)"));
+		return;
+	}
+	if (!AP.bOn)
+	{
+		OnAutopilotToggle();
+		if (!AP.bOn)
+		{
+			return;
+		}
+	}
+	// The first leg runs from here, to the first waypoint that isn't almost overhead.
+	const FAircraftState& S = FDM->AircraftState;
+	LegStartLat = S.Latitude;
+	LegStartLon = S.Longitude;
+	double Brg;
+	ActiveWp = 0;
+	while (ActiveWp < Route.Num() - 1 && GreatCircle(S.Latitude, S.Longitude, Route[ActiveWp].Lat, Route[ActiveWp].Lon, Brg) < 3000.0)
+	{
+		++ActiveWp;
+	}
+	AP.bLnav = true;
+	AP.bApproach = false;
+	if (Route[ActiveWp].AltitudeFt >= 0)
+	{
+		AP.AltitudeFt = Route[ActiveWp].AltitudeFt;
+	}
+	UE_LOG(LogAircraft, Display, TEXT("LNAV on: direct %s"), *Route[ActiveWp].Name);
+}
+
+void AAircraftPawn::UpdateLnav()
+{
+	if (!Route.IsValidIndex(ActiveWp))
+	{
+		AP.bLnav = false;
+		return;
+	}
+	const FAircraftState& S = FDM->AircraftState;
+	const FWaypoint& To = Route[ActiveWp];
+	double LegCrs, StartBrg, ToBrg;
+	GreatCircle(LegStartLat, LegStartLon, To.Lat, To.Lon, LegCrs);
+	const double FromStart = GreatCircle(LegStartLat, LegStartLon, S.Latitude, S.Longitude, StartBrg);
+	const double ToGo = GreatCircle(S.Latitude, S.Longitude, To.Lat, To.Lon, ToBrg);
+	// The course along the great circle changes as it goes, so steer by the bearing the leg has
+	// here: the course from the start bent by how far along it the aircraft is.
+	double HereCrs;
+	GreatCircle(S.Latitude, S.Longitude, To.Lat, To.Lon, HereCrs);
+	const double Xtk = FromStart * FMath::Sin(FMath::DegreesToRadians(StartBrg - LegCrs));   // + right of the leg
+	const double LocalCrs = FMath::Fmod(HereCrs + FMath::RadiansToDegrees(FMath::Atan2(Xtk, FMath::Max(ToGo, 1.0))) + 360.0, 360.0);
+	// L1 guidance (Park, Deyst and How): steer for the point on the leg L1 metres away, which also
+	// flies a smooth arc onto each new leg. The heading hold banks 1.2 degrees per degree of error,
+	// and with that gain L1 = 4 V^2 / (1.2 g) damps the approach to the leg critically.
+	const double Gs = FMath::Max(S.GroundSpeedKts * 0.514444, 50.0);
+	const double L1 = FMath::Max(1500.0, 4.0 * Gs * Gs / (1.2 * 9.81));
+	const double Ahead = FMath::Sqrt(FMath::Max(L1 * L1 - Xtk * Xtk, 0.0));
+	const double Intercept = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Xtk, Ahead)), -60.0, 60.0);
+	const double TrackCmd = LocalCrs - Intercept;
+	// Fly a track, not a heading: take off the drift the wind gives.
+	const FVector& V = S.VelocityNEDfps;
+	const double Heading = S.LocalEulerAngles.Yaw;
+	const double Drift = V.Size2D() > 30.0 ? FMath::FindDeltaAngleDegrees(Heading, FMath::RadiansToDegrees(FMath::Atan2(V.Y, V.X))) : 0.0;
+	AP.HeadingDeg = FMath::Fmod(TrackCmd - Drift + 720.0, 360.0);
+
+	// Turn before the waypoint by the distance a 25 degree bank needs to roll out on the next leg.
+	const double Radius = Gs * Gs / (9.81 * FMath::Tan(FMath::DegreesToRadians(25.0)));
+	double Lead = 500.0;
+	if (Route.IsValidIndex(ActiveWp + 1))
+	{
+		double NextCrs;
+		GreatCircle(To.Lat, To.Lon, Route[ActiveWp + 1].Lat, Route[ActiveWp + 1].Lon, NextCrs);
+		const double Turn = FMath::Abs(FMath::FindDeltaAngleDegrees(LegCrs, NextCrs));
+		Lead = FMath::Max(Lead, 1.4 * Radius * FMath::Tan(FMath::DegreesToRadians(FMath::Min(Turn, 150.0) / 2.0)));
+	}
+	if (ToGo < Lead)
+	{
+		LegStartLat = To.Lat;
+		LegStartLon = To.Lon;
+		++ActiveWp;
+		if (!Route.IsValidIndex(ActiveWp))
+		{
+			AP.bLnav = false;
+			AP.HeadingDeg = FMath::RoundToDouble(FMath::Fmod(Heading + 360.0, 360.0));
+			UE_LOG(LogAircraft, Display, TEXT("LNAV: passed %s, the end of the route; holding heading %.0f"), *To.Name, AP.HeadingDeg);
+			return;
+		}
+		if (Route[ActiveWp].AltitudeFt >= 0)
+		{
+			AP.AltitudeFt = Route[ActiveWp].AltitudeFt;
+		}
+		UE_LOG(LogAircraft, Display, TEXT("LNAV: passed %s, now to %s"), *To.Name, *Route[ActiveWp].Name);
+	}
 }
 
 void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
@@ -1096,10 +1279,18 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 	}
 	else
 	{
+		if (AP.bLnav)
+		{
+			UpdateLnav();
+		}
 		RollCmd = FMath::Clamp(1.2 * FMath::FindDeltaAngleDegrees(Heading, AP.HeadingDeg), -25.0, 25.0);
 	}
 	Aileron = FMath::Clamp(0.05 * (RollCmd - Roll) - 0.1 * RollRate, -1.0, 1.0);
-	Rudder = FMath::Clamp(-0.1 * YawRate, -1.0, 1.0);
+	// Yaw damper: damp the yaw rate beyond what a coordinated turn at this bank needs, so it
+	// doesn't hold the nose straight and slow every turn down. On the approach the bank mostly
+	// holds a wing low against the drift rather than turning, so there it damps all yaw.
+	const double TurnRate = bApp ? 0.0 : FMath::RadiansToDegrees(9.81 * FMath::Tan(FMath::DegreesToRadians(Roll)) / FMath::Max(S.TotalVelocityKts * 0.514444, 30.0));
+	Rudder = FMath::Clamp(-0.1 * (YawRate - TurnRate), -1.0, 1.0);
 	if (bApp && AP.bGlideslope && P.Height < 30.0)
 	{
 		// Decrab: in a crosswind the aircraft flies the final crabbed into the wind; the rudder

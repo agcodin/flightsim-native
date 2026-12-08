@@ -113,6 +113,13 @@ void AFlightSimGameMode::ShowMenu()
 		.OnFly(TDelegate<void(const FFlightSetup&)>::CreateUObject(this, &AFlightSimGameMode::Fly));
 	Menu = Widget;
 	Viewport->AddViewportWidgetContent(Menu.ToSharedRef(), 100);
+	// The player has usually logged in before StartPlay shows the menu, so the cursor and the
+	// focus are handed over here as well as in HandleStartingNewPlayer.
+	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+	{
+		PC->SetShowMouseCursor(true);
+		PC->SetInputMode(FInputModeUIOnly().SetWidgetToFocus(Menu).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+	}
 	UGameplayStatics::SetGamePaused(this, true);
 	UE_LOG(LogFlightSimWorld, Log, TEXT("Start menu shown"));
 	// -MenuAutoFly presses Fly after 3 s, and the menu is captured to Menu.png first, for testing.

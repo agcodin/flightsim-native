@@ -1,4 +1,5 @@
 #include "AircraftPawn.h"
+#include "FlightSound.h"
 
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
@@ -215,6 +216,18 @@ AAircraftPawn::AAircraftPawn()
 
 void AAircraftPawn::BeginPlay()
 {
+	if (FParse::Param(FCommandLine::Get(), TEXT("SoundTest")))
+	{
+		const FString Path = FPaths::ProjectSavedDir() / TEXT("SoundTest.wav");
+		UE_LOG(LogAircraft, Display, TEXT("SOUNDTEST %s %s"), UFlightSoundComponent::RenderTest(Path) ? TEXT("wrote") : TEXT("failed to write"), *Path);
+	}
+	if (!FParse::Param(FCommandLine::Get(), TEXT("nosound")))
+	{
+		Sound = NewObject<UFlightSoundComponent>(this);
+		Sound->SetupAttachment(RootComponent);
+		Sound->RegisterComponent();
+		Sound->Start();
+	}
 	if (UMaterialInterface* Glow = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_AirportLight.M_AirportLight")))
 	{
 		// Linear colours: aviation red, green and white, the strobes a bluer white.
@@ -675,6 +688,7 @@ double AAircraftPawn::ReadProperty(const TCHAR* Name)
 void AAircraftPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateSound(DeltaSeconds);
 	if (DeltaSeconds <= 0.0f)
 	{
 		return;   // paused: JSBSim isn't stepping either
@@ -1110,6 +1124,40 @@ TArray<FWaypoint> AAircraftPawn::ParseRoute(const FString& Text)
 	return Out;
 }
 
+void AAircraftPawn::UpdateSound(float DeltaSeconds)
+{
+	if (!Sound)
+	{
+		return;
+	}
+	const FAircraftState& S = FDM->AircraftState;
+	FFlightSoundState Out;
+	for (int32 E = 0; E < 2 && E < FDM->EngineStates.Num(); ++E)
+	{
+		Out.N1[E] = float(FDM->EngineStates[E].N1);
+	}
+	Out.Reverse = bReverse ? 1.0f : 0.0f;
+	Out.IasKts = float(S.CalibratedAirSpeedKts);
+	Out.GroundSpeedKts = float(S.GroundSpeedKts);
+	Out.bOnGround = IsOnGround();
+	// The gear takes about 10 s and the flaps move a degree or two a second.
+	const double Gear = FDM->Gears.Num() ? FDM->Gears[0].NormalizedPosition : 1.0;
+	const double Flap = S.FlapPosition;
+	if (DeltaSeconds > 0.0f && LastGearPos >= 0.0)
+	{
+		Out.GearMoving = float(FMath::Clamp(FMath::Abs(Gear - LastGearPos) / DeltaSeconds / 0.08, 0.0, 1.0));
+		Out.FlapsMoving = float(FMath::Clamp(FMath::Abs(Flap - LastFlapDeg) / DeltaSeconds / 1.0, 0.0, 1.0));
+	}
+	if (DeltaSeconds > 0.0f)
+	{
+		LastGearPos = Gear;
+		LastFlapDeg = Flap;
+	}
+	static float Volume = [] { float V = 1.0f; FParse::Value(FCommandLine::Get(), TEXT("Volume="), V); return FMath::Clamp(V, 0.0f, 2.0f); }();
+	Out.Volume = DeltaSeconds > 0.0f ? Volume : 0.0f;
+	Sound->Update(Out);
+}
+
 void AAircraftPawn::UpdateFlightLog(float DeltaSeconds)
 {
 	const FAircraftState& S = FDM->AircraftState;
@@ -1122,6 +1170,10 @@ void AAircraftPawn::UpdateFlightLog(float DeltaSeconds)
 	{
 		LogStateTime += DeltaSeconds;
 		return;
+	}
+	if (bMainsOn && Sound)
+	{
+		Sound->Thump(float(SinkBefore));
 	}
 	const bool bLongEnough = LogStateTime > 5.0;
 	LogStateTime = 0;

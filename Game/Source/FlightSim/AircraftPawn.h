@@ -241,6 +241,11 @@ private:
 	 */
 	void UpdateFlightLog(float DeltaSeconds);
 	FLanding LastLanding;
+	/** The engines, wind, wheels and motors; none with -nosound. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UFlightSoundComponent> Sound;
+	void UpdateSound(float DeltaSeconds);
+	double LastGearPos = -1, LastFlapDeg = -1;
 	int32 AtisRequests = 0;
 	int32 MapRange = 0;
 	bool bShowHelp = false;

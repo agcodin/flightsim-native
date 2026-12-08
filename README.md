@@ -485,6 +485,22 @@ version named a pin that doesn't exist, which left the colour unconnected, and t
 wound the wrong way, so before this the generated runways were invisible and only the photo's
 own paint showed. Rendered checks now look for the dark asphalt to tell the two apart.
 
+## Sound
+
+`UFlightSoundComponent` (`Game/Source/FlightSim/FlightSound.*`) makes the aircraft's sound from
+oscillators and filtered noise, with no recordings. Each engine has a fan tone at its blade-passing
+frequency (22 blades on the GE90, so about 190 Hz at idle and 860 Hz at full thrust) and a
+compressor whine. Above 85% N1 it adds the buzz-saw tones of the fan tips, and its roar opens up
+with thrust and gets louder with the reversers out. The left engine sits a little to the left. Wind
+noise rises with airspeed, the wheels rumble on the runway with the odd bump, the gear and flap
+motors hum while they move, and touchdown gives a thump that is stronger the harder the landing.
+Pausing mutes it. `-Volume=0.5` sets the level (0 to 2), and `-nosound` turns it off.
+
+`-SoundTest` renders 19 s of it (idle, take-off roll, climb with the gear coming up, cruise, the
+approach with the gear going down, and a 400 fpm touchdown with reversers) to
+`Game/Saved/SoundTest.wav` without needing an audio device. In that file the fan tone stands 20 to
+45 times above the frequencies next to it, and the touchdown thump shows at 52 Hz.
+
 ## AI traffic
 
 `ATrafficActor` (`Game/Source/FlightSim/Traffic.*`) runs AI 777s at the departure airport. They

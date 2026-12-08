@@ -71,7 +71,8 @@ order they should be built in, since later items lean on earlier ones.
 - Warnings such as stall warning, overspeed, GPWS callouts ("five hundred", "retard"), and the
   master caution (warnings, spoken radio altitude callouts and "retard" done on 2026-12-07;
   terrain warnings and the master caution are still to add).
-- Sound for the engines, wind, gear, flaps, touchdown and cockpit callouts.
+- Sound for the engines, wind, gear, flaps, touchdown and cockpit callouts (done on 2026-12-07,
+  synthesized rather than recorded; the APU, switches and cabin chimes are still to add).
 
 ## Weather and the world
 

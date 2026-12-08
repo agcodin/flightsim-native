@@ -76,6 +76,10 @@ private:
 	int32 AtisSeen = 0;
 
 public:
+	/** The radio log for the ATC panel: the last Max transmissions heard, oldest first, as "STATION: text". */
+	TArray<FString> GetRadioLog(int32 Max) const;
+	/** What C asks for next ("ready for departure"), or empty. */
+	const FString& GetNextRequest() const { return NextRequest; }
 	/** Speaks the text in the background with /usr/bin/say (macOS only; silent when unattended or with -nosound). */
 	static void Say(const FString& Words, const TCHAR* Voice = nullptr);
 	/** Starts speaking and returns the process, invalid when there's no sound. */

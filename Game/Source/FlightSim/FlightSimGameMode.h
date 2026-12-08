@@ -51,6 +51,8 @@ public:
 	virtual void StartPlay() override;
 	/** F10: back to the start menu, with the settings of this flight filled in. */
 	void ReturnToMenu();
+	/** Starts again with this setup: the command line takes its flags and the level reloads. */
+	void Fly(const struct FFlightSetup& Setup);
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 protected:
@@ -66,8 +68,10 @@ private:
 	TSharedPtr<FOpenTerrainServer> Terrain;
 	/** The start menu, shown when the game starts without setup flags, or with -ShowMenu. */
 	void ShowMenu();
-	void Fly(const struct FFlightSetup& Setup);
 	TSharedPtr<class SWidget> Menu;
+	/** The in-flight panels down the left edge (not with -NoPanels). */
+	void ShowPanels();
+	TSharedPtr<class SFlightPanels> Panels;
 	FTSTicker::FDelegateHandle MenuTicker;
 	TMap<FString, TObjectPtr<AAirportActor>> Airports;
 	TSet<FString> Resolving;

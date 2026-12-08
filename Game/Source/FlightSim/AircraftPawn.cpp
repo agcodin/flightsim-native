@@ -275,7 +275,9 @@ void AAircraftPawn::BeginPlay()
 		SimRate = FMath::Clamp(SimRate, 0.25, 8.0);
 		ApplySimRate();
 	}
-	FString RouteText;
+	FParse::Value(FCommandLine::Get(), TEXT("Volume="), Volume);
+	bBigMap = FParse::Param(FCommandLine::Get(), TEXT("BigMap"));
+	Volume = FMath::Clamp(Volume, 0.0f, 2.0f);
 	if (FParse::Value(FCommandLine::Get(), TEXT("Route="), RouteText, /*bShouldStopOnSeparator=*/false))
 	{
 		Route = ParseRoute(RouteText);
@@ -409,6 +411,11 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Axis("Pitch", &AAircraftPawn::OnPitch);
 	Axis("Roll", &AAircraftPawn::OnRoll);
 	Axis("Yaw", &AAircraftPawn::OnYaw);
+	Axis("PitchStick", &AAircraftPawn::OnPitchStick);
+	Axis("RollStick", &AAircraftPawn::OnRollStick);
+	Axis("YawStick", &AAircraftPawn::OnYawStick);
+	Input->BindAction(Actions["Centre"], ETriggerEvent::Started, this, &AAircraftPawn::OnCentre);
+	Input->BindAction(Actions["Autobrake"], ETriggerEvent::Started, this, &AAircraftPawn::OnAutobrake);
 	Axis("Throttle", &AAircraftPawn::OnThrottle);
 	Axis("Brakes", &AAircraftPawn::OnBrakes);
 	Input->BindAction(Actions["Look"], ETriggerEvent::Triggered, this, &AAircraftPawn::OnLook);
@@ -464,13 +471,18 @@ void AAircraftPawn::BuildInput()
 	// Pitch: positive pulls the nose up (S, down arrow, stick back).
 	UInputAction* Pitch = Action("Pitch", EV::Axis1D);
 	Map(Pitch, EKeys::S); Map(Pitch, EKeys::Down); Map(Pitch, EKeys::W, true); Map(Pitch, EKeys::Up, true);
-	Map(Pitch, EKeys::Gamepad_LeftY, true);
+	// The sticks are their own actions: they set the controls directly, where the keys move them.
+	Map(Action("PitchStick", EV::Axis1D), EKeys::Gamepad_LeftY, true);
 	UInputAction* Roll = Action("Roll", EV::Axis1D);
 	Map(Roll, EKeys::D); Map(Roll, EKeys::Right); Map(Roll, EKeys::A, true); Map(Roll, EKeys::Left, true);
-	Map(Roll, EKeys::Gamepad_LeftX);
+	Map(Action("RollStick", EV::Axis1D), EKeys::Gamepad_LeftX);
 	UInputAction* Yaw = Action("Yaw", EV::Axis1D);
 	Map(Yaw, EKeys::E); Map(Yaw, EKeys::Q, true);
-	Map(Yaw, EKeys::Gamepad_RightShoulder); Map(Yaw, EKeys::Gamepad_LeftShoulder, true);
+	UInputAction* YawStick = Action("YawStick", EV::Axis1D);
+	Map(YawStick, EKeys::Gamepad_RightShoulder); Map(YawStick, EKeys::Gamepad_LeftShoulder, true);
+	UInputAction* Centre = Action("Centre", EV::Boolean);
+	Map(Centre, EKeys::Five); Map(Centre, EKeys::NumPadFive);
+	Map(Action("Autobrake", EV::Boolean), EKeys::Y);
 	UInputAction* Thr = Action("Throttle", EV::Axis1D);
 	Map(Thr, EKeys::R); Map(Thr, EKeys::PageUp); Map(Thr, EKeys::F, true); Map(Thr, EKeys::PageDown, true);
 	Map(Thr, EKeys::Gamepad_RightTriggerAxis); Map(Thr, EKeys::Gamepad_LeftTriggerAxis, true);
@@ -577,7 +589,115 @@ void AAircraftPawn::OnReverseToggle()
 	}
 }
 
-void AAircraftPawn::OnSpeedbrakeToggle() { FDM->Commands.SpeedBrake = FDM->Commands.SpeedBrake > 0.5 ? 0.0 : 1.0; }
+void AAircraftPawn::OnSpeedbrakeToggle()
+{
+	// Moving the lever by hand takes it over from the ground spoilers' automatic stowing.
+	FDM->Commands.SpeedBrake = FDM->Commands.SpeedBrake > 0.5 ? 0.0 : 1.0;
+	bSpoilersDeployed = false;
+}
+
+const TCHAR* AAircraftPawn::AutobrakeName(int32 Level)
+{
+	static const TCHAR* Names[] = { TEXT("OFF"), TEXT("1"), TEXT("2"), TEXT("3"), TEXT("4"), TEXT("MAX") };
+	return Names[FMath::Clamp(Level, 0, 5)];
+}
+
+void AAircraftPawn::CentreControls()
+{
+	Elevator = Aileron = Rudder = 0;
+}
+
+void AAircraftPawn::SetVolume(float V)
+{
+	Volume = FMath::Clamp(V, 0.0f, 2.0f);
+}
+
+void AAircraftPawn::NudgeAutopilot(double HeadingDeg, double AltitudeFt, double SpeedKts)
+{
+	AP.HeadingDeg = FMath::Fmod(AP.HeadingDeg + HeadingDeg + 360.0, 360.0);
+	AP.AltitudeFt = FMath::Clamp(AP.AltitudeFt + AltitudeFt, 0.0, 43000.0);
+	AP.SpeedKts = FMath::Clamp(AP.SpeedKts + SpeedKts, 120.0, 340.0);
+}
+
+void AAircraftPawn::SetRouteText(const FString& Text)
+{
+	RouteText = Text.TrimStartAndEnd();
+	Route = ParseRoute(RouteText);
+	ActiveWp = 0;
+	AP.bLnav = AP.bVnav = false;
+	UE_LOG(LogAircraft, Display, TEXT("Route set from the panel: %s (%d waypoints)"), *RouteText, Route.Num());
+}
+
+void AAircraftPawn::UpdateAutobrake(float DeltaSeconds)
+{
+	// Like the 777's: the autobrake (OFF, 1 to 4, MAX) and the armed speedbrake act when the main
+	// gear has been on the ground for 0.3 s after a flight with the thrust levers at idle. The
+	// autobrake holds a deceleration of 4, 5, 6 or 7.5 ft/s^2 (MAX brakes fully), stays on to a
+	// stop and holds the aircraft there, and lets go when the brakes are pressed or the thrust
+	// levers come forward. The spoilers stow below 20 kt or when the thrust levers come forward.
+	const FAircraftState& S = FDM->AircraftState;
+	const bool bMainsOn = FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel && G.IsBogey && !G.Name.Contains(TEXT("NOSE")); });
+	const double Gs = S.GroundSpeedKts;
+	if (LastGroundSpeed >= 0 && DeltaSeconds > 0)
+	{
+		const double Decel = (LastGroundSpeed - Gs) * 1.68781 / DeltaSeconds;   // ft/s^2
+		DecelFiltered += (Decel - DecelFiltered) * FMath::Min(1.0, DeltaSeconds / 0.3);
+	}
+	LastGroundSpeed = Gs;
+	// Armed once flying above 30 ft; acts after 0.3 s on the main gear (a bounce above 30 ft arms it again).
+	if (!bMainsOn)
+	{
+		MainsOnTime = 0;
+		bLandingArmed |= S.AltitudeAGLFt > 30.0;
+	}
+	else
+	{
+		MainsOnTime += DeltaSeconds;
+	}
+	const bool bIdle = Throttle <= 0.05 || bReverse;
+	if (bLandingArmed && MainsOnTime > 0.3)
+	{
+		bLandingArmed = false;
+		if (bIdle && Gs > 40.0 && Autobrake > 0)
+		{
+			bAutobrakeActive = true;
+			AutobrakeHold = 0.3;
+			UE_LOG(LogAircraft, Display, TEXT("Autobrake %s on at %.0f kt"), AutobrakeName(Autobrake), Gs);
+		}
+		if (bIdle && Gs > 40.0 && bSpeedbrakeArmed)
+		{
+			FDM->Commands.SpeedBrake = 1.0;
+			bSpoilersDeployed = true;
+			UE_LOG(LogAircraft, Display, TEXT("Ground spoilers up at %.0f kt"), Gs);
+		}
+	}
+	if (bSpoilersDeployed && (Gs < 20.0 || (!bReverse && Throttle > 0.3)))
+	{
+		FDM->Commands.SpeedBrake = 0.0;
+		bSpoilersDeployed = false;
+	}
+	if (!bAutobrakeActive)
+	{
+		return;
+	}
+	// The bogies rock as they settle, so only a climb above 30 ft (as for arming) counts as airborne.
+	const TCHAR* Why = bBrakesHeld ? TEXT("brakes pressed") : (!bReverse && Throttle > 0.1) ? TEXT("thrust levers forward")
+		: S.AltitudeAGLFt > 30.0 ? TEXT("airborne") : Autobrake == 0 ? TEXT("set to OFF") : nullptr;
+	if (Why)
+	{
+		bAutobrakeActive = false;
+		UE_LOG(LogAircraft, Display, TEXT("Autobrake off at %.0f kt: %s"), Gs, Why);
+		return;
+	}
+	static const double Target[] = { 0, 4.0, 5.0, 6.0, 7.5, 100.0 };
+	if (Autobrake == 5 || Gs < 3.0)
+	{
+		AutobrakeHold = 1.0;   // MAX, or stopped: hold it
+		return;
+	}
+	const double Err = Target[Autobrake] - DecelFiltered;
+	AutobrakeHold = FMath::Clamp(AutobrakeHold + 0.04 * Err * DeltaSeconds, 0.0, 1.0);
+}
 void AAircraftPawn::OnParkingBrakeToggle() { FDM->Commands.ParkingBrake = FDM->Commands.ParkingBrake > 0.5 ? 0.0 : 1.0; }
 
 void AAircraftPawn::OnPushbackToggle()
@@ -718,7 +838,7 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	if (!bFlightTest)
 	{
 		// The stick or the thrust keys take over from the autopilot and autothrottle.
-		if (AP.bOn && (FMath::Abs(PitchInput) > 0.1f || FMath::Abs(RollInput) > 0.1f))
+		if (AP.bOn && (FMath::Abs(PitchInput) > 0.1f || FMath::Abs(RollInput) > 0.1f || FMath::Abs(StickPitch) > 0.3f || FMath::Abs(StickRoll) > 0.3f))
 		{
 			AP.bOn = false;
 			UE_LOG(LogAircraft, Display, TEXT("Autopilot disconnected by the stick"));
@@ -727,13 +847,19 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 		{
 			AP.bAutoThrottle = false;
 		}
-		// Keys give -1, 0 or 1; slew toward them so the surfaces move like a held stick, not a switch.
+		// The keys move the controls while held, and the controls stay where they are left, like
+		// a yoke that holds its position; 5 centres them. Full travel takes about 2 s on the
+		// elevator and 1.3 s on the ailerons and rudder. A stick sets them directly.
 		if (!AP.bOn)
 		{
-			Elevator = FMath::FInterpConstantTo(Elevator, -PitchInput, DeltaSeconds, 1.5);
-			Aileron = FMath::FInterpConstantTo(Aileron, RollInput, DeltaSeconds, 2.0);
-			Rudder = FMath::FInterpConstantTo(Rudder, YawInput, DeltaSeconds, 1.5);
+			Elevator = FMath::Clamp(Elevator - PitchInput * 0.5 * DeltaSeconds, -1.0, 1.0);
+			Aileron = FMath::Clamp(Aileron + RollInput * 0.75 * DeltaSeconds, -1.0, 1.0);
+			Rudder = FMath::Clamp(Rudder + YawInput * 0.75 * DeltaSeconds, -1.0, 1.0);
+			if (bStickPitch) { Elevator = -StickPitch; }
+			if (bStickRoll) { Aileron = StickRoll; }
+			if (bStickYaw) { Rudder = StickYaw; }
 		}
+		bStickPitch = bStickRoll = bStickYaw = false;
 		if (!AP.bAutoThrottle)
 		{
 			Throttle = FMath::Clamp(Throttle + ThrottleInput * 0.4 * DeltaSeconds, 0.0, 1.0);
@@ -754,7 +880,8 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	const double MaxSteerDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(31.2 * 0.08 * 9.81, Speed * Speed)), 7.0, 70.0);
 	C.Steer = Rudder * MaxSteerDeg / 70.0;
 	C.Flap = FlapDetentsDeg[FlapDetent] / FlapDetentsDeg.Last();
-	const double Brake = bBrakesHeld ? 1.0 : 0.0;
+	UpdateAutobrake(DeltaSeconds);
+	const double Brake = bBrakesHeld ? 1.0 : (bAutobrakeActive ? AutobrakeHold : 0.0);
 	C.LeftBrake = C.RightBrake = C.CenterBrake = Brake;
 	for (FEngineCommand& E : FDM->EngineCommands)
 	{
@@ -963,6 +1090,43 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 					OnVnavToggle();
 				}
 			}
+		}
+		if (AP.bOn && FParse::Param(FCommandLine::Get(), TEXT("FlightTestDecel")))
+		{
+			// Deceleration: level at 5,000 ft and 250 kt on the runway heading, then idle with the
+			// altitude held, logging the speed every 5 s (with -DecelSpeedbrake, -DecelGear, -DecelFlaps=).
+			AP.HeadingDeg = TestHeading;
+			FlapDetent = 0;
+			const double Alt = S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084;
+			if (DecelStart < 0)
+			{
+				AP.SpeedKts = 250;
+				DecelSteady = FMath::Abs(Alt - 5000.0) < 60.0 && FMath::Abs(S.CalibratedAirSpeedKts - 250.0) < 3.0 ? DecelSteady + DeltaSeconds : 0.0;
+				if (DecelSteady > 15.0)
+				{
+					DecelStart = TestTime;
+					DecelIas = S.CalibratedAirSpeedKts;
+					AP.SpeedKts = 120;   // the autothrottle goes to idle and stays there
+					UE_LOG(LogAircraft, Display, TEXT("DECEL start at %.0f kt, %.0f ft"), DecelIas, Alt);
+				}
+			}
+			else
+			{
+				int32 Flaps = 0;
+				FParse::Value(FCommandLine::Get(), TEXT("DecelFlaps="), Flaps);
+				FlapDetent = FMath::Clamp(Flaps, 0, FlapDetentsDeg.Num() - 1);
+				FDM->Commands.SpeedBrake = FParse::Param(FCommandLine::Get(), TEXT("DecelSpeedbrake")) ? 1.0 : 0.0;
+				FDM->Commands.GearDown = FParse::Param(FCommandLine::Get(), TEXT("DecelGear")) ? 1.0 : 0.0;
+				if (TestTime >= NextLog)
+				{
+					const double T = TestTime - DecelStart;
+					UE_LOG(LogAircraft, Display, TEXT("DECEL t=%3.0f IAS %5.1f (%.2f kt/s average) alt %.0f VS %+.0f thr %.2f N1 %.1f weight %.0f lb"),
+						T, S.CalibratedAirSpeedKts, T > 0 ? (DecelIas - S.CalibratedAirSpeedKts) / T : 0.0, Alt, S.AltitudeRateFtps * 60.0, Throttle,
+						FDM->EngineStates.Num() ? FDM->EngineStates[0].N1 : 0.0, ReadProperty(TEXT("inertia/weight-lbs")));
+				}
+			}
+			LogTest();
+			return;
 		}
 		if (AP.bOn)
 		{
@@ -1184,7 +1348,6 @@ void AAircraftPawn::UpdateSound(float DeltaSeconds)
 		LastGearPos = Gear;
 		LastFlapDeg = Flap;
 	}
-	static float Volume = [] { float V = 1.0f; FParse::Value(FCommandLine::Get(), TEXT("Volume="), V); return FMath::Clamp(V, 0.0f, 2.0f); }();
 	Out.Volume = DeltaSeconds > 0.0f ? Volume : 0.0f;
 	Sound->Update(Out);
 }
@@ -1639,12 +1802,26 @@ void AAircraftPawn::UpdateLandingTest(float DeltaSeconds)
 	if (!bTouchedDown && AP.bRollout)
 	{
 		bTouchedDown = true;
+		bHandLand = FParse::Param(FCommandLine::Get(), TEXT("FlightTestHandLand"));
 		TouchdownAlong = P.Along;
 		UE_LOG(LogAircraft, Display, TEXT("TOUCHDOWN t=%.1f %.0f m past the threshold, sink %.0f fpm, IAS %.0f kt, %.1f m off the centreline, pitch %.1f, roll %.1f, crab %.1f, drift %.1f m/s"),
 			TestTime, P.Along, -S.AltitudeRateFtps * 60.0, S.CalibratedAirSpeedKts, P.Cross, S.LocalEulerAngles.Pitch, S.LocalEulerAngles.Roll,
 			FMath::FindDeltaAngleDegrees(Approach.HeadingDeg, S.LocalEulerAngles.Yaw), CrossRate);
 	}
-	if (bTouchedDown && bNoseDown)
+	if (bTouchedDown && bHandLand)
+	{
+		// -FlightTestHandLand: the autopilot lets go at touchdown, as after a hand-flown landing,
+		// and only the autobrake and the ground spoilers stop it; the test just keeps it straight.
+		if (AP.bOn)
+		{
+			AP = FAutopilot{ false, false, false, false, false, false, AP.HeadingDeg, AP.AltitudeFt, AP.SpeedKts };
+		}
+		Throttle = 0;
+		bBrakesHeld = false;
+		Rudder = FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(S.LocalEulerAngles.Yaw, Approach.HeadingDeg) - 0.3 * FMath::RadiansToDegrees(S.EulerRates.Z), -1.0, 1.0);
+		Elevator = Aileron = 0;
+	}
+	else if (bTouchedDown && bNoseDown)
 	{
 		if (!bReverse && S.GroundSpeedKts > 60.0)
 		{

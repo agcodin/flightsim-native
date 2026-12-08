@@ -45,7 +45,7 @@ void AFlightSimHUD::DrawHUD()
 		FBox2D(FVector2D(Att.Max.X + 12 * S, Att.Min.Y), FVector2D(Att.Max.X + 112 * S, Att.Max.Y)));
 	DrawHeadingTape(FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0),
 		FBox2D(FVector2D(Att.Min.X, Att.Max.Y + 42 * S), FVector2D(Att.Max.X, Att.Max.Y + 88 * S)));
-	DrawEnginePanel(Plane, FVector2D(Canvas->ClipX - 330 * S, Canvas->ClipY - 330 * S));
+	DrawEnginePanel(Plane, FVector2D(Canvas->ClipX - 330 * S, Canvas->ClipY - 370 * S));
 	DrawIls(Plane, Att);
 	double WindFrom, WindKts;
 	Plane->GetWind(WindFrom, WindKts);
@@ -110,9 +110,9 @@ void AFlightSimHUD::DrawHUD()
 			{ TEXT("V"), TEXT("chase / nose camera") }, { TEXT("Z"), TEXT("autopilot") }, { TEXT("X"), TEXT("ILS approach and autoland") },
 			{ TEXT("N / J"), TEXT("LNAV / VNAV (fly the -Route=)") }, { TEXT("C"), TEXT("call ATC with the next request") }, { TEXT(", .  - =  ; '"), TEXT("autopilot heading, altitude, speed") },
 			{ TEXT("M / O"), TEXT("map on / map range") }, { TEXT("K"), TEXT("taxi route to the runway") }, { TEXT("I"), TEXT("ATIS") },
-			{ TEXT("Space / Tab"), TEXT("pause / sim rate") }, { TEXT("F10"), TEXT("start menu") }, { TEXT("H"), TEXT("this list") } };
+			{ TEXT("Space / Tab"), TEXT("pause / sim rate") }, { TEXT("5"), TEXT("centre the controls") }, { TEXT("Y"), TEXT("autobrake setting") }, { TEXT("F10"), TEXT("start menu") }, { TEXT("H"), TEXT("this list") } };
 		const double LineH = 19 * S;
-		const FBox2D Box(FVector2D(24 * S, 24 * S), FVector2D(360 * S, 24 * S + LineH * (UE_ARRAY_COUNT(Keys) + 1) + 8 * S));
+		const FBox2D Box(FVector2D(96 * S, 24 * S), FVector2D(452 * S, 24 * S + LineH * (UE_ARRAY_COUNT(Keys) + 1) + 8 * S));
 		Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.85f));
 		double Y = Box.Min.Y + 6 * S;
 		Text(TEXT("KEYS"), Amber, Box.Min.X + 10 * S, Y, GEngine->GetSmallFont());
@@ -126,7 +126,7 @@ void AFlightSimHUD::DrawHUD()
 	}
 	else if (Since < 12.0)
 	{
-		Text(TEXT("H shows the keys"), FLinearColor(1, 1, 1, 0.8f), 24 * S, 24 * S, GEngine->GetSmallFont());
+		Text(TEXT("H shows the keys, and the buttons on the left open the panels"), FLinearColor(1, 1, 1, 0.8f), 96 * S, 24 * S, GEngine->GetSmallFont());
 	}
 	// The landing rate for 15 s after each touchdown, green when gentle, amber when firm, red when hard.
 	const AAircraftPawn::FLanding& Landing = Plane->GetLastLanding();
@@ -691,6 +691,23 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	}
 }
 
+TArray<FString> AFlightSimHUD::GetRadioLog(int32 Max) const
+{
+	TArray<FString> Out;
+	for (const FAtcMessage& M : AtcMessages)
+	{
+		if (M.bSpoken)
+		{
+			Out.Add(M.Station + TEXT(": ") + M.Text);
+		}
+	}
+	if (Out.Num() > Max)
+	{
+		Out.RemoveAt(0, Out.Num() - Max);
+	}
+	return Out;
+}
+
 void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 {
 	const FAircraftState& St = Plane->FDM->AircraftState;
@@ -800,11 +817,14 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
 	const int32 RangeIx = Plane->GetMapRange() > 0 ? Plane->GetMapRange() : bOnGround ? 1 : 3;
 	const double RangeM = Ranges[RangeIx];
 	const bool bGround = RangeM <= 3000.0;
-	const double Size = 440 * S;
-	const FBox2D Box(FVector2D(Canvas->ClipX - Size - 24 * S, 24 * S), FVector2D(Canvas->ClipX - 24 * S, 24 * S + Size));
+	// The big map (from the Map panel) fills most of the screen's height in the middle.
+	const bool bBig = Plane->IsBigMap();
+	const double Size = bBig ? Canvas->ClipY - 200 * S : 440 * S;
+	const FBox2D Box = bBig ? FBox2D(FVector2D(Canvas->ClipX / 2 - Size / 2, 24 * S), FVector2D(Canvas->ClipX / 2 + Size / 2, 24 * S + Size))
+		: FBox2D(FVector2D(Canvas->ClipX - Size - 24 * S, 24 * S), FVector2D(Canvas->ClipX - 24 * S, 24 * S + Size));
 	Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.82f));
 	// The aircraft sits a quarter of the way up, so most of the map is ahead of it.
-	const FVector2D Me(Box.GetCenter().X, Box.Max.Y - Size * 0.25);
+	const FVector2D Me = bBig ? Box.GetCenter() : FVector2D(Box.GetCenter().X, Box.Max.Y - Size * 0.25);
 	const double PxPerM = (Me.Y - Box.Min.Y) / RangeM;
 	const double Lat0 = St.Latitude, Lon0 = St.Longitude;
 	const double CosLat = FMath::Cos(FMath::DegreesToRadians(Lat0));
@@ -1215,7 +1235,7 @@ void AFlightSimHUD::DrawHeadingTape(double Deg, const FBox2D& Box)
 void AFlightSimHUD::DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D& O)
 {
 	const UJSBSimMovementComponent* FDM = Plane->FDM;
-	const FBox2D Box(O, O + FVector2D(300, 310) * S);
+	const FBox2D Box(O, O + FVector2D(300, 350) * S);
 	Frame(Box, Panel);
 	UFont* Small = GEngine->GetSmallFont();
 	UFont* Medium = GEngine->GetMediumFont();
@@ -1229,6 +1249,19 @@ void AFlightSimHUD::DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D&
 		const double F = FMath::Clamp(N1 / 110.0, 0.0, 1.0);
 		DrawRect(N1 > 100.5 ? Amber : Green, X, Top + Hgt * (1 - F), 50 * S, Hgt * F);
 		Text(FString::Printf(TEXT("%.1f"), N1), White, X + 25 * S, Top + Hgt + 6 * S, Medium, true);
+	}
+	// Where the controls sit (they stay where the keys leave them; 5 centres them): a box for the
+	// elevator and ailerons and a bar under it for the rudder.
+	{
+		const FVector2D C(O.X + 150 * S, O.Y + 90 * S);
+		const double R = 26 * S;
+		DrawRect(FLinearColor(1, 1, 1, 0.08f), C.X - R, C.Y - R, 2 * R, 2 * R);
+		DrawLine(C.X - R, C.Y, C.X + R, C.Y, FLinearColor(1, 1, 1, 0.25f), 1.0f);
+		DrawLine(C.X, C.Y - R, C.X, C.Y + R, FLinearColor(1, 1, 1, 0.25f), 1.0f);
+		const FVector2D P(C.X + Plane->GetAileronCmd() * R, C.Y + Plane->GetElevatorCmd() * R);
+		DrawRect(Magenta, P.X - 3 * S, P.Y - 3 * S, 6 * S, 6 * S);
+		DrawRect(FLinearColor(1, 1, 1, 0.08f), C.X - R, C.Y + R + 6 * S, 2 * R, 5 * S);
+		DrawRect(Magenta, C.X + Plane->GetRudderCmd() * R - 2 * S, C.Y + R + 5 * S, 4 * S, 7 * S);
 	}
 	double Y = O.Y + 180 * S;
 	auto Row = [&](const FString& Label, const FString& Value, const FLinearColor& Color)
@@ -1244,7 +1277,11 @@ void AFlightSimHUD::DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D&
 	Row(TEXT("FLAPS"), FString::Printf(TEXT("%.0f  (%.1f)"), Plane->GetFlapLeverDeg(), FlapDeg), bFlapsMoving ? Magenta : Green);
 	const double Gear = FDM->Gears.Num() ? FDM->Gears[0].NormalizedPosition : 1.0;
 	Row(TEXT("GEAR"), Gear > 0.99 ? TEXT("DOWN") : Gear < 0.01 ? TEXT("UP") : TEXT("IN TRANSIT"), Gear > 0.99 ? Green : Gear < 0.01 ? White : Amber);
-	Row(TEXT("SPEEDBRAKE"), FDM->Commands.SpeedBrake > 0.5 ? TEXT("EXTENDED") : TEXT("STOWED"), FDM->Commands.SpeedBrake > 0.5 ? Amber : White);
+	const bool bSb = FDM->Commands.SpeedBrake > 0.5;
+	Row(TEXT("SPEEDBRAKE"), bSb ? TEXT("EXTENDED") : Plane->IsSpeedbrakeArmed() && !Plane->IsOnGroundForHud() ? TEXT("ARMED") : TEXT("STOWED"),
+		bSb ? Amber : Plane->IsSpeedbrakeArmed() && !Plane->IsOnGroundForHud() ? Green : White);
+	Row(TEXT("AUTOBRAKE (Y)"), Plane->IsAutobraking() ? FString(TEXT("BRAKING ")) + AAircraftPawn::AutobrakeName(Plane->GetAutobrake()) : AAircraftPawn::AutobrakeName(Plane->GetAutobrake()),
+		Plane->IsAutobraking() ? Amber : Plane->GetAutobrake() > 0 ? Green : White);
 	Row(TEXT("PARKING BRAKE"), FDM->Commands.ParkingBrake > 0.5 ? TEXT("SET") : TEXT("OFF"), FDM->Commands.ParkingBrake > 0.5 ? Amber : White);
 	if (Plane->IsPushingBack())
 	{

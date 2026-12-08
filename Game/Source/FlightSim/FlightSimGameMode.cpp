@@ -4,6 +4,7 @@
 #include "AirportActor.h"
 #include "Traffic.h"
 #include "StartMenu.h"
+#include "FlightPanels.h"
 #include "Engine/GameViewportClient.h"
 #include "Kismet/GameplayStatics.h"
 #include "Containers/Ticker.h"
@@ -221,6 +222,46 @@ void AFlightSimGameMode::StartPlay()
 	{
 		ShowMenu();
 	}
+	else if (!FParse::Param(Cmd, TEXT("NoPanels")))
+	{
+		ShowPanels();
+	}
+}
+
+void AFlightSimGameMode::ShowPanels()
+{
+	UGameViewportClient* Viewport = GetWorld()->GetGameViewport();
+	if (!Viewport)
+	{
+		return;
+	}
+	Panels = SNew(SFlightPanels)
+		.World(GetWorld())
+		.OnRestart(TDelegate<void(const FFlightSetup&)>::CreateUObject(this, &AFlightSimGameMode::Fly))
+		.OnMenu(FSimpleDelegate::CreateUObject(this, &AFlightSimGameMode::ReturnToMenu));
+	Viewport->AddViewportWidgetContent(Panels.ToSharedRef(), 50);
+	// The cursor stays on screen for the panels; the mouse only steers the camera while the right
+	// button is held, and the keyboard goes to the aircraft.
+	Viewport->SetMouseCaptureMode(EMouseCaptureMode::CaptureDuringRightMouseDown);
+	Viewport->SetHideCursorDuringCapture(true);
+	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+	{
+		PC->SetShowMouseCursor(true);
+		PC->SetInputMode(FInputModeGameAndUI().SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock).SetHideCursorDuringCapture(true));
+	}
+	// -Panel=Nav (ATC, Nav, Autopilot, Aircraft, Location, Map, Options) opens one, for screenshots.
+	FString Open;
+	if (FParse::Value(FCommandLine::Get(), TEXT("Panel="), Open))
+	{
+		static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Options") };
+		for (int32 K = 0; K < UE_ARRAY_COUNT(Names); ++K)
+		{
+			if (Open.Equals(Names[K], ESearchCase::IgnoreCase))
+			{
+				Panels->Toggle(SFlightPanels::EPanel(K));
+			}
+		}
+	}
 }
 
 void AFlightSimGameMode::EndPlay(const EEndPlayReason::Type Reason)
@@ -236,6 +277,14 @@ void AFlightSimGameMode::EndPlay(const EEndPlayReason::Type Reason)
 			Viewport->RemoveViewportWidgetContent(Menu.ToSharedRef());
 		}
 		Menu.Reset();
+	}
+	if (Panels.IsValid())
+	{
+		if (UGameViewportClient* Viewport = GetWorld()->GetGameViewport())
+		{
+			Viewport->RemoveViewportWidgetContent(Panels.ToSharedRef());
+		}
+		Panels.Reset();
 	}
 	GetWorldTimerManager().ClearTimer(AirportTimer);
 	if (Terrain)

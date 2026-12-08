@@ -94,6 +94,8 @@ order they should be built in, since later items lean on earlier ones.
 - Save and load a flight (pause and simulation rate up to 4x were done on 2026-12-07).
 - Replay of the last few minutes from any camera.
 - Joystick, rudder pedal and throttle quadrant setup with custom bindings and curves.
+- In-flight panels for ATC, navigation, the autopilot, the aircraft, location, the map and options
+  (done on 2026-12-08), next a weather panel that changes the weather without reloading.
 - More aircraft, starting with the 737, A320 and C172 that the web sim already has.
 - Multiplayer, where two players can see each other at the same airport.
 - A flight log that records each flight's route, times and landing rate (take-offs and landings

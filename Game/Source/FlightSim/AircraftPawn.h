@@ -91,6 +91,52 @@ public:
 	double GetThrottle() const { return Throttle; }
 	double GetFlapLeverDeg() const { return FlapDetentsDeg[FlapDetent]; }
 	bool AreReversersDeployed() const { return bReverse; }
+	/** Autobrake setting: 0 off, 1 to 4, 5 MAX (Y cycles it), and whether it is braking now. */
+	int32 GetAutobrake() const { return Autobrake; }
+	bool IsAutobraking() const { return bAutobrakeActive; }
+	static const TCHAR* AutobrakeName(int32 Level);
+	/** The speedbrake lever is armed to raise the ground spoilers at touchdown. */
+	bool IsSpeedbrakeArmed() const { return bSpeedbrakeArmed; }
+	/** Where the controls are, -1 to 1: elevator (positive nose down), aileron (right), rudder (right). */
+	double GetElevatorCmd() const { return Elevator; }
+	double GetAileronCmd() const { return Aileron; }
+	double GetRudderCmd() const { return Rudder; }
+	// For the panels: the same as the keys.
+	void CycleAutobrake() { Autobrake = (Autobrake + 1) % 6; }
+	void SetAutobrake(int32 Level) { Autobrake = FMath::Clamp(Level, 0, 5); }
+	void ToggleSpeedbrake() { OnSpeedbrakeToggle(); }
+	void ToggleSpeedbrakeArm() { bSpeedbrakeArmed = !bSpeedbrakeArmed; }
+	void CentreControls();
+	void ToggleAutopilot() { OnAutopilotToggle(); }
+	void ToggleApproach() { OnApproachToggle(); }
+	void ToggleLnav() { OnLnavToggle(); }
+	void ToggleVnav() { OnVnavToggle(); }
+	void CallRadio() { OnRadioCall(); }
+	void RequestAtis() { OnAtis(); }
+	void ToggleMap() { OnMapToggle(); }
+	void CycleMapRange() { OnMapRange(); }
+	void ToggleCamera() { OnCameraToggle(); }
+	void TogglePause() { OnPauseToggle(); }
+	void CycleSimRate() { OnSimRate(); }
+	void ToggleHelp() { OnHelp(); }
+	void PlanTaxiRoute() { OnTaxiRoute(); }
+	void ToggleLandingLights() { OnLandingLightsToggle(); }
+	void ToggleGear() { OnGearToggle(); }
+	void FlapsUp() { OnFlapsUp(); }
+	void FlapsDown() { OnFlapsDown(); }
+	void TogglePushback() { OnPushbackToggle(); }
+	void ToggleParkingBrake() { OnParkingBrakeToggle(); }
+	void SetVolume(float V);
+	float GetVolume() const { return Volume; }
+	/** Adds to the autopilot's targets, as the target keys do. */
+	void NudgeAutopilot(double HeadingDeg, double AltitudeFt, double SpeedKts);
+	/** Replaces the route (the same text as -Route=); LNAV starts again from the first waypoint. */
+	void SetRouteText(const FString& Text);
+	const FString& GetRouteText() const { return RouteText; }
+	void SetCruiseFt(double Ft) { AP.CruiseFt = Ft; }
+	/** The big map: the HUD draws the moving map across most of the screen. */
+	bool IsBigMap() const { return bBigMap; }
+	void ToggleBigMap() { bBigMap = !bBigMap; bShowMap = true; }
 
 	/** Starts on final instead of on the runway: airborne at SpeedKts on a 3 degree path, gear down, flaps 30. Call before BeginPlay. */
 	void SetApproachStart(double SpeedKts);
@@ -279,6 +325,23 @@ private:
 	/** The tug pushes on the nose gear (JSBSim's external_reactions/pushback) to hold about 3 kt backwards; Q and E steer it. */
 	void UpdatePushback(float DeltaSeconds);
 	bool bPushback = false;
+	bool bHandLand = false;
+	double DecelStart = -1, DecelSteady = 0, DecelIas = 0;
+	int32 Autobrake = 3;
+	bool bAutobrakeActive = false, bLandingArmed = false, bSpeedbrakeArmed = true, bSpoilersDeployed = false, bBigMap = false;
+	double AutobrakeHold = 0, LastGroundSpeed = -1, DecelFiltered = 0, MainsOnTime = 0;
+	float Volume = 1.0f;
+	FString RouteText;
+	/** Autobrake and ground spoilers: at touchdown with the thrust levers at idle. */
+	void UpdateAutobrake(float DeltaSeconds);
+	void OnAutobrake() { CycleAutobrake(); }
+	void OnCentre() { CentreControls(); }
+	// Gamepad sticks set the controls directly; the keys move them and they stay.
+	float StickPitch = 0, StickRoll = 0, StickYaw = 0;
+	bool bStickPitch = false, bStickRoll = false, bStickYaw = false;
+	void OnPitchStick(const FInputActionValue& V) { StickPitch = V.Get<float>(); bStickPitch = true; }
+	void OnRollStick(const FInputActionValue& V) { StickRoll = V.Get<float>(); bStickRoll = true; }
+	void OnYawStick(const FInputActionValue& V) { StickYaw = V.Get<float>(); bStickYaw = true; }
 	double PushForceHold = 0, PushRamp = 0;
 	void OnCameraToggle();
 	void OnReverseToggle();

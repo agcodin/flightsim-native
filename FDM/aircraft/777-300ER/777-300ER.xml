@@ -760,7 +760,8 @@
            <property>aero/qbar-psf</property>
            <property>metrics/Sw-sqft</property>
            <property>gear/gear-pos-norm</property>
-           <value>0.0035</value>
+           <!-- About 0.02 for a widebody's gear (Roskam, Torenbeek); 0.0035 left the gear doing almost nothing. -->
+           <value>0.020</value>
          </product>
     </function>
 

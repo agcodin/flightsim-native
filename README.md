@@ -109,6 +109,8 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Gear | G (stays down while on the ground) | |
 | Speedbrake | `/` | |
 | Brakes, parking brake | B (hold), P | |
+| Autobrake setting (OFF, 1 to 4, MAX) | Y | |
+| Centre the pitch, roll and rudder controls | 5 | |
 | Pushback tug on / off (Q / E steer it) | U | |
 | Landing lights on / off | L | |
 | Chase / nose camera | V | |
@@ -126,9 +128,32 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
+The pitch, roll and rudder keys move the controls while they're held, and the controls stay
+where they are let go, like a yoke that holds its position. Full travel takes about 2 s on the
+elevator and 1.3 s on the ailerons and rudder, so a tap is a small correction. 5 centres all
+three. A magenta dot in a small box between the N1 gauges shows where the elevator and ailerons
+sit, with a bar under it for the rudder. A gamepad's sticks still set the controls directly and
+spring back as the stick does.
+
+Landings stop the way a 777's do. The autobrake (Y cycles OFF, 1, 2, 3, 4 and MAX, default 3)
+and the ground spoilers act once the main gear has been down 0.3 s with the thrust levers at
+idle. The autobrake holds 4, 5, 6 or 7.5 ft/s² of deceleration (MAX brakes fully), stays on to
+a stop and holds the aircraft there. Pressing B or pushing the thrust levers forward takes it
+off. The spoilers stow below 20 kt, and the speedbrake row on the engine panel shows ARMED in
+flight. `-FlightTestHandLand` checks this. The autopilot lets go at touchdown, and with only
+autobrake 3 and the spoilers the aircraft stops 1,875 m after touching down at 157 kt.
+
+The 777's gear drag was raised from a drag coefficient of 0.0035 to 0.020, which is about what a
+widebody's gear gives. `-FlightTestAutopilot -FlightTestDecel` measures deceleration. It levels
+at 5,000 ft and 250 kt, then pulls the thrust to idle with the autopilot holding the altitude.
+Clean, the aircraft loses about 1 kt a second, which is close to the real 777. The speedbrake
+(`-DecelSpeedbrake`) makes that about 2.3 kt a second, and gear down with flaps 5 (`-DecelGear
+-DecelFlaps=2`) about 1.5. A 777 doesn't slow down while descending, so plan the descent to be
+at about 250 kt by 10,000 ft and near 160 kt on final.
+
 `AFlightSimHUD` draws a primary flight display in the lower left (attitude with pitch ladder and
 bank scale, speed and altitude tapes, vertical speed and heading) and an engine and configuration
-panel in the lower right (N1, thrust levers, flaps, gear, speedbrake, parking brake). Above the
+panel in the lower right (N1, thrust levers, flaps, gear, speedbrake, autobrake, parking brake). Above the
 attitude window a mode line shows what the autopilot is doing, with active modes in green, armed
 ones in white and targets in magenta. When a runway is selected and still ahead, magenta diamonds
 on the window's bottom and right edges show where the localizer and glideslope beams are. Two
@@ -539,6 +564,33 @@ with them. F10 in flight comes back to the menu with the last flight's settings 
 the menu and presses Fly by itself, which is how it was tested.
 
 ![The start menu, set for Oakland runway 30 at 7 pm](docs/screens/start_menu.png)
+
+## Panels
+
+`SFlightPanels` (`FlightPanels.*`) puts a column of buttons down the left edge in flight. Each
+opens a panel beside it, and clicking it again closes it. The cursor stays on screen for them.
+The mouse turns the camera only while the right button is held, and the keys keep flying the
+aircraft after a click.
+
+- **ATC** has the last ten radio calls, a button for the next request (the same as C) and the ATIS.
+- **Nav** takes a route and cruise level and loads them in flight, then lists the waypoints with
+  distances and altitudes, the top of descent, and LNAV, VNAV and APP buttons.
+- **Autopilot** turns it on and off and has buttons for the heading, altitude and speed targets.
+- **Aircraft** has the gear, flaps, speedbrake, spoiler arming, autobrake, parking brake, tug,
+  landing lights, camera and a button that centres the controls.
+- **Location** shows the position, height, heading, ground speed and nearest airport, and can
+  start again at another airport, runway or gate and time.
+- **Map** turns the map on and off, switches to a big map in the middle of the screen and sets
+  its range. It can also plan the taxi route.
+- **Options** has the volume, pause, simulation rate, key list and the start menu.
+
+The layout borrows the toolbar-and-panels idea that browser flight sims such as GeoFS use. The
+look and the code are this project's own. `-Panel=Nav` opens a panel at the start (for
+screenshots), `-BigMap` starts with the big map, and `-NoPanels` leaves the panels out.
+
+| Nav panel with a route | Aircraft panel |
+| --- | --- |
+| ![](docs/screens/panel_nav.png) | ![](docs/screens/panel_aircraft.png) |
 
 ## Sound
 

@@ -833,6 +833,16 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 						SignSpots.Add(MoveTemp(Spot));
 					}
 					const double Span = HW * 1.1;
+					// A red stop bar set in the taxiway 2 m short of the holding line, and a pair
+					// of raised amber runway guard lights either side of the taxiway behind it.
+					for (double S = -Span; S <= Span + 0.01; S += 3.0)
+					{
+						Light(Red, World(X + Away * 3.4 + U * S, 0.0), 0.22);
+					}
+					for (double Edge : { -1.0, 1.0 })
+					{
+						Light(Amber, World(X + Away * 5.0 + U * Edge * (Span + 3.0), 0.8), 0.3);
+					}
 					for (int32 L = 0; L < 4; ++L)
 					{
 						const FVector2D O = X + Away * (L * 0.45);

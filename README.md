@@ -404,7 +404,10 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   and caches each answer in `Game/Saved/OsmCache/<ICAO>.json`. A big airport is 0.4 to 0.6 MB and
   can take 10 to 45 s the first time. Taxiways become asphalt bands at their OSM width (else 23, 15
   or 10.5 m by the longest runway) with yellow centrelines and hold-short lines 76 m (60 m on narrow
-  runways) from any runway they cross. Aprons are triangulated as concrete. Everything sits on one
+  runways) from any runway they cross. Each hold-short line has a red stop bar of in-pavement lights
+  just before it and a pair of raised amber runway guard lights either side of the taxiway. The
+  stop bars are always lit and the guard lights burn steadily, since nothing switches or flashes
+  them yet. Aprons are triangulated as concrete. Everything sits on one
   surface height per airport, blended from the runways' profiles, a few centimetres below the
   runways so they stay on top. The terrain server flattens the ground under these too, from level
   12 tiles up, so only airports near the camera cost a query. The start waits up to 100 s for the

@@ -3,6 +3,8 @@
 #include "CesiumGeoreference.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/PlayerController.h"
@@ -937,6 +939,57 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			const double H = FMath::DegreesToRadians(St.HeadingDeg);
 			NumBridges += AddJetBridge(Roofs, Gate, Nose, FVector2D(FMath::Sin(H), FMath::Cos(H))) ? 1 : 0;
 		}
+	}
+
+	// Parked airliners at the departure airport (-Airport=, default KSFO), unless -NoParked.
+	for (USkeletalMeshComponent* P : Parked)
+	{
+		if (P)
+		{
+			P->DestroyComponent();
+		}
+	}
+	Parked.Reset();
+	FString Departure = TEXT("KSFO"), PlayerGate;
+	FParse::Value(FCommandLine::Get(), TEXT("Airport="), Departure);
+	FParse::Value(FCommandLine::Get(), TEXT("Gate="), PlayerGate);
+	USkeletalMesh* Airliner = Airport.Icao.Equals(Departure, ESearchCase::IgnoreCase) && !FParse::Param(FCommandLine::Get(), TEXT("NoParked"))
+		? LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Aircraft/B777_300ER/B777_300ER.B777_300ER")) : nullptr;
+	for (const FStand& St : Airport.Stands)
+	{
+		if (!Airliner || !St.bHasGate || St.Ref.Equals(PlayerGate, ESearchCase::IgnoreCase) || GetTypeHash(St.Ref) % 100 >= 45)
+		{
+			continue;
+		}
+		// The 777 spans 65 m; at stands closer together than that it shrinks to about a narrow-body's size.
+		const FVector2D Nose = Geo::ToLocal(Airport.Lat, Airport.Lon, St.Lat, St.Lon);
+		double Nearest = 1e9;
+		for (const FStand& Other : Airport.Stands)
+		{
+			if (&Other != &St)
+			{
+				Nearest = FMath::Min(Nearest, FVector2D::Distance(Nose, Geo::ToLocal(Airport.Lat, Airport.Lon, Other.Lat, Other.Lon)));
+			}
+		}
+		const double Scale = FMath::Clamp(Nearest / 68.0, 0.5, 1.0);
+		const double H = FMath::DegreesToRadians(St.HeadingDeg);
+		const FVector At = World(Nose, 0.0), Ahead = World(Nose + FVector2D(FMath::Sin(H), FMath::Cos(H)) * 20.0, 0.0);
+		USkeletalMeshComponent* P = NewObject<USkeletalMeshComponent>(this);
+		P->SetupAttachment(Mesh);
+		P->SetSkinnedAssetAndUpdate(Airliner);
+		P->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		P->SetComponentTickEnabled(false);   // parked: the reference pose, gear down, nothing moving
+		P->bRenderStatic = true;             // drawn like a static mesh, with no skinning each frame
+		P->SetCachedMaxDrawDistance(800000.0f);
+		P->SetCastShadow(false);             // dozens of extra shadow casters cost too much frame time
+		P->SetRelativeLocationAndRotation(At, FRotator(0, (Ahead - At).Rotation().Yaw, 0));
+		P->SetRelativeScale3D(FVector(Scale));
+		P->RegisterComponent();
+		Parked.Add(P);
+	}
+	if (!Parked.IsEmpty())
+	{
+		UE_LOG(LogTemp, Log, TEXT("%s: %d parked airliners"), *Icao, Parked.Num());
 	}
 
 	// The signs: boards on a dark base in the building mesh, legends as text on both faces.

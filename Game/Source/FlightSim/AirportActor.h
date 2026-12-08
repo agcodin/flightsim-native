@@ -47,6 +47,13 @@ public:
 	UPROPERTY(VisibleAnywhere)
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> Lights;
 
+	/**
+	 * Airliners parked at the departure airport's gates (our own 777 model, scaled down where the
+	 * stands are close together), at about 45% of them, never at the player's -Gate= stand.
+	 */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class USkeletalMeshComponent>> Parked;
+
 	/** Taxiway sign legends, one per sign face; the sign boards themselves are in Buildings. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<class UTextRenderComponent>> SignTexts;

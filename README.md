@@ -398,6 +398,14 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   it, because OpenStreetMap's aprons often stop short of the terminal. Without the pad, the nose
   gear's ground trace found raw terrain a metre above the apron and threw the aircraft into the
   air as soon as the terrain tiles loaded.
+- **Parked airliners.** About 45% of the departure airport's gates (chosen by a hash of the stand
+  ref, so the same ones each time) get an airliner, which is our own 777 standing in its reference
+  pose with the gear down. Where stands are closer together than the 777's 65 m span it shrinks to
+  about a narrow-body's size, down to half scale. The player's `-Gate=` stand stays empty. SFO gets
+  50. They render as static meshes without shadows, and still cost about a quarter of the frame
+  rate in an offscreen test on this Mac, so `-NoParked` leaves them out.
+
+![Airliners parked along SFO's piers](docs/screens/ksfo_parked_airliners.png)
 - **Nearby airports.** Every two seconds the game mode builds the airports within 40 km of the
   aircraft and removes those beyond 60 km. Starting at SFO brings in Oakland, Moffett, Hayward and
   Half Moon Bay.

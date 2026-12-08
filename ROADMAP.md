@@ -24,8 +24,9 @@ order they should be built in, since later items lean on earlier ones.
 
 - Taxiway maps, a moving map of the airport with taxiway names, runways, stands and the aircraft
   (done on 2026-12-07 as a heading-up HUD map). Zoom levels and a north-up mode are still to add.
-- Taxi routing that finds a path along the taxiway graph from the stand to the runway (and back
-  after landing) and draws it on the ground or on the map.
+- Taxi routing that finds a path along the taxiway graph from the stand to the runway (done on
+  2026-12-07, drawn on the map). Still to add are routes back to a stand after landing, avoiding
+  runway crossings and drawing the route on the ground.
 - Jet bridges and taxiway signs (done on 2026-12-07).
 - Red runway end lights, touchdown zone lights and colour-coded centreline lights (done on
   2026-12-07).

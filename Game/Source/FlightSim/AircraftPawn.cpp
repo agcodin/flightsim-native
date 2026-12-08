@@ -401,6 +401,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["ApproachMode"], ETriggerEvent::Started, this, &AAircraftPawn::OnApproachToggle);
 	Input->BindAction(Actions["Lnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnLnavToggle);
 	Input->BindAction(Actions["Map"], ETriggerEvent::Started, this, &AAircraftPawn::OnMapToggle);
+	Input->BindAction(Actions["TaxiRoute"], ETriggerEvent::Started, this, &AAircraftPawn::OnTaxiRoute);
 	Axis("ApHeading", &AAircraftPawn::OnApHeading);
 	Axis("ApAltitude", &AAircraftPawn::OnApAltitude);
 	Axis("ApSpeed", &AAircraftPawn::OnApSpeed);
@@ -454,6 +455,7 @@ void AAircraftPawn::BuildInput()
 	Map(Action("ApproachMode", EV::Boolean), EKeys::X);
 	Map(Action("Lnav", EV::Boolean), EKeys::N);
 	Map(Action("Map", EV::Boolean), EKeys::M);
+	Map(Action("TaxiRoute", EV::Boolean), EKeys::K);
 	// Autopilot targets while held: heading (comma and full stop), altitude (minus and equals),
 	// speed (semicolon and apostrophe).
 	UInputAction* ApHdg = Action("ApHeading", EV::Axis1D);
@@ -1077,6 +1079,21 @@ TArray<FWaypoint> AAircraftPawn::ParseRoute(const FString& Text)
 		Out.Add(W);
 	}
 	return Out;
+}
+
+void AAircraftPawn::OnTaxiRoute()
+{
+	// Pressed again with a route showing, it clears it.
+	if (!TaxiPath.IsEmpty())
+	{
+		TaxiPath.Reset();
+		TaxiText.Reset();
+		return;
+	}
+	if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
+	{
+		Mode->PlanTaxi(FDM->AircraftState.Latitude, FDM->AircraftState.Longitude, TaxiPath, TaxiText);
+	}
 }
 
 void AAircraftPawn::OnLnavToggle()

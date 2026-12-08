@@ -201,6 +201,17 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
 		}
 	}
 
+	// The taxi route in green, with where it leads along the bottom.
+	const TArray<FVector2D>& TaxiPath = Plane->GetTaxiPath();
+	for (int32 K = 1; bGround && K < TaxiPath.Num(); ++K)
+	{
+		ClippedLine(ToScreen(TaxiPath[K - 1].Y, TaxiPath[K - 1].X), ToScreen(TaxiPath[K].Y, TaxiPath[K].X), Box.ExpandBy(-2 * S), FLinearColor(0.2f, 1.0f, 0.45f), 4.0f);
+	}
+	if (!Plane->GetTaxiText().IsEmpty())
+	{
+		Text(TEXT("TAXI ") + Plane->GetTaxiText(), FLinearColor(0.2f, 1.0f, 0.45f), Box.GetCenter().X, Box.Max.Y - 20 * S, Small, true);
+	}
+
 	// The route in magenta: from the aircraft to the active waypoint, then on to the last.
 	const TArray<FWaypoint>& Route = Plane->GetRoute();
 	const FAutopilot& AP = Plane->GetAutopilot();

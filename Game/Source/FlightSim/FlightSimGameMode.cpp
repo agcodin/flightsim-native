@@ -127,6 +127,10 @@ void AFlightSimGameMode::SetUpWorld()
 	// Both georeferences go to the threshold, so the aircraft starts near Unreal's origin.
 	Terrain->PrepareBlocking(*Airport);
 	const FRunwayEnd& Start = Rwy->Ends[End];
+	DepartureIcao = Airport->Icao;
+	DepartureIdent = Start.Ident;
+	DepartureLat = Start.Lat;
+	DepartureLon = Start.Lon;
 	const double StartH = Rwy->HeightM[End];
 	Geo->SetOriginLongitudeLatitudeHeight(FVector(Start.Lon, Start.Lat, StartH));
 	if (AGeoReferencingSystem* Epic = AGeoReferencingSystem::GetGeoReferencingSystem(World))
@@ -235,6 +239,12 @@ void AFlightSimGameMode::SetUpWorld()
 				const FVector Ahead = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(AheadLon, AheadLat, Airport->SurfaceHeight(AheadLat, AheadLon)));
 				Pawn->SetActorLocationAndRotation(Nose, FRotator(0, (Ahead - Nose).Rotation().Yaw, 0));
 				Pawn->SetParkedAtGate();
+				TArray<FVector2D> TaxiPath;
+				FString TaxiText;
+				if (PlanTaxi(Stand->Lat, Stand->Lon, TaxiPath, TaxiText))
+				{
+					Pawn->SetTaxiRoute(TaxiPath, TaxiText);
+				}
 				UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft at %s stand %s (%.6f, %.6f), heading %.1f%s"), *Airport->Icao, *Stand->Ref,
 					Stand->Lat, Stand->Lon, Stand->HeadingDeg, Stand->bHasGate ? TEXT(", beside its gate") : TEXT(""));
 			}
@@ -347,6 +357,26 @@ bool AFlightSimGameMode::FindApproachRunway(const FVector& Location, double Head
 		}
 	}
 	return Best < TNumericLimits<double>::Max();
+}
+
+bool AFlightSimGameMode::PlanTaxi(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const
+{
+	const FAirport* A = FAirportDatabase::Get().Find(DepartureIcao);
+	TArray<FString> Via;
+	if (!A || !A->FindTaxiRoute(Lat, Lon, DepartureLat, DepartureLon, LonLatPath, Via))
+	{
+		UE_LOG(LogFlightSimWorld, Log, TEXT("No taxi route to %s %s"), *DepartureIcao, *DepartureIdent);
+		return false;
+	}
+	double Metres = 0;
+	for (int32 K = 1; K < LonLatPath.Num(); ++K)
+	{
+		double Brg;
+		Metres += AAircraftPawn::GreatCircle(LonLatPath[K - 1].Y, LonLatPath[K - 1].X, LonLatPath[K].Y, LonLatPath[K].X, Brg);
+	}
+	Text = DepartureIdent + (Via.IsEmpty() ? FString() : TEXT(" VIA ") + FString::Join(Via, TEXT(" ")));
+	UE_LOG(LogFlightSimWorld, Log, TEXT("Taxi route to %s %s: %s, %.0f m"), *DepartureIcao, *DepartureIdent, *Text, Metres);
+	return true;
 }
 
 void AFlightSimGameMode::SetUpTimeOfDay(double Lon)

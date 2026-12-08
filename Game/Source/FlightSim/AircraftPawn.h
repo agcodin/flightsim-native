@@ -158,6 +158,10 @@ public:
 	/** Matches the airport lights: about 400 by day and 2.5 at night (set by the game mode). */
 	void SetLightBrightness(double Brightness);
 	bool AreLandingLightsOn() const { return bLandingLights; }
+	/** The taxi route the map draws (K plans one from here to the departure runway). */
+	void SetTaxiRoute(const TArray<FVector2D>& LonLatPath, const FString& Text) { TaxiPath = LonLatPath; TaxiText = Text; }
+	const TArray<FVector2D>& GetTaxiPath() const { return TaxiPath; }
+	const FString& GetTaxiText() const { return TaxiText; }
 	/** Whether the HUD draws the moving map (M toggles it). */
 	bool IsMapShown() const { return bShowMap; }
 
@@ -211,6 +215,9 @@ private:
 	double LightBrightness = 400, LightClock = 0;
 	bool bLandingLights = false;
 	bool bShowMap = true;
+	TArray<FVector2D> TaxiPath;
+	FString TaxiText;
+	void OnTaxiRoute();
 	void OnMapToggle() { bShowMap = !bShowMap; }
 	/** U: connects or disconnects the pushback tug. */
 	void OnPushbackToggle();

@@ -209,6 +209,122 @@ const FStand* FAirport::FindStand(const FString& Ref) const
 	return Stands.FindByPredicate([&](const FStand& S) { return S.Ref.Equals(Ref, ESearchCase::IgnoreCase); });
 }
 
+bool FAirport::FindTaxiRoute(double FromLat, double FromLon, double ToLat, double ToLon, TArray<FVector2D>& LonLatPath, TArray<FString>& Via) const
+{
+	LonLatPath.Reset();
+	Via.Reset();
+	// Nodes keyed by their coordinates to 1e-7 degrees: OSM ways that share a node carry the
+	// same coordinates for it, which is where taxiways join.
+	const double CosLat = FMath::Cos(FMath::DegreesToRadians(Lat));
+	auto Metres = [&](const FVector2D& LonLat) { return FVector2D((LonLat.X - Lon) * CosLat * 111320.0, (LonLat.Y - Lat) * 110540.0); };
+	TMap<uint64, int32> Index;
+	TArray<FVector2D> Nodes;
+	struct FEdge { int32 To; double Len; int32 Way; };
+	TArray<TArray<FEdge>> Adj;
+	auto NodeOf = [&](const FVector2D& LonLat)
+	{
+		const uint64 Key = (uint64(uint32(FMath::RoundToInt64(LonLat.Y * 1e7))) << 32) | uint32(FMath::RoundToInt64(LonLat.X * 1e7));
+		if (const int32* Found = Index.Find(Key))
+		{
+			return *Found;
+		}
+		Adj.AddDefaulted();
+		return Index.Add(Key, Nodes.Add(LonLat));
+	};
+	for (int32 W = 0; W < Pavements.Num(); ++W)
+	{
+		const FPavement& P = Pavements[W];
+		if (P.Kind != FPavement::EKind::Taxiway)
+		{
+			continue;
+		}
+		int32 Prev = NodeOf(P.LonLat[0]);
+		for (int32 K = 1; K < P.LonLat.Num(); ++K)
+		{
+			const int32 Cur = NodeOf(P.LonLat[K]);
+			const double Len = FVector2D::Distance(Metres(Nodes[Prev]), Metres(Nodes[Cur]));
+			Adj[Prev].Add({ Cur, Len, W });
+			Adj[Cur].Add({ Prev, Len, W });
+			Prev = Cur;
+		}
+	}
+	if (Nodes.IsEmpty())
+	{
+		return false;
+	}
+	auto Nearest = [&](double PLat, double PLon)
+	{
+		const FVector2D At = Metres(FVector2D(PLon, PLat));
+		int32 Best = 0;
+		double BestD = DBL_MAX;
+		for (int32 N = 0; N < Nodes.Num(); ++N)
+		{
+			const double D = FVector2D::DistSquared(Metres(Nodes[N]), At);
+			if (D < BestD)
+			{
+				BestD = D;
+				Best = N;
+			}
+		}
+		return Best;
+	};
+	const int32 Start = Nearest(FromLat, FromLon), Goal = Nearest(ToLat, ToLon);
+
+	// Dijkstra.
+	TArray<double> Dist;
+	Dist.Init(DBL_MAX, Nodes.Num());
+	TArray<int32> From, FromWay;
+	From.Init(-1, Nodes.Num());
+	FromWay.Init(-1, Nodes.Num());
+	TArray<TPair<double, int32>> Heap;
+	auto Less = [](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key < B.Key; };
+	Dist[Start] = 0;
+	Heap.HeapPush({ 0.0, Start }, Less);
+	while (!Heap.IsEmpty())
+	{
+		TPair<double, int32> Top;
+		Heap.HeapPop(Top, Less);
+		if (Top.Key > Dist[Top.Value])
+		{
+			continue;
+		}
+		if (Top.Value == Goal)
+		{
+			break;
+		}
+		for (const FEdge& E : Adj[Top.Value])
+		{
+			const double D = Top.Key + E.Len;
+			if (D < Dist[E.To])
+			{
+				Dist[E.To] = D;
+				From[E.To] = Top.Value;
+				FromWay[E.To] = E.Way;
+				Heap.HeapPush({ D, E.To }, Less);
+			}
+		}
+	}
+	if (Dist[Goal] == DBL_MAX)
+	{
+		return false;
+	}
+	for (int32 N = Goal; N >= 0; N = From[N])
+	{
+		LonLatPath.Add(Nodes[N]);
+		if (FromWay[N] >= 0)
+		{
+			const FString& Ref = Pavements[FromWay[N]].Ref;
+			if (!Ref.IsEmpty() && (Via.IsEmpty() || Via.Last() != Ref))
+			{
+				Via.Add(Ref);
+			}
+		}
+	}
+	Algo::Reverse(LonLatPath);
+	Algo::Reverse(Via);
+	return true;
+}
+
 TArray<FStand> FAirport::ParseStands(const FString& Json)
 {
 	TArray<FStand> Out;

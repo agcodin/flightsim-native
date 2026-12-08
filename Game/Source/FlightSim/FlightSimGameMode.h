@@ -33,6 +33,12 @@ public:
 	 */
 	bool FindApproachRunway(const FVector& Location, double HeadingDeg, struct FApproachRunway& Out) const;
 
+	/**
+	 * A taxi route from the point to the departure runway's end, as a path of lon/lat points and
+	 * text such as "28L VIA A B M2". False if there's no taxiway data or no connection.
+	 */
+	bool PlanTaxi(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const;
+
 	virtual void StartPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
@@ -57,5 +63,8 @@ private:
 	/** Clouds from -Clouds=BKN015 (METAR cover and base in hundreds of feet) and fog from -Visibility=metres. */
 	void SetUpWeather(double RunwayHeightM);
 	double LightBrightness = 30;
+	/** The departure runway end, which taxi routes lead to. */
+	FString DepartureIcao, DepartureIdent;
+	double DepartureLat = 0, DepartureLon = 0;
 	double ExposureMin = 12, ExposureMax = 15;   // EV100 for auto exposure
 };

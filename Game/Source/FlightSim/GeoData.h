@@ -74,6 +74,12 @@ struct FAirport
 	TArray<FStand> Stands;
 	/** The stand with this ref (case ignored), or null. */
 	const FStand* FindStand(const FString& Ref) const;
+	/**
+	 * The shortest path along OpenStreetMap's taxiway centrelines (ways that share a node join
+	 * there) from the node nearest one point to the node nearest another. Via names the taxiways
+	 * in order, with unnamed ones left out. False without taxiway data or if the two aren't joined.
+	 */
+	bool FindTaxiRoute(double FromLat, double FromLon, double ToLat, double ToLon, TArray<FVector2D>& LonLatPath, TArray<FString>& Via) const;
 
 	/**
 	 * Ellipsoid height of the airport's paved surface at a point: each runway's own profile on and

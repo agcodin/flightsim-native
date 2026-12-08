@@ -116,6 +116,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Approach to the runway ahead (localizer, glideslope, autoland) | X | |
 | LNAV on / off (flies the `-Route=` waypoints) | N | |
 | Moving map on / off | M | |
+| Taxi route to the departure runway, or clear it | K | |
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
@@ -205,7 +206,13 @@ yellow and labelled with their names, apron and building outlines, the stands wi
 the runways with their numbers. In the air it covers 15 nm with the runways, airport codes and the
 route in magenta, the active leg brighter than the rest.
 
-| Taxi map at SFO's B12 | LNAV turning onto the second leg |
+A gate start also plans a taxi route to the departure runway. The taxiway centrelines from
+OpenStreetMap become a graph where ways that share a node join, and a shortest-path search runs
+from the node nearest the stand to the node nearest the runway's end. The map draws the route in
+green with the taxiways to follow along the bottom, such as "TAXI 28L VIA Y A G L F" (2.8 km from
+B12 at SFO). K plans a new route from wherever the aircraft is, and pressing it again clears it.
+
+| Taxi map and route at SFO's B12 | LNAV turning onto the second leg |
 | --- | --- |
 | ![](docs/screens/ksfo_taxi_map.png) | ![](docs/screens/lnav_route.png) |
 

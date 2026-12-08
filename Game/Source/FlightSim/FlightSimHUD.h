@@ -57,7 +57,12 @@ private:
 		FString Station, Text, Spoken;
 		double ShowAt;
 		bool bSpoken = false;
+		FString Voice = TEXT("Samantha");
+		double SpokenAt = 0;
 	};
+	/** The radio's speech, one transmission at a time. */
+	FProcHandle SpeechProc;
+	TWeakObjectPtr<class ATrafficActor> Traffic;
 	TArray<FAtcMessage> AtcMessages;
 	bool bAtcPush = false, bAtcTaxi = false, bAtcTakeoff = false, bAtcDeparture = false, bAtcApproach = false, bAtcLand = false, bAtcVacate = false;
 	double AtcStart = -1;
@@ -66,6 +71,8 @@ private:
 public:
 	/** Speaks the text in the background with /usr/bin/say (macOS only; silent when unattended or with -nosound). */
 	static void Say(const FString& Words, const TCHAR* Voice = nullptr);
+	/** Starts speaking and returns the process, invalid when there's no sound. */
+	static FProcHandle Speak(const FString& Words, const FString& Voice);
 
 private:
 

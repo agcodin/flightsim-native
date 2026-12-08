@@ -485,6 +485,36 @@ version named a pin that doesn't exist, which left the colour unconnected, and t
 wound the wrong way, so before this the generated runways were invisible and only the photo's
 own paint showed. Rendered checks now look for the dark asphalt to tell the two apart.
 
+## AI traffic
+
+`ATrafficActor` (`Game/Source/FlightSim/Traffic.*`) runs AI 777s at the departure airport. They
+follow scripted paths instead of JSBSim, so each costs about as much as a parked one. They use the
+runway parallel to the player's departure runway when there is one (28R when you leave from 28L at
+SFO), so they don't land on top of you.
+
+- Departures wait at a free gate, push back 60 m, start up for 20 s, then taxi at up to 20 kt along
+  OpenStreetMap's taxiways. They slow to 8 kt for turns and stop at the hold-short line. Tower clears
+  them once the runway is clear, with no arrival inside 7 km and nobody else on it, the player
+  included. They roll at 2 m/s², rotate at about 150 kt, retract the gear and climb out at 2,000 fpm
+  until they are 22 km past the runway.
+- Arrivals start 8 nm out on a 3 degree glide path at 140 kt, flare at 9 m and touch down about
+  500 m past the threshold. They brake to taxi speed and taxi to a free gate, where they stay for
+  5 minutes.
+- A taxiing aircraft stops for anyone within 75 m ahead of it, the player too. If two meet nose to
+  nose, one goes ahead after 30 s.
+- Ground and tower call them on the radio with the same voice as your controllers. The pilots read
+  back in other voices, and the HUD queues every transmission so no two talk at once.
+- The map shows them as cyan arrows with their callsigns and, in the air, their height in hundreds
+  of feet.
+
+The first departure starts already taxiing, 300 m from the hold-short line, so the first take-off
+comes within two minutes. After that there is a departure every 90 to 150 s and an arrival every
+120 to 180 s, with at most seven aircraft at once. The airlines are made up. `-NoTraffic` turns
+the traffic off, `-NoTrafficRadio` keeps it off the radio, and `-TrafficSeed=` repeats the same
+callsigns and gates. The log gets a `TRAFFIC` line for each aircraft every 30 s.
+
+![An AI 777 rotating off 28R, seen from 28L](docs/screens/ai_departure_28r.png)
+
 ## Cesium for Unreal
 
 Cesium for Unreal 2.32.0 (the UE 5.8 build) is not in git because it unpacks to 5.6 GB. Install it with

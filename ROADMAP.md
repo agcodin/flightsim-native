@@ -51,7 +51,9 @@ order they should be built in, since later items lean on earlier ones.
 ## Traffic
 
 - AI aircraft that taxi, take off, fly circuits or simple routes, and land, using the same
-  JSBSim model or a much cheaper kinematic model for distant aircraft.
+  JSBSim model or a much cheaper kinematic model for distant aircraft (done on 2026-12-07 with
+  scripted paths at the departure airport; other airports, other types and turns after take-off
+  are still to add).
 - Parked airliners at stands so busy airports don't look empty (done on 2026-12-07 with our 777 at
   the departure airport; other types and liveries, and cheaper rendering, are still to add).
 - Live traffic from public ADS-B feeds as an optional mode, shown as simple models.

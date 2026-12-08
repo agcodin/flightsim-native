@@ -2,6 +2,7 @@
 
 #include "AircraftPawn.h"
 #include "AirportActor.h"
+#include "Traffic.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Cesium3DTileset.h"
@@ -62,6 +63,11 @@ void AFlightSimGameMode::StartPlay()
 	// Everything here must be in place before actors begin play: JSBSim reads its start position
 	// and finds the runway with its first ground trace.
 	SetUpWorld();
+	if (!FParse::Param(FCommandLine::Get(), TEXT("NoTraffic")))
+	{
+		// It waits for the departure airport's OpenStreetMap data before the first aircraft appears.
+		GetWorld()->SpawnActor<ATrafficActor>();
+	}
 	Super::StartPlay();
 }
 

@@ -1,4 +1,7 @@
 #include "FlightSimHUD.h"
+#include "Radio.h"
+#include "Traffic.h"
+#include "EngineUtils.h"
 
 #include "FlightSimGameMode.h"
 #include "GeoData.h"
@@ -189,16 +192,24 @@ void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
 
 void AFlightSimHUD::Say(const FString& Words, const TCHAR* Voice)
 {
+	FProcHandle Proc = Speak(Words, Voice ? FString(Voice) : FString());
+	if (Proc.IsValid())
+	{
+		FPlatformProcess::CloseProc(Proc);
+	}
+}
+
+FProcHandle AFlightSimHUD::Speak(const FString& Words, const FString& Voice)
+{
 #if PLATFORM_MAC
 	static const bool bSilent = FApp::IsUnattended() || FParse::Param(FCommandLine::Get(), TEXT("nosound"));
-	if (bSilent)
+	if (!bSilent)
 	{
-		return;
+		const FString Args = (Voice.IsEmpty() ? FString() : FString::Printf(TEXT("-v \"%s\" "), *Voice)) + TEXT("\"") + Words.Replace(TEXT("\""), TEXT("")) + TEXT("\"");
+		return FPlatformProcess::CreateProc(TEXT("/usr/bin/say"), *Args, true, true, true, nullptr, 0, nullptr, nullptr);
 	}
-	const FString Args = (Voice ? FString::Printf(TEXT("-v %s "), Voice) : FString()) + TEXT("\"") + Words.Replace(TEXT("\""), TEXT("")) + TEXT("\"");
-	FProcHandle Proc = FPlatformProcess::CreateProc(TEXT("/usr/bin/say"), *Args, true, true, true, nullptr, 0, nullptr, nullptr);
-	FPlatformProcess::CloseProc(Proc);
 #endif
+	return FProcHandle();
 }
 
 namespace
@@ -206,54 +217,8 @@ namespace
 	const TCHAR* const Callsign = TEXT("FlightSim one two three");
 	const TCHAR* const CallsignText = TEXT("FLIGHTSIM 123");
 
-	/** A number read digit by digit, as controllers read headings, winds and runways: "two five zero". */
-	FString Digits(const FString& In)
-	{
-		static const TCHAR* Names[] = { TEXT("zero"), TEXT("one"), TEXT("two"), TEXT("three"), TEXT("four"), TEXT("five"), TEXT("six"), TEXT("seven"), TEXT("eight"), TEXT("niner") };
-		TArray<FString> Words;
-		for (const TCHAR C : In)
-		{
-			if (FChar::IsDigit(C))
-			{
-				Words.Add(Names[C - '0']);
-			}
-			else if (C == 'L')
-			{
-				Words.Add(TEXT("left"));
-			}
-			else if (C == 'R')
-			{
-				Words.Add(TEXT("right"));
-			}
-			else if (C == 'C')
-			{
-				Words.Add(TEXT("center"));
-			}
-		}
-		return FString::Join(Words, TEXT(" "));
-	}
-
-	/** Taxiway names as spoken: letters in the phonetic alphabet, numbers as digits. */
-	FString Phonetic(const FString& Ref)
-	{
-		static const TCHAR* Alpha[] = { TEXT("alpha"), TEXT("bravo"), TEXT("charlie"), TEXT("delta"), TEXT("echo"), TEXT("foxtrot"), TEXT("golf"),
-			TEXT("hotel"), TEXT("india"), TEXT("juliet"), TEXT("kilo"), TEXT("lima"), TEXT("mike"), TEXT("november"), TEXT("oscar"), TEXT("papa"),
-			TEXT("quebec"), TEXT("romeo"), TEXT("sierra"), TEXT("tango"), TEXT("uniform"), TEXT("victor"), TEXT("whiskey"), TEXT("x-ray"),
-			TEXT("yankee"), TEXT("zulu") };
-		TArray<FString> Words;
-		for (const TCHAR C : Ref.ToUpper())
-		{
-			if (C >= 'A' && C <= 'Z')
-			{
-				Words.Add(Alpha[C - 'A']);
-			}
-			else if (FChar::IsDigit(C))
-			{
-				Words.Add(Digits(FString(1, &C)));
-			}
-		}
-		return FString::Join(Words, TEXT(" "));
-	}
+	using FlightRadio::Digits;
+	using FlightRadio::Phonetic;
 }
 
 void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
@@ -408,17 +373,47 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		}
 	}
 
-	// The last three messages for 25 s each, newest at the bottom, spoken as they appear.
+	// The AI traffic's calls share the frequency.
+	if (!Traffic.IsValid())
+	{
+		for (TActorIterator<ATrafficActor> It(GetWorld()); It; ++It)
+		{
+			Traffic = *It;
+		}
+	}
+	if (Traffic.IsValid())
+	{
+		for (const FTrafficCall& C : Traffic->TakeCalls())
+		{
+			AtcMessages.Add({ C.Station, C.Text, C.Spoken, Now, false, C.Voice });
+		}
+	}
+	// One transmission at a time: the next message waits until the last one has been spoken, and
+	// shows when it starts. The last three show for 25 s each, newest at the bottom.
+	const bool bTalking = SpeechProc.IsValid() && FPlatformProcess::IsProcRunning(SpeechProc);
+	if (!bTalking)
+	{
+		if (SpeechProc.IsValid())
+		{
+			FPlatformProcess::CloseProc(SpeechProc);
+		}
+		for (FAtcMessage& M : AtcMessages)
+		{
+			if (!M.bSpoken && Now >= M.ShowAt)
+			{
+				M.bSpoken = true;
+				M.SpokenAt = Now;
+				SpeechProc = Speak(M.Spoken, M.Voice);
+				// Without sound the queue still keeps a short gap between messages.
+				break;
+			}
+		}
+	}
 	TArray<const FAtcMessage*> Shown;
 	for (FAtcMessage& M : AtcMessages)
 	{
-		if (Now >= M.ShowAt && Now < M.ShowAt + 25.0)
+		if (M.bSpoken && Now < M.SpokenAt + 25.0)
 		{
-			if (!M.bSpoken)
-			{
-				M.bSpoken = true;
-				AFlightSimHUD::Say(M.Spoken, TEXT("Samantha"));
-			}
 			Shown.Add(&M);
 		}
 	}
@@ -690,6 +685,25 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
 		}
 	}
 
+	// AI traffic: cyan arrows, with the callsign and the height in hundreds of feet when airborne.
+	if (Traffic.IsValid())
+	{
+		const FLinearColor Cyan(0.3f, 0.9f, 1.0f);
+		for (const FTrafficInfo& T : Traffic->GetTraffic())
+		{
+			const FVector2D P = ToScreen(T.Lat, T.Lon);
+			if (!Inside(P))
+			{
+				continue;
+			}
+			const double A = FMath::DegreesToRadians(T.HeadingDeg - St.LocalEulerAngles.Yaw);
+			const FVector2D F(FMath::Sin(A), -FMath::Cos(A)), R(-F.Y, F.X);
+			ClippedLine(P + F * 8 * S, P - F * 6 * S + R * 5 * S, Box, Cyan, 2.0f);
+			ClippedLine(P + F * 8 * S, P - F * 6 * S - R * 5 * S, Box, Cyan, 2.0f);
+			const FString Label = T.bOnGround ? T.Callsign : FString::Printf(TEXT("%s %03.0f"), *T.Callsign, T.AltitudeFt / 100.0);
+			Text(Label, Cyan, P.X + 9 * S, P.Y - 6 * S, Tiny);
+		}
+	}
 	// The aircraft, pointing up.
 	const FLinearColor Me1(1, 1, 1);
 	ClippedLine(Me + FVector2D(0, -12) * S, Me + FVector2D(0, 12) * S, Box, Me1, 2.0f);

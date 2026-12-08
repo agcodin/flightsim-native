@@ -219,6 +219,19 @@ or fewer of its 120 Hz steps per frame and the camera can still look around whil
 shows PAUSED or the rate at the top. At 4x the route above flies the same way, within 36 m of each
 leg after the turns.
 
+Cockpit warnings show in a flashing red box at the top of the screen, the most urgent first. They
+are PULL UP, STALL (JSBSim's stall warning), SINK RATE, TOO LOW GEAR, FLAP OVERSPEED, OVERSPEED and
+BANK ANGLE. The sink rate envelope is roughly GPWS mode 1, from 1,500 fpm at 50 ft to 5,000 fpm at
+2,450 ft, with pull up 30% beyond it. Flap limits run from 255 kt at flaps 1 to 170 kt at flaps 30,
+and the clean limit is 330 kt. On the way down the radio altitude is called at 2,500, 1,000, 500,
+100, 50, 40, 30, 20 and 10 ft. On a Mac the callouts and warnings are also spoken through the
+system's text to speech (`/usr/bin/say`), except in unattended runs or with `-nosound`. Normal ILS
+landings, with or without a 20 kt crosswind, get every callout and no warnings, while the
+`-FlightTestAutopilot` climb gets a real FLAP OVERSPEED because it climbs at 267 kt before raising
+flaps 5.
+
+![FLAP OVERSPEED during the autopilot test's climb](docs/screens/flap_overspeed_warning.png)
+
 | Taxi map and route at SFO's B12 | LNAV turning onto the second leg |
 | --- | --- |
 | ![](docs/screens/ksfo_taxi_map.png) | ![](docs/screens/lnav_route.png) |

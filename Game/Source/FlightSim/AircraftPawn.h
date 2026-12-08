@@ -164,6 +164,7 @@ public:
 	const FString& GetTaxiText() const { return TaxiText; }
 	/** Space pauses the aircraft; Tab steps the simulation rate through 1x, 2x and 4x (also -SimRate=). */
 	bool IsPaused() const { return bPaused; }
+	bool IsOnGroundForHud() const { return IsOnGround(); }
 	double GetSimRate() const { return SimRate; }
 	/** Whether the HUD draws the moving map (M toggles it). */
 	bool IsMapShown() const { return bShowMap; }

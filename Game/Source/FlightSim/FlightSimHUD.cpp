@@ -56,6 +56,7 @@ void AFlightSimHUD::DrawHUD()
 	{
 		DrawMap(Plane);
 	}
+	DrawWarnings(Plane);
 	if (Plane->IsPaused() || Plane->GetSimRate() != 1.0)
 	{
 		const FString State = Plane->IsPaused() ? TEXT("PAUSED") : FString::Printf(TEXT("SIM RATE %gX"), Plane->GetSimRate());
@@ -107,6 +108,110 @@ void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
 		AP.bOn && AP.bApproach && !AP.bGlideslope ? TEXT("G/S") : FString(),
 		AP.bOn && !AP.bGlideslope ? FString::Printf(TEXT("%.0f FT"), AP.AltitudeFt) : FString());
 	Column(3, AP.bOn ? TEXT("AP") : FString(), FString(), AP.bOn && AP.bApproach ? Plane->GetApproachRunway().Name : FString());
+}
+
+void AFlightSimHUD::Say(const FString& Words, const TCHAR* Voice)
+{
+#if PLATFORM_MAC
+	static const bool bSilent = FApp::IsUnattended() || FParse::Param(FCommandLine::Get(), TEXT("nosound"));
+	if (bSilent)
+	{
+		return;
+	}
+	const FString Args = (Voice ? FString::Printf(TEXT("-v %s "), Voice) : FString()) + TEXT("\"") + Words.Replace(TEXT("\""), TEXT("")) + TEXT("\"");
+	FProcHandle Proc = FPlatformProcess::CreateProc(TEXT("/usr/bin/say"), *Args, true, true, true, nullptr, 0, nullptr, nullptr);
+	FPlatformProcess::CloseProc(Proc);
+#endif
+}
+
+void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
+{
+	const FAircraftState& St = Plane->FDM->AircraftState;
+	const double Now = GetWorld()->GetRealTimeSeconds();
+	const double Radio = St.AltitudeAGLFt - 17.0;   // the main gear is about 17 ft below the reference point
+	const double SinkFpm = -St.AltitudeRateFtps * 60.0;
+	const double Ias = St.CalibratedAirSpeedKts;
+	const bool bAirborne = !Plane->IsOnGroundForHud() && Radio > 5.0;
+	const double Gear = Plane->FDM->Gears.Num() ? Plane->FDM->Gears[0].NormalizedPosition : 1.0;
+
+	// Radio altitude callouts, each once on the way down through it.
+	static const int32 Calls[] = { 2500, 1000, 500, 100, 50, 40, 30, 20, 10 };
+	static const TCHAR* Words[] = { TEXT("twenty five hundred"), TEXT("one thousand"), TEXT("five hundred"), TEXT("one hundred"),
+		TEXT("fifty"), TEXT("forty"), TEXT("thirty"), TEXT("twenty"), TEXT("ten") };
+	if (LastRadioFt >= 0 && SinkFpm > 100.0)
+	{
+		for (int32 K = 0; K < UE_ARRAY_COUNT(Calls); ++K)
+		{
+			if (LastRadioFt > Calls[K] && Radio <= Calls[K])
+			{
+				Callout = FString(Words[K]).ToUpper();
+				CalloutUntil = Now + 1.5;
+				UE_LOG(LogTemp, Log, TEXT("CALLOUT %s at %.0f ft"), Words[K], Radio);
+				Say(Words[K]);
+			}
+		}
+	}
+	LastRadioFt = Radio;
+
+	// The warnings, the most urgent first. The sink rate envelope is roughly GPWS mode 1: 1,500 fpm
+	// at 50 ft rising to 5,000 fpm at 2,450 ft, and pull up 30% beyond it.
+	static const double FlapLimits[][2] = { { 1, 255 }, { 5, 235 }, { 15, 215 }, { 20, 195 }, { 25, 180 }, { 30, 170 } };
+	double Vmax = 330.0;
+	for (const auto& L : FlapLimits)
+	{
+		if (Plane->GetFlapLeverDeg() >= L[0])
+		{
+			Vmax = L[1];
+		}
+	}
+	const double SinkLimit = 1500.0 + 1.46 * FMath::Max(Radio - 50.0, 0.0);
+	FString Warning;
+	if (bAirborne && Radio < 2450.0 && SinkFpm > 1.3 * SinkLimit)
+	{
+		Warning = TEXT("PULL UP");
+	}
+	else if (bAirborne && Radio > 10.0 && St.StallWarning > 0.0)
+	{
+		Warning = TEXT("STALL");
+	}
+	else if (bAirborne && Radio < 2450.0 && SinkFpm > SinkLimit)
+	{
+		Warning = TEXT("SINK RATE");
+	}
+	else if (bAirborne && Radio < 500.0 && SinkFpm > 0.0 && Gear < 0.99 && Ias < 190.0)
+	{
+		Warning = TEXT("TOO LOW GEAR");
+	}
+	else if (Ias > Vmax + 2.0)
+	{
+		Warning = Vmax < 330.0 ? TEXT("FLAP OVERSPEED") : TEXT("OVERSPEED");
+	}
+	else if (bAirborne && FMath::Abs(St.LocalEulerAngles.Roll) > 35.0)
+	{
+		Warning = TEXT("BANK ANGLE");
+	}
+	const FVector2D At(Canvas->ClipX / 2, 92 * S);
+	if (!Warning.IsEmpty())
+	{
+		// Flashing red box; the words are spoken again every 2.5 s while it lasts.
+		const bool bOn = FMath::Fmod(Now, 0.8) < 0.55;
+		Frame(FBox2D(At - FVector2D(120, 8) * S, At + FVector2D(120, 30) * S), bOn ? FLinearColor(0.75f, 0.05f, 0.03f, 0.85f) : Panel);
+		Text(Warning, White, At.X, At.Y, GEngine->GetMediumFont(), true);
+		if (Warning != LastWarning || Now >= NextWarningSpeech)
+		{
+			Say(Warning.ToLower());
+			NextWarningSpeech = Now + 2.5;
+		}
+	}
+	else if (Now < CalloutUntil)
+	{
+		Text(Callout, Amber, At.X, At.Y, GEngine->GetMediumFont(), true);
+	}
+	if (Warning != LastWarning)
+	{
+		UE_LOG(LogTemp, Log, TEXT("WARNING %s at %.0f ft radio, %.0f kt, sink %.0f fpm"), Warning.IsEmpty() ? TEXT("cleared") : *Warning, Radio, Ias, SinkFpm);
+	}
+	LastWarning = Warning;
 }
 
 void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)

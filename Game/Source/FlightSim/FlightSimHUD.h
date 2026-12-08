@@ -35,6 +35,22 @@ private:
 	 * the ground and 15 nm in the air.
 	 */
 	void DrawMap(const AAircraftPawn* Plane);
+	/**
+	 * Cockpit warnings in red at the top (pull up, stall, sink rate, too low gear, overspeed, bank
+	 * angle) and the radio altitude callouts on the way down, spoken with macOS's text to speech
+	 * when the game isn't running unattended.
+	 */
+	void DrawWarnings(const AAircraftPawn* Plane);
+	double LastRadioFt = -1;
+	FString Callout;
+	double CalloutUntil = 0, NextWarningSpeech = 0;
+	FString LastWarning;
+
+public:
+	/** Speaks the text in the background with /usr/bin/say (macOS only; silent when unattended or with -nosound). */
+	static void Say(const FString& Words, const TCHAR* Voice = nullptr);
+
+private:
 
 	/** A line clipped to Box, so tapes and the attitude scene stay inside their windows. */
 	void ClippedLine(FVector2D A, FVector2D B, const FBox2D& Box, const FLinearColor& Color, float Thickness);

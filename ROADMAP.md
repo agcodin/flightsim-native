@@ -63,7 +63,8 @@ order they should be built in, since later items lean on earlier ones.
   2026-12-07.
 - Weight and balance with payload and fuel settings, and V-speeds computed for take-off.
 - Warnings such as stall warning, overspeed, GPWS callouts ("five hundred", "retard"), and the
-  master caution.
+  master caution (warnings and spoken radio altitude callouts done on 2026-12-07; terrain
+  warnings, "retard" and the master caution are still to add).
 - Sound for the engines, wind, gear, flaps, touchdown and cockpit callouts.
 
 ## Weather and the world

@@ -89,8 +89,8 @@ order they should be built in, since later items lean on earlier ones.
 
 ## Simulation and usability
 
-- A main menu to pick the airport, the stand or runway, the time, the weather and the aircraft,
-  instead of command-line flags.
+- A choice of aircraft in the start menu. The menu itself (airport, runway, gate or final, time,
+  weather, route and traffic) was done on 2026-12-07.
 - Save and load a flight (pause and simulation rate up to 4x were done on 2026-12-07).
 - Replay of the last few minutes from any camera.
 - Joystick, rudder pedal and throttle quadrant setup with custom bindings and curves.

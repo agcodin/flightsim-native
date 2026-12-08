@@ -260,6 +260,7 @@ private:
 	void OnAtis() { ++AtisRequests; }
 	int32 RadioCalls = 0;
 	void OnRadioCall() { ++RadioCalls; }
+	void OnMenu();
 	double NextTestCall = 0.5;
 	bool bLogAirborne = false;
 	double LogStateTime = 0, LastSinkFpm = 0;

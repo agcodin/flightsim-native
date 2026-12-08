@@ -110,7 +110,7 @@ void AFlightSimHUD::DrawHUD()
 			{ TEXT("V"), TEXT("chase / nose camera") }, { TEXT("Z"), TEXT("autopilot") }, { TEXT("X"), TEXT("ILS approach and autoland") },
 			{ TEXT("N / J"), TEXT("LNAV / VNAV (fly the -Route=)") }, { TEXT("C"), TEXT("call ATC with the next request") }, { TEXT(", .  - =  ; '"), TEXT("autopilot heading, altitude, speed") },
 			{ TEXT("M / O"), TEXT("map on / map range") }, { TEXT("K"), TEXT("taxi route to the runway") }, { TEXT("I"), TEXT("ATIS") },
-			{ TEXT("Space / Tab"), TEXT("pause / sim rate") }, { TEXT("H"), TEXT("this list") } };
+			{ TEXT("Space / Tab"), TEXT("pause / sim rate") }, { TEXT("F10"), TEXT("start menu") }, { TEXT("H"), TEXT("this list") } };
 		const double LineH = 19 * S;
 		const FBox2D Box(FVector2D(24 * S, 24 * S), FVector2D(360 * S, 24 * S + LineH * (UE_ARRAY_COUNT(Keys) + 1) + 8 * S));
 		Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.85f));

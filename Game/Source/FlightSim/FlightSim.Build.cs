@@ -7,7 +7,7 @@ public class FlightSim : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PublicDependencyModuleNames.AddRange(new[] {
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "JSBSimFlightDynamicsModel",
-			"HTTP", "HTTPServer", "ImageWrapper", "Json", "CesiumRuntime", "GeoReferencing", "ProceduralMeshComponent", "Sockets", "AudioMixer"
+			"HTTP", "HTTPServer", "ImageWrapper", "Json", "CesiumRuntime", "GeoReferencing", "ProceduralMeshComponent", "Sockets", "AudioMixer", "Slate", "SlateCore"
 		});
 	}
 }

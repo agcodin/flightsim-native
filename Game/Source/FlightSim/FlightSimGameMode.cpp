@@ -3,6 +3,11 @@
 #include "AircraftPawn.h"
 #include "AirportActor.h"
 #include "Traffic.h"
+#include "StartMenu.h"
+#include "Engine/GameViewportClient.h"
+#include "Kismet/GameplayStatics.h"
+#include "Containers/Ticker.h"
+#include "UnrealClient.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Cesium3DTileset.h"
@@ -52,10 +57,141 @@ void AFlightSimGameMode::HandleStartingNewPlayer_Implementation(APlayerControlle
 		if (!Cast<APlayerController>(It->GetController()))
 		{
 			NewPlayer->Possess(*It);
-			return;
+			break;
 		}
 	}
-	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+	if (!NewPlayer->GetPawn())
+	{
+		Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+	}
+	if (Menu.IsValid())
+	{
+		NewPlayer->SetShowMouseCursor(true);
+		NewPlayer->SetInputMode(FInputModeUIOnly().SetWidgetToFocus(Menu));
+	}
+}
+
+namespace
+{
+	/** The command line the game started with, less every flag the menu sets. */
+	FString BaseCommandLine;
+	TOptional<FFlightSetup> LastSetup;
+	FString WithoutSetupFlags(const FString& Cmd)
+	{
+		static const TCHAR* Flags[] = { TEXT("-Airport="), TEXT("-Runway="), TEXT("-Gate="), TEXT("-Approach="), TEXT("-Time="), TEXT("-Wind="),
+			TEXT("-Gust="), TEXT("-Clouds="), TEXT("-Visibility="), TEXT("-Route="), TEXT("-Cruise="), TEXT("-NoTraffic"), TEXT("-NoParked"),
+			TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly") };
+		TArray<FString> Parts;
+		Cmd.ParseIntoArray(Parts, TEXT(" "));
+		FString Out;
+		for (const FString& P : Parts)
+		{
+			bool bDrop = false;
+			for (const TCHAR* F : Flags)
+			{
+				bDrop |= P.StartsWith(F, ESearchCase::IgnoreCase);
+			}
+			if (!bDrop)
+			{
+				Out += (Out.IsEmpty() ? TEXT("") : TEXT(" ")) + P;
+			}
+		}
+		return Out;
+	}
+}
+
+void AFlightSimGameMode::ShowMenu()
+{
+	UGameViewportClient* Viewport = GetWorld()->GetGameViewport();
+	if (!Viewport)
+	{
+		return;
+	}
+	const FFlightSetup Setup = LastSetup.IsSet() ? LastSetup.GetValue() : FFlightSetup::FromCommandLine(FCommandLine::Get());
+	const TSharedRef<SFlightStartMenu> Widget = SNew(SFlightStartMenu)
+		.Setup(Setup)
+		.OnFly(TDelegate<void(const FFlightSetup&)>::CreateUObject(this, &AFlightSimGameMode::Fly));
+	Menu = Widget;
+	Viewport->AddViewportWidgetContent(Menu.ToSharedRef(), 100);
+	UGameplayStatics::SetGamePaused(this, true);
+	UE_LOG(LogFlightSimWorld, Log, TEXT("Start menu shown"));
+	// -MenuAutoFly presses Fly after 3 s, and the menu is captured to Menu.png first, for testing.
+	if (FParse::Param(FCommandLine::Get(), TEXT("MenuAutoFly")))
+	{
+		const double Start = FPlatformTime::Seconds();
+		TWeakObjectPtr<AFlightSimGameMode> Self(this);
+		bool bShot = false;
+		MenuTicker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Self, Start, Widget, bShot, bPressed = false](float) mutable
+		{
+			if (!Self.IsValid())
+			{
+				return false;
+			}
+			if (!bShot && FPlatformTime::Seconds() - Start > 1.5)
+			{
+				bShot = true;
+				FScreenshotRequest::RequestScreenshot(TEXT("Menu.png"), true, false);
+			}
+			if (!bPressed && FPlatformTime::Seconds() - Start > 3.0)
+			{
+				// Through the button, so the menu's own checks run. A refused setup stays on the menu,
+				// which is captured to MenuError.png before the test quits, since the paused world
+				// would never end the flight test.
+				bPressed = true;
+				Widget->PressFly();
+				if (Widget->GetError().IsEmpty())
+				{
+					return false;
+				}
+				UE_LOG(LogFlightSimWorld, Log, TEXT("Start menu refused: %s"), *Widget->GetError().ToString());
+				FScreenshotRequest::RequestScreenshot(TEXT("MenuError.png"), true, false);
+			}
+			if (bPressed && FPlatformTime::Seconds() - Start > 4.5)
+			{
+				FPlatformMisc::RequestExit(false, TEXT("MenuAutoFly"));
+				return false;
+			}
+			return true;
+		}));
+	}
+}
+
+void AFlightSimGameMode::Fly(const FFlightSetup& Setup)
+{
+	if (BaseCommandLine.IsEmpty())
+	{
+		BaseCommandLine = WithoutSetupFlags(FCommandLine::Get());
+	}
+	LastSetup = Setup;
+	const FString Cmd = BaseCommandLine + Setup.ToArgs() + TEXT(" -MenuDone");
+	FCommandLine::Set(*Cmd);
+	UE_LOG(LogFlightSimWorld, Log, TEXT("Flying:%s"), *Setup.ToArgs());
+	if (UGameViewportClient* Viewport = GetWorld()->GetGameViewport(); Viewport && Menu.IsValid())
+	{
+		Viewport->RemoveViewportWidgetContent(Menu.ToSharedRef());
+	}
+	Menu.Reset();
+	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+	{
+		PC->SetShowMouseCursor(false);
+		PC->SetInputMode(FInputModeGameOnly());
+	}
+	UGameplayStatics::SetGamePaused(this, false);
+	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
+}
+
+void AFlightSimGameMode::ReturnToMenu()
+{
+	if (BaseCommandLine.IsEmpty())
+	{
+		BaseCommandLine = WithoutSetupFlags(FCommandLine::Get());
+	}
+	if (!LastSetup.IsSet())
+	{
+		LastSetup = FFlightSetup::FromCommandLine(FCommandLine::Get());
+	}
+	FCommandLine::Set(*(BaseCommandLine + TEXT(" -ShowMenu")));
+	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
 }
 
 void AFlightSimGameMode::StartPlay()
@@ -69,10 +205,31 @@ void AFlightSimGameMode::StartPlay()
 		GetWorld()->SpawnActor<ATrafficActor>();
 	}
 	Super::StartPlay();
+	// The menu comes up when nothing on the command line says how to start.
+	const TCHAR* Cmd = FCommandLine::Get();
+	const bool bSetUp = FParse::Param(Cmd, TEXT("MenuDone")) || FParse::Param(Cmd, TEXT("FlightTest")) || FParse::Param(Cmd, TEXT("NoMenu"))
+		|| FCString::Stristr(Cmd, TEXT("-Airport=")) || FCString::Stristr(Cmd, TEXT("-Gate=")) || FCString::Stristr(Cmd, TEXT("-Approach="))
+		|| FCString::Stristr(Cmd, TEXT("-Route=")) || FCString::Stristr(Cmd, TEXT("-Runway="));
+	if (FParse::Param(Cmd, TEXT("ShowMenu")) || (!bSetUp && !FApp::IsUnattended()))
+	{
+		ShowMenu();
+	}
 }
 
 void AFlightSimGameMode::EndPlay(const EEndPlayReason::Type Reason)
 {
+	if (MenuTicker.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(MenuTicker);
+	}
+	if (Menu.IsValid())
+	{
+		if (UGameViewportClient* Viewport = GetWorld()->GetGameViewport())
+		{
+			Viewport->RemoveViewportWidgetContent(Menu.ToSharedRef());
+		}
+		Menu.Reset();
+	}
 	GetWorldTimerManager().ClearTimer(AirportTimer);
 	if (Terrain)
 	{

@@ -429,6 +429,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Lnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnLnavToggle);
 	Input->BindAction(Actions["Vnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnVnavToggle);
 	Input->BindAction(Actions["Radio"], ETriggerEvent::Started, this, &AAircraftPawn::OnRadioCall);
+	Input->BindAction(Actions["Menu"], ETriggerEvent::Started, this, &AAircraftPawn::OnMenu);
 	Input->BindAction(Actions["Map"], ETriggerEvent::Started, this, &AAircraftPawn::OnMapToggle);
 	Input->BindAction(Actions["TaxiRoute"], ETriggerEvent::Started, this, &AAircraftPawn::OnTaxiRoute);
 	Input->BindAction(Actions["Pause"], ETriggerEvent::Started, this, &AAircraftPawn::OnPauseToggle);
@@ -490,6 +491,7 @@ void AAircraftPawn::BuildInput()
 	Map(Action("Lnav", EV::Boolean), EKeys::N);
 	Map(Action("Vnav", EV::Boolean), EKeys::J);
 	Map(Action("Radio", EV::Boolean), EKeys::C);
+	Map(Action("Menu", EV::Boolean), EKeys::F10);
 	Map(Action("Map", EV::Boolean), EKeys::M);
 	Map(Action("TaxiRoute", EV::Boolean), EKeys::K);
 	Map(Action("Pause", EV::Boolean), EKeys::SpaceBar);
@@ -1301,6 +1303,14 @@ void AAircraftPawn::OnLnavToggle()
 		AP.AltitudeFt = Route[ActiveWp].AltitudeFt;
 	}
 	UE_LOG(LogAircraft, Display, TEXT("LNAV on: direct %s"), *Route[ActiveWp].Name);
+}
+
+void AAircraftPawn::OnMenu()
+{
+	if (AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
+	{
+		Mode->ReturnToMenu();
+	}
 }
 
 void AAircraftPawn::OnVnavToggle()

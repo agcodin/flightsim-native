@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "Containers/Ticker.h"
 #include "FlightSimGameMode.generated.h"
 
 class AAirportActor;
@@ -48,6 +49,8 @@ public:
 	void GetDeparture(FString& Icao, FString& Ident, double& Lat, double& Lon) const { Icao = DepartureIcao; Ident = DepartureIdent; Lat = DepartureLat; Lon = DepartureLon; }
 
 	virtual void StartPlay() override;
+	/** F10: back to the start menu, with the settings of this flight filled in. */
+	void ReturnToMenu();
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 protected:
@@ -61,6 +64,11 @@ private:
 	static FApproachRunway MakeApproach(const struct FAirport& Airport, const struct FRunway& Rwy, int32 End, const class ACesiumGeoreference* Geo);
 
 	TSharedPtr<FOpenTerrainServer> Terrain;
+	/** The start menu, shown when the game starts without setup flags, or with -ShowMenu. */
+	void ShowMenu();
+	void Fly(const struct FFlightSetup& Setup);
+	TSharedPtr<class SWidget> Menu;
+	FTSTicker::FDelegateHandle MenuTicker;
 	TMap<FString, TObjectPtr<AAirportActor>> Airports;
 	TSet<FString> Resolving;
 	FTimerHandle AirportTimer;

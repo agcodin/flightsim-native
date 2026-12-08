@@ -122,6 +122,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Play the ATIS | I | |
 | Call ATC with the next request (pushback, taxi, departure, approach, landing, gate) | C | |
 | List of keys on screen (`-Help` shows it from the start) | H | |
+| Back to the start menu | F10 | |
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
@@ -523,6 +524,21 @@ The runway material (`make_materials.py`) feeds vertex colours into the base col
 version named a pin that doesn't exist, which left the colour unconnected, and the triangles were
 wound the wrong way, so before this the generated runways were invisible and only the photo's
 own paint showed. Rendered checks now look for the dark asphalt to tell the two apart.
+
+## Start menu
+
+Started with no flags, the game opens on a start menu (`StartMenu.*`, a Slate widget) over a paused
+world. It asks for the airport by ICAO code and where to start, which can be a runway end, a gate
+or a distance out on final from 1 to 20 nm. It also takes the hour, the wind and gusts, the clouds,
+the visibility, a `-Route=` and cruise level, and whether to have AI traffic and parked airliners.
+The menu checks the airport, the runway and the numbers before it lets you fly, and Fly turns the
+choices into the same command-line flags the rest of this README describes and reloads the level
+with them. F10 in flight comes back to the menu with the last flight's settings filled in.
+`-ShowMenu` forces the menu even when other flags are given, and `-NoMenu` skips it. Test runs
+(`-FlightTest`, `-unattended`) never show it unless asked. `-MenuAutoFly` takes a screenshot of
+the menu and presses Fly by itself, which is how it was tested.
+
+![The start menu, set for Oakland runway 30 at 7 pm](docs/screens/start_menu.png)
 
 ## Sound
 

@@ -427,6 +427,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Autopilot"], ETriggerEvent::Started, this, &AAircraftPawn::OnAutopilotToggle);
 	Input->BindAction(Actions["ApproachMode"], ETriggerEvent::Started, this, &AAircraftPawn::OnApproachToggle);
 	Input->BindAction(Actions["Lnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnLnavToggle);
+	Input->BindAction(Actions["Vnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnVnavToggle);
 	Input->BindAction(Actions["Map"], ETriggerEvent::Started, this, &AAircraftPawn::OnMapToggle);
 	Input->BindAction(Actions["TaxiRoute"], ETriggerEvent::Started, this, &AAircraftPawn::OnTaxiRoute);
 	Input->BindAction(Actions["Pause"], ETriggerEvent::Started, this, &AAircraftPawn::OnPauseToggle);
@@ -486,6 +487,7 @@ void AAircraftPawn::BuildInput()
 	Map(Action("Autopilot", EV::Boolean), EKeys::Z);
 	Map(Action("ApproachMode", EV::Boolean), EKeys::X);
 	Map(Action("Lnav", EV::Boolean), EKeys::N);
+	Map(Action("Vnav", EV::Boolean), EKeys::J);
 	Map(Action("Map", EV::Boolean), EKeys::M);
 	Map(Action("TaxiRoute", EV::Boolean), EKeys::K);
 	Map(Action("Pause", EV::Boolean), EKeys::SpaceBar);
@@ -952,6 +954,10 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 				// With -Route= the test flies the route instead of the two turns.
 				ApTurnTime = -1;
 				OnLnavToggle();
+				if (FParse::Param(FCommandLine::Get(), TEXT("Vnav")))
+				{
+					OnVnavToggle();
+				}
 			}
 		}
 		if (AP.bOn)
@@ -1093,6 +1099,12 @@ TArray<FWaypoint> AAircraftPawn::ParseRoute(const FString& Text)
 	TArray<FWaypoint> Out;
 	TArray<FString> Parts;
 	Text.ParseIntoArray(Parts, TEXT("+"));
+	// Navaid idents repeat around the world, so each is the one nearest the point before it,
+	// starting from the departure airport.
+	FString Departure = TEXT("KSFO");
+	FParse::Value(FCommandLine::Get(), TEXT("Airport="), Departure);
+	const FAirport* Dep = FAirportDatabase::Get().Find(Departure.ToUpper());
+	double RefLat = Dep ? Dep->Lat : 0.0, RefLon = Dep ? Dep->Lon : 0.0;
 	for (FString Part : Parts)
 	{
 		FWaypoint W;
@@ -1108,17 +1120,32 @@ TArray<FWaypoint> AAircraftPawn::ParseRoute(const FString& Text)
 			W.Lon = FCString::Atod(*LonText);
 			W.Name = FString::Printf(TEXT("%.2f,%.2f"), W.Lat, W.Lon);
 		}
-		else if (const FAirport* A = FAirportDatabase::Get().Find(Part.ToUpper()))
+		else if (const FAirport* A = Part.Len() == 4 ? FAirportDatabase::Get().Find(Part.ToUpper()) : nullptr)
 		{
 			W.Lat = A->Lat;
 			W.Lon = A->Lon;
 			W.Name = A->Icao;
+			W.bAirport = true;
+			double Elev = 0;
+			for (const FRunway& R : A->Runways)
+			{
+				Elev += (R.Ends[0].ElevationFt + R.Ends[1].ElevationFt) / (2.0 * A->Runways.Num());
+			}
+			W.ElevationFt = Elev;
+		}
+		else if (const FNavaid* N = FNavaidDatabase::Get().FindNearest(Part, RefLat, RefLon))
+		{
+			W.Lat = N->Lat;
+			W.Lon = N->Lon;
+			W.Name = N->Ident;
 		}
 		else
 		{
-			UE_LOG(LogAircraft, Warning, TEXT("Route: no airport called %s, skipped"), *Part);
+			UE_LOG(LogAircraft, Warning, TEXT("Route: no airport or navaid called %s, skipped"), *Part);
 			continue;
 		}
+		RefLat = W.Lat;
+		RefLon = W.Lon;
 		Out.Add(W);
 	}
 	return Out;
@@ -1274,6 +1301,107 @@ void AAircraftPawn::OnLnavToggle()
 	UE_LOG(LogAircraft, Display, TEXT("LNAV on: direct %s"), *Route[ActiveWp].Name);
 }
 
+void AAircraftPawn::OnVnavToggle()
+{
+	if (AP.bVnav)
+	{
+		AP.bVnav = false;
+		TopOfDescentM = -1;
+		UE_LOG(LogAircraft, Display, TEXT("VNAV off, holding %.0f ft"), AP.AltitudeFt);
+		return;
+	}
+	if (!AP.bLnav)
+	{
+		OnLnavToggle();
+		if (!AP.bLnav)
+		{
+			return;
+		}
+	}
+	// The cruise altitude: -Cruise= (feet, or FL350), else the highest altitude in the route, else the one the autopilot holds now.
+	FString Cruise;
+	double Ft = 0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("Cruise="), Cruise))
+	{
+		Ft = Cruise.StartsWith(TEXT("FL"), ESearchCase::IgnoreCase) ? FCString::Atod(*Cruise.Mid(2)) * 100.0 : FCString::Atod(*Cruise);
+	}
+	for (const FWaypoint& W : Route)
+	{
+		if (Ft <= 0 || Cruise.IsEmpty())
+		{
+			Ft = FMath::Max(Ft, W.AltitudeFt);
+		}
+	}
+	AP.CruiseFt = Ft > 0 ? Ft : AP.AltitudeFt;
+	AP.bVnav = true;
+	UE_LOG(LogAircraft, Display, TEXT("VNAV on, cruise %.0f ft"), AP.CruiseFt);
+}
+
+double AAircraftPawn::DistanceAlongRouteM(int32 K) const
+{
+	if (!Route.IsValidIndex(ActiveWp) || K < ActiveWp)
+	{
+		return 0;
+	}
+	const FAircraftState& S = FDM->AircraftState;
+	double Brg;
+	double D = GreatCircle(S.Latitude, S.Longitude, Route[ActiveWp].Lat, Route[ActiveWp].Lon, Brg);
+	for (int32 J = ActiveWp; J < K && J + 1 < Route.Num(); ++J)
+	{
+		D += GreatCircle(Route[J].Lat, Route[J].Lon, Route[J + 1].Lat, Route[J + 1].Lon, Brg);
+	}
+	return D;
+}
+
+void AAircraftPawn::UpdateVnav()
+{
+	if (!Route.IsValidIndex(ActiveWp))
+	{
+		AP.bVnav = false;
+		TopOfDescentM = -1;
+		return;
+	}
+	const FAircraftState& S = FDM->AircraftState;
+	const double AltFt = S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084;
+	// 3 degrees is 318 ft per nautical mile. Aim 10 s ahead, so the altitude hold, which lags a
+	// moving target, stays on the path.
+	constexpr double FtPerM = 318.0 / 1852.0;
+	const double Lead = FMath::Max(S.GroundSpeedKts, 100.0) * 0.514444 * 10.0;
+	double Target = AP.CruiseFt;
+	double Tod = DBL_MAX;
+	for (int32 K = ActiveWp; K < Route.Num(); ++K)
+	{
+		const FWaypoint& W = Route[K];
+		// A destination airport without an altitude is crossed 1,500 ft above the field.
+		const double At = W.AltitudeFt >= 0 ? W.AltitudeFt : (W.bAirport && K == Route.Num() - 1 ? W.ElevationFt + 1500.0 : -1.0);
+		if (At < 0)
+		{
+			continue;
+		}
+		const double D = DistanceAlongRouteM(K);
+		Target = FMath::Min(Target, At + FMath::Max(D - Lead, 0.0) * FtPerM);
+		if (At < AP.CruiseFt)
+		{
+			Tod = FMath::Min(Tod, D - (AP.CruiseFt - At) / FtPerM);
+		}
+		// A climb to the active waypoint's altitude levels off there rather than going on up.
+		if (K == ActiveWp && At >= AltFt - 200.0)
+		{
+			Target = FMath::Min(Target, At);
+		}
+	}
+	TopOfDescentM = Tod < DBL_MAX ? Tod : -1;
+	static double NextVnavLog = 0;
+	if (GetWorld()->GetTimeSeconds() >= NextVnavLog)
+	{
+		NextVnavLog = GetWorld()->GetTimeSeconds() + 20.0;
+		UE_LOG(LogAircraft, Display, TEXT("VNAV to %s (%.1f nm), target %.0f ft, cruise %.0f, T/D %.1f nm, last %s %.1f nm at %.0f"),
+			*Route[ActiveWp].Name, DistanceAlongRouteM(ActiveWp) / 1852.0, Target, AP.CruiseFt, TopOfDescentM / 1852.0,
+			*Route.Last().Name, DistanceAlongRouteM(Route.Num() - 1) / 1852.0, Route.Last().bAirport ? Route.Last().ElevationFt + 1500.0 : Route.Last().AltitudeFt);
+	}
+	AP.AltitudeFt = FMath::Clamp(FMath::RoundToDouble(Target / 10.0) * 10.0, 0.0, 45000.0);
+}
+
 void AAircraftPawn::UpdateLnav()
 {
 	if (!Route.IsValidIndex(ActiveWp))
@@ -1315,7 +1443,9 @@ void AAircraftPawn::UpdateLnav()
 		double NextCrs;
 		GreatCircle(To.Lat, To.Lon, Route[ActiveWp + 1].Lat, Route[ActiveWp + 1].Lon, NextCrs);
 		const double Turn = FMath::Abs(FMath::FindDeltaAngleDegrees(LegCrs, NextCrs));
-		Lead = FMath::Max(Lead, 1.4 * Radius * FMath::Tan(FMath::DegreesToRadians(FMath::Min(Turn, 150.0) / 2.0)));
+		// Near reversals would start the turn miles early and cut the corner, so the lead stops
+		// growing at 120 degrees and 8 km and the rest of the turn overshoots a little.
+		Lead = FMath::Max(Lead, FMath::Min(8000.0, 1.4 * Radius * FMath::Tan(FMath::DegreesToRadians(FMath::Min(Turn, 120.0) / 2.0))));
 	}
 	if (ToGo < Lead)
 	{
@@ -1329,7 +1459,7 @@ void AAircraftPawn::UpdateLnav()
 			UE_LOG(LogAircraft, Display, TEXT("LNAV: passed %s, the end of the route; holding heading %.0f"), *To.Name, AP.HeadingDeg);
 			return;
 		}
-		if (Route[ActiveWp].AltitudeFt >= 0)
+		if (Route[ActiveWp].AltitudeFt >= 0 && !AP.bVnav)
 		{
 			AP.AltitudeFt = Route[ActiveWp].AltitudeFt;
 		}
@@ -1342,6 +1472,10 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 	if (!AP.bOn)
 	{
 		return;
+	}
+	if (AP.bVnav && !AP.bApproach)
+	{
+		UpdateVnav();
 	}
 	const FAircraftState& S = FDM->AircraftState;
 	const double Pitch = S.LocalEulerAngles.Pitch, Roll = S.LocalEulerAngles.Roll;

@@ -679,3 +679,84 @@ namespace Geo
 		OutLon = FMath::RadiansToDegrees(L1);
 	}
 }
+
+FNavaidDatabase& FNavaidDatabase::Get()
+{
+	static FNavaidDatabase Db;
+	return Db;
+}
+
+FNavaidDatabase::FNavaidDatabase()
+{
+	const FString Path = FPaths::ProjectDir() / TEXT("Data/navaids.tsv");
+	TArray<FString> Lines;
+	if (!FFileHelper::LoadFileToStringArray(Lines, *Path))
+	{
+		UE_LOG(LogGeoData, Warning, TEXT("No navaid list at %s; routes can only use airports and lat/lon points"), *Path);
+		return;
+	}
+	for (int32 K = 1; K < Lines.Num(); ++K)
+	{
+		TArray<FString> F;
+		Lines[K].ParseIntoArray(F, TEXT("\t"), /*InCullEmpty=*/false);
+		if (F.Num() < 8)
+		{
+			continue;
+		}
+		FNavaid& N = Navaids.AddDefaulted_GetRef();
+		N.Ident = F[0];
+		N.Type = F[1];
+		N.FreqKhz = FCString::Atod(*F[2]);
+		N.Lat = FCString::Atod(*F[3]);
+		N.Lon = FCString::Atod(*F[4]);
+		N.Name = F[7];
+		const int32 Index = Navaids.Num() - 1;
+		ByIdent.Add(N.Ident, Index);
+		ByCell.Add(Cell(FMath::FloorToInt32(N.Lat), FMath::FloorToInt32(N.Lon)), Index);
+	}
+	UE_LOG(LogGeoData, Log, TEXT("%d navaids"), Navaids.Num());
+}
+
+const FNavaid* FNavaidDatabase::FindNearest(const FString& Ident, double Lat, double Lon) const
+{
+	const FNavaid* Best = nullptr;
+	double BestD = DBL_MAX;
+	const FString Key = Ident.ToUpper();
+	for (auto It = ByIdent.CreateConstKeyIterator(Key); It; ++It)
+	{
+		const FNavaid& N = Navaids[It.Value()];
+		const double D = Geo::DistanceM(Lat, Lon, N.Lat, N.Lon);
+		if (D < BestD)
+		{
+			BestD = D;
+			Best = &N;
+		}
+	}
+	return Best;
+}
+
+TArray<const FNavaid*> FNavaidDatabase::Near(double Lat, double Lon, double RadiusM) const
+{
+	TArray<const FNavaid*> Out;
+	const int32 DLat = FMath::CeilToInt32(RadiusM / 111000.0);
+	const int32 DLon = FMath::Min(180, FMath::CeilToInt32(RadiusM / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(Lat))))));
+	for (int32 La = FMath::FloorToInt32(Lat) - DLat; La <= FMath::FloorToInt32(Lat) + DLat; ++La)
+	{
+		if (La < -90 || La >= 90)
+		{
+			continue;
+		}
+		for (int32 Lo = FMath::FloorToInt32(Lon) - DLon; Lo <= FMath::FloorToInt32(Lon) + DLon; ++Lo)
+		{
+			for (auto It = ByCell.CreateConstKeyIterator(Cell(La, Lo)); It; ++It)
+			{
+				const FNavaid& N = Navaids[It.Value()];
+				if (Geo::DistanceM(Lat, Lon, N.Lat, N.Lon) <= RadiusM)
+				{
+					Out.Add(&N);
+				}
+			}
+		}
+	}
+	return Out;
+}

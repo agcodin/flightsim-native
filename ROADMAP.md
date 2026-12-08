@@ -10,9 +10,11 @@ order they should be built in, since later items lean on earlier ones.
   leg (done on 2026-12-07 for airports and lat/lon points from `-Route=`). Still to add are navaids
   and named fixes, loading plans from a file, and editing the route in flight.
 - VNAV that holds a cruise altitude and plans the top of descent so the aircraft reaches the
-  approach at the right height and speed.
+  approach at the right height and speed (done on 2026-12-07 for heights; speed limits such as
+  250 kt below 10,000 ft are still to add).
 - A navigation database of VORs, NDBs, ILS frequencies and named fixes (OurAirports has navaids as
-  public domain data), so routes can use real names.
+  public domain data), so routes can use real names (navaids done on 2026-12-07; named fixes and ILS
+  frequencies have no open source yet).
 - SIDs, STARs and published approaches. These need procedure data, and the open sources are thin,
   so this may stay limited to straight-in ILS approaches built from runway data.
 - A navigation display showing the route, the aircraft's track, nearby airports and navaids, and

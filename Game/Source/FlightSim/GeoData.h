@@ -128,6 +128,32 @@ private:
 	static int32 Cell(int32 LatI, int32 LonI) { return (LatI + 90) * 360 + ((LonI + 540) % 360); }
 };
 
+/** A radio navaid from Game/Data/navaids.tsv (OurAirports, public domain; see Game/Scripts/make_navaids.py). */
+struct FNavaid
+{
+	FString Ident, Type, Name;
+	double Lat = 0, Lon = 0, FreqKhz = 0;
+	bool IsVor() const { return Type.Contains(TEXT("VOR")) || Type == TEXT("TACAN"); }
+};
+
+class FLIGHTSIM_API FNavaidDatabase
+{
+public:
+	static FNavaidDatabase& Get();
+	/** The navaid with this ident nearest the point (idents repeat around the world), or null. */
+	const FNavaid* FindNearest(const FString& Ident, double Lat, double Lon) const;
+	/** Navaids within RadiusM of the point. */
+	TArray<const FNavaid*> Near(double Lat, double Lon, double RadiusM) const;
+	int32 Num() const { return Navaids.Num(); }
+
+private:
+	FNavaidDatabase();
+	TArray<FNavaid> Navaids;
+	TMultiMap<FString, int32> ByIdent;
+	TMultiMap<int32, int32> ByCell;
+	static int32 Cell(int32 LatI, int32 LonI) { return (LatI + 90) * 360 + ((LonI + 540) % 360); }
+};
+
 namespace Geo
 {
 	constexpr double EarthRadiusM = 6371008.8;

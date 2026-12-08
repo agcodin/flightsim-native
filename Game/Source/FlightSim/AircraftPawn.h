@@ -58,6 +58,8 @@ struct FAutopilot
 	bool bGlideslope = false, bFlare = false, bRollout = false;
 	double HeadingDeg = 0, AltitudeFt = 0, SpeedKts = 0;
 	bool bLnav = false;          // LNAV: steers along the route's legs instead of holding HeadingDeg
+	bool bVnav = false;          // VNAV: sets AltitudeFt from the route's altitudes and the cruise altitude
+	double CruiseFt = 0;
 };
 
 /** A point on the route: an airport (its reference point) or a latitude and longitude, with an optional altitude to cross at. */
@@ -66,6 +68,8 @@ struct FWaypoint
 	FString Name;
 	double Lat = 0, Lon = 0;
 	double AltitudeFt = -1;   // the autopilot's altitude once this leg is active; -1 keeps it
+	bool bAirport = false;
+	double ElevationFt = 0;   // airports only
 };
 
 /**
@@ -279,6 +283,16 @@ private:
 	void OnApproachToggle();
 	/** N: LNAV on or off (engaging the autopilot if needed); flies the -Route= legs. */
 	void OnLnavToggle();
+	void OnVnavToggle();
+	/** Sets the altitude target for VNAV: the cruise altitude, under the 3 degree path down to each later altitude. */
+	void UpdateVnav();
+public:
+	/** Where VNAV's descent starts, in metres along the route from here; negative once descending or with no descent ahead. */
+	double GetTopOfDescentM() const { return TopOfDescentM; }
+	/** The route's along-track distance from here to waypoint K, in metres. */
+	double DistanceAlongRouteM(int32 K) const;
+private:
+	double TopOfDescentM = -1;
 	/** Sets AP.HeadingDeg to fly the active leg and moves to the next waypoint before reaching this one. */
 	void UpdateLnav();
 	TArray<FWaypoint> Route;

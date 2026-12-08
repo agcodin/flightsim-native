@@ -82,9 +82,13 @@ void AFlightSimHUD::DrawHUD()
 			const int32 Minutes = FMath::Max(1, FMath::RoundToInt32(Nm / Ac.GroundSpeedKts * 60.0));
 			return Minutes < 60 ? FString::Printf(TEXT("%d MIN"), Minutes) : FString::Printf(TEXT("%d:%02d"), Minutes / 60, Minutes % 60);
 		};
-		const FString Line = FString::Printf(TEXT("%s%s  %.1f NM  %s     %s  %.1f NM  %s"),
+		FString Line = FString::Printf(TEXT("%s%s  %.1f NM  %s     %s  %.1f NM  %s"),
 			Plane->GetAutopilot().bLnav ? TEXT("LNAV ") : TEXT(""), *Wps[Next].Name, ToNext, *Time(ToNext),
 			*Wps.Last().Name, Left, *Time(Left));
+		if (Plane->GetAutopilot().bVnav && Plane->GetTopOfDescentM() > 0)
+		{
+			Line += FString::Printf(TEXT("     T/D %.0f NM"), Plane->GetTopOfDescentM() / 1852.0);
+		}
 		const double Y = Plane->IsMapShown() ? (24 + 440 + 6) * S : 24 * S;
 		float W = 0, H = 0;
 		GetTextSize(Line, W, H, GEngine->GetSmallFont(), float(S));
@@ -184,7 +188,7 @@ void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
 		LateralTarget = FString::Printf(TEXT("%s %.1f NM"), *Wp.Name, Nm);
 	}
 	Column(1, !AP.bOn ? FString() : AP.bRollout ? TEXT("ROLLOUT") : bLoc ? TEXT("LOC") : bLnav ? TEXT("LNAV") : TEXT("HDG"), FString(), LateralTarget);
-	Column(2, !AP.bOn ? FString() : AP.bFlare ? TEXT("FLARE") : AP.bGlideslope ? TEXT("G/S") : TEXT("ALT"),
+	Column(2, !AP.bOn ? FString() : AP.bFlare ? TEXT("FLARE") : AP.bGlideslope ? TEXT("G/S") : AP.bVnav && !AP.bApproach ? TEXT("VNAV") : TEXT("ALT"),
 		AP.bOn && AP.bApproach && !AP.bGlideslope ? TEXT("G/S") : FString(),
 		AP.bOn && !AP.bGlideslope ? FString::Printf(TEXT("%.0f FT"), AP.AltitudeFt) : FString());
 	Column(3, AP.bOn ? TEXT("AP") : FString(), FString(), AP.bOn && AP.bApproach ? Plane->GetApproachRunway().Name : FString());
@@ -664,9 +668,67 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
 		Text(TEXT("TAXI ") + Plane->GetTaxiText(), FLinearColor(0.2f, 1.0f, 0.45f), Box.GetCenter().X, Box.Max.Y - 20 * S, Small, true);
 	}
 
+	// Navaids at the longer ranges: VORs as hexagons, NDBs as small circles of dots, with their idents.
+	if (!bGround)
+	{
+		const FLinearColor NavCol(0.45f, 0.85f, 0.7f);
+		for (const FNavaid* N : FNavaidDatabase::Get().Near(Lat0, Lon0, RangeM * 1.5))
+		{
+			const FVector2D P = ToScreen(N->Lat, N->Lon);
+			if (!Inside(P))
+			{
+				continue;
+			}
+			const int32 Sides = N->IsVor() ? 6 : 8;
+			const double Rad = (N->IsVor() ? 6.0 : 4.0) * S;
+			for (int32 K = 0; K < Sides; ++K)
+			{
+				const double A0 = K * 2.0 * UE_DOUBLE_PI / Sides, A1 = (K + 1) * 2.0 * UE_DOUBLE_PI / Sides;
+				const FVector2D P0 = P + FVector2D(FMath::Cos(A0), FMath::Sin(A0)) * Rad;
+				if (N->IsVor())
+				{
+					ClippedLine(P0, P + FVector2D(FMath::Cos(A1), FMath::Sin(A1)) * Rad, Box, NavCol, 1.5f);
+				}
+				else
+				{
+					ClippedLine(P0, P0 + FVector2D(1, 1), Box, NavCol, 2.0f);
+				}
+			}
+			if (!Plane->GetRoute().ContainsByPredicate([&](const FWaypoint& W) { return W.Name == N->Ident; }))
+			{
+				Text(N->Ident, NavCol, P.X + 8 * S, P.Y + 2 * S, Tiny);
+			}
+		}
+	}
+
 	// The route in magenta: from the aircraft to the active waypoint, then on to the last.
 	const TArray<FWaypoint>& Route = Plane->GetRoute();
 	const FAutopilot& AP = Plane->GetAutopilot();
+	// VNAV's top of descent, along the route.
+	if (AP.bVnav && Plane->GetTopOfDescentM() > 0 && Route.IsValidIndex(Plane->GetActiveWaypoint()))
+	{
+		double Left = Plane->GetTopOfDescentM();
+		double FromLat = Lat0, FromLon = Lon0, Brg;
+		for (int32 K = Plane->GetActiveWaypoint(); K < Route.Num(); ++K)
+		{
+			const double Leg = AAircraftPawn::GreatCircle(FromLat, FromLon, Route[K].Lat, Route[K].Lon, Brg);
+			if (Left <= Leg)
+			{
+				const double F = Leg > 0 ? Left / Leg : 0.0;
+				const FVector2D P = ToScreen(FMath::Lerp(FromLat, Route[K].Lat, F), FMath::Lerp(FromLon, Route[K].Lon, F));
+				if (Inside(P))
+				{
+					ClippedLine(P + FVector2D(-5, -5) * S, P + FVector2D(5, 5) * S, Box, FLinearColor(0.3f, 1.0f, 0.4f), 2.0f);
+					ClippedLine(P + FVector2D(-5, 5) * S, P + FVector2D(5, -5) * S, Box, FLinearColor(0.3f, 1.0f, 0.4f), 2.0f);
+					Text(TEXT("T/D"), FLinearColor(0.3f, 1.0f, 0.4f), P.X + 8 * S, P.Y - 7 * S, Tiny);
+				}
+				break;
+			}
+			Left -= Leg;
+			FromLat = Route[K].Lat;
+			FromLon = Route[K].Lon;
+		}
+	}
 	const FLinearColor RouteCol(1.0f, 0.35f, 1.0f);
 	for (int32 K = 0; K < Route.Num(); ++K)
 	{

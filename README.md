@@ -115,6 +115,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Autopilot on / off (holds the present heading, altitude and speed) | Z | |
 | Approach to the runway ahead (localizer, glideslope, autoland) | X | |
 | LNAV on / off (flies the `-Route=` waypoints) | N | |
+| VNAV on / off (climbs and descends along the route) | J | |
 | Moving map on / off, map range (auto, 1 km, 3 km, 15 nm, 40 nm) | M, O | |
 | Taxi route to the departure runway (to a gate after landing), or clear it | K | |
 | Pause, simulation rate (1x, 2x, 4x) | Space, Tab | |
@@ -187,8 +188,9 @@ reversers, which logs the stopping distance (about 1,140 m from brake release).
 few feet of 5,000 and holds 230 kt.
 
 `-Route=` gives the autopilot a flight plan, with waypoints joined by `+`. Each one is an airport's
-ICAO code (its reference point) or `lat,lon`, and either can end in `@feet` to set the autopilot's
-altitude once that leg is active, for example
+four-letter ICAO code (its reference point), a navaid's ident such as `SFO` or `PYE`, or `lat,lon`,
+and any of them can end in `@feet` to set the autopilot's altitude once that leg is active, for
+example
 `-Route=37.70,-122.60@6000+37.85,-122.55+37.78,-122.30@4000+KOAK`. N turns LNAV on (engaging the
 autopilot if it was off) and the aircraft flies great-circle legs from waypoint to waypoint. It
 steers by L1 guidance, aiming at the point on the leg about two turn radii ahead and correcting the
@@ -199,6 +201,28 @@ distance and time left on the whole route. After the last waypoint it holds the 
 has, and X still arms the approach. With `-FlightTestAutopilot` and a route, the test flies the route
 after take-off and logs the cross-track error every second. On the route above it holds the first
 leg within 15 m and rolls out of the 81 and 94 degree turns within 36 m and 12 m of the new legs.
+The early turn stops growing at 120 degrees of turn and 8 km, so a near reversal swings wide instead
+of cutting the corner by miles.
+
+The navaids are OurAirports' 11,008 VORs, VORTACs, TACANs, DMEs and NDBs (public domain), in
+`Game/Data/navaids.tsv`, made by `Game/Scripts/make_navaids.py` from their `navaids.csv`. Idents
+repeat around the world, so each route ident takes the navaid nearest the waypoint before it,
+starting from the departure airport. At the 15 and 40 nm map ranges the map shows VORs as hexagons
+and NDBs as dotted circles, with their idents.
+
+J turns VNAV on (and LNAV with it). VNAV sets the autopilot's altitude from the route. It climbs to
+the cruise altitude, which is `-Cruise=` (feet or `FL350`), else the highest altitude in the route,
+else the one the autopilot holds. A climb to the active waypoint's altitude levels off there. On
+the way down each later altitude is an "at or below" limit, with a 3 degree path (318 ft per nm)
+back from it, and a destination airport without one counts as 1,500 ft above its field. VNAV flies
+the lowest of these, aiming 10 s ahead so the altitude hold doesn't lag the path. The mode line
+shows VNAV with the target, and the map marks the top of descent (T/D) in green, with its distance
+on the route line. With `-Vnav` the autopilot test turns VNAV on with LNAV. On
+`-Route=SAU@8000+PYE+OAK@4000+KOAK -Cruise=12000` it levels at 12,000 ft after Point Reyes, starts
+down 33 nm before Oakland and follows the path within about 30 ft, levelling at 1,510 ft over
+the field. The log gets a `VNAV` line every 20 s.
+
+![VNAV at 12,000 ft, with the top of descent on the map](docs/screens/vnav_top_of_descent.png)
 
 The yaw damper used to damp all yaw, including the yaw a coordinated turn needs, so a 23 degree
 bank turned the aircraft at only 1.3 degrees a second. It now damps only the yaw beyond that (except
@@ -559,7 +583,8 @@ The Google tiles also need adding to your ion account from its Asset Depot (asse
 - Cesium for Unreal: Apache-2.0.
 - Unreal Engine: Epic's EULA.
 - Aircraft models and textures: made here.
-- Airports: OurAirports, public domain.
+- Airports and navaids: OurAirports, public domain.
+- Sound: synthesized in code, no recordings.
 - Geoid: EGM96 from the US National Geospatial-Intelligence Agency, public domain, read from the
   copy in macOS's GeoServices framework.
 - Terrain: AWS Terrain Tiles (Mapzen terrarium), open data built from SRTM, GMTED, ETOPO1 and

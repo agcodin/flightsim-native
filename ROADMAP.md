@@ -23,7 +23,7 @@ order they should be built in, since later items lean on earlier ones.
 ## Airports and ground operations
 
 - Taxiway maps, a moving map of the airport with taxiway names, runways, stands and the aircraft
-  (done on 2026-12-07 as a heading-up HUD map). Zoom levels and a north-up mode are still to add.
+  (done on 2026-12-07 as a heading-up HUD map with five ranges). A north-up mode is still to add.
 - Taxi routing that finds a path along the taxiway graph from the stand to the runway (done on
   2026-12-07, drawn on the map). Still to add are routes back to a stand after landing, avoiding
   runway crossings and drawing the route on the ground.
@@ -66,8 +66,8 @@ order they should be built in, since later items lean on earlier ones.
   2026-12-07.
 - Weight and balance with payload and fuel settings, and V-speeds computed for take-off.
 - Warnings such as stall warning, overspeed, GPWS callouts ("five hundred", "retard"), and the
-  master caution (warnings and spoken radio altitude callouts done on 2026-12-07; terrain
-  warnings, "retard" and the master caution are still to add).
+  master caution (warnings, spoken radio altitude callouts and "retard" done on 2026-12-07;
+  terrain warnings and the master caution are still to add).
 - Sound for the engines, wind, gear, flaps, touchdown and cockpit callouts.
 
 ## Weather and the world

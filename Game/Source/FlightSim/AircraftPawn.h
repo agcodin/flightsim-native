@@ -178,6 +178,8 @@ public:
 	const FLanding& GetLastLanding() const { return LastLanding; }
 	/** How many times I has asked for the ATIS; the HUD plays it when this changes. */
 	int32 GetAtisRequests() const { return AtisRequests; }
+	/** The map's range: 0 picks it automatically (1 km on the ground, 15 nm in the air), else 1 km, 3 km, 15 nm or 40 nm. O cycles it. */
+	int32 GetMapRange() const { return MapRange; }
 	/** Whether the HUD draws the moving map (M toggles it). */
 	bool IsMapShown() const { return bShowMap; }
 
@@ -238,6 +240,8 @@ private:
 	void UpdateFlightLog(float DeltaSeconds);
 	FLanding LastLanding;
 	int32 AtisRequests = 0;
+	int32 MapRange = 0;
+	void OnMapRange() { MapRange = (MapRange + 1) % 5; }
 	void OnAtis() { ++AtisRequests; }
 	bool bLogAirborne = false;
 	double LogStateTime = 0, LastSinkFpm = 0;

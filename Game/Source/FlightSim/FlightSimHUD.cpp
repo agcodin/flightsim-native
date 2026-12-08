@@ -420,6 +420,14 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 			}
 		}
 	}
+	// "Retard" at 25 ft in an autoland flare, when the autothrottle pulls the levers to idle.
+	if (LastRadioFt > 25.0 && Radio <= 25.0 && Plane->GetAutopilot().bFlare && Plane->GetAutopilot().bAutoThrottle)
+	{
+		Callout = TEXT("RETARD");
+		CalloutUntil = Now + 2.0;
+		UE_LOG(LogTemp, Log, TEXT("CALLOUT retard at %.0f ft"), Radio);
+		Say(TEXT("retard, retard"));
+	}
 	LastRadioFt = Radio;
 
 	// The warnings, the most urgent first. The sink rate envelope is roughly GPWS mode 1: 1,500 fpm
@@ -486,8 +494,14 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
 {
 	const FAircraftState& St = Plane->FDM->AircraftState;
-	const bool bGround = St.AltitudeAGLFt < 300.0 && St.GroundSpeedKts < 60.0;
-	const double RangeM = bGround ? 1000.0 : 15.0 * 1852.0;   // from the aircraft to the top edge
+	// The range from the aircraft to the top edge: automatic, or picked with O. Airport detail
+	// (aprons, buildings, stands, taxiway names) only shows at the short ranges.
+	static const double Ranges[] = { 0.0, 1000.0, 3000.0, 15.0 * 1852.0, 40.0 * 1852.0 };
+	static const TCHAR* RangeNames[] = { TEXT(""), TEXT("1 KM"), TEXT("3 KM"), TEXT("15 NM"), TEXT("40 NM") };
+	const bool bOnGround = St.AltitudeAGLFt < 300.0 && St.GroundSpeedKts < 60.0;
+	const int32 RangeIx = Plane->GetMapRange() > 0 ? Plane->GetMapRange() : bOnGround ? 1 : 3;
+	const double RangeM = Ranges[RangeIx];
+	const bool bGround = RangeM <= 3000.0;
 	const double Size = 440 * S;
 	const FBox2D Box(FVector2D(Canvas->ClipX - Size - 24 * S, 24 * S), FVector2D(Canvas->ClipX - 24 * S, 24 * S + Size));
 	Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.82f));
@@ -565,7 +579,7 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
 				if (Inside(P))
 				{
 					Canvas->K2_DrawBox(P - FVector2D(2, 2) * S, FVector2D(4, 4) * S, 1.0f, FLinearColor(0.4f, 0.8f, 1.0f));
-					if (PxPerM * 1000.0 > 200 * S)
+					if (PxPerM * 1000.0 > 250 * S)
 					{
 						Text(Sd.Ref, FLinearColor(0.5f, 0.8f, 1.0f, 0.8f), P.X, P.Y + 3 * S, Tiny, true);
 					}
@@ -621,7 +635,7 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
 	ClippedLine(Me + FVector2D(-5, 10) * S, Me + FVector2D(5, 10) * S, Box, Me1, 2.0f);
 	// Heading and range along the top.
 	Text(FString::Printf(TEXT("%03.0f"), FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0)), White, Box.GetCenter().X, Box.Min.Y + 4 * S, Small, true);
-	Text(bGround ? TEXT("1 KM") : TEXT("15 NM"), FLinearColor(1, 1, 1, 0.7f), Box.Min.X + 8 * S, Box.Min.Y + 4 * S, Tiny);
+	Text(FString(RangeNames[RangeIx]) + (Plane->GetMapRange() == 0 ? TEXT(" AUTO") : TEXT("")), FLinearColor(1, 1, 1, 0.7f), Box.Min.X + 8 * S, Box.Min.Y + 4 * S, Tiny);
 	// A range ring at half the distance to the top.
 	const double Ring = (Me.Y - Box.Min.Y) / 2;
 	for (int32 K = 0; K < 48; ++K)

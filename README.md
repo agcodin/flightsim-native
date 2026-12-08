@@ -115,7 +115,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Autopilot on / off (holds the present heading, altitude and speed) | Z | |
 | Approach to the runway ahead (localizer, glideslope, autoland) | X | |
 | LNAV on / off (flies the `-Route=` waypoints) | N | |
-| Moving map on / off | M | |
+| Moving map on / off, map range (auto, 1 km, 3 km, 15 nm, 40 nm) | M, O | |
 | Taxi route to the departure runway, or clear it | K | |
 | Pause, simulation rate (1x, 2x, 4x) | Space, Tab | |
 | Play the ATIS | I | |
@@ -206,7 +206,9 @@ The HUD has a heading-up moving map in the upper right, which M hides and shows.
 below 300 ft it covers 1 km around the aircraft, with OpenStreetMap's taxiways drawn to scale in
 yellow and labelled with their names, apron and building outlines, the stands with their refs and
 the runways with their numbers. In the air it covers 15 nm with the runways, airport codes and the
-route in magenta, the active leg brighter than the rest.
+route in magenta, the active leg brighter than the rest. O steps the range through automatic, 1 km,
+3 km, 15 nm and 40 nm (`-MapRange=0` to `4` sets it from the start), and the airport detail shows at
+1 and 3 km.
 
 A gate start also plans a taxi route to the departure runway. The taxiway centrelines from
 OpenStreetMap become a graph where ways that share a node join, and a shortest-path search runs
@@ -225,7 +227,7 @@ are PULL UP, STALL (JSBSim's stall warning), SINK RATE, TOO LOW GEAR, FLAP OVERS
 BANK ANGLE. The sink rate envelope is roughly GPWS mode 1, from 1,500 fpm at 50 ft to 5,000 fpm at
 2,450 ft, with pull up 30% beyond it. Flap limits run from 255 kt at flaps 1 to 170 kt at flaps 30,
 and the clean limit is 330 kt. On the way down the radio altitude is called at 2,500, 1,000, 500,
-100, 50, 40, 30, 20 and 10 ft. On a Mac the callouts and warnings are also spoken through the
+100, 50, 40, 30, 20 and 10 ft, and an autoland calls "retard" at 25 ft as the autothrottle closes. On a Mac the callouts and warnings are also spoken through the
 system's text to speech (`/usr/bin/say`), except in unattended runs or with `-nosound`. Normal ILS
 landings, with or without a 20 kt crosswind, get every callout and no warnings, while the
 `-FlightTestAutopilot` climb gets a real FLAP OVERSPEED because it climbs at 267 kt before raising

@@ -39,6 +39,9 @@ public:
 	 */
 	bool PlanTaxi(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const;
 
+	/** The departure airport and runway end that taxi routes and the take-off clearance use. */
+	void GetDeparture(FString& Icao, FString& Ident, double& Lat, double& Lon) const { Icao = DepartureIcao; Ident = DepartureIdent; Lat = DepartureLat; Lon = DepartureLon; }
+
 	virtual void StartPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 

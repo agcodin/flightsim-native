@@ -37,12 +37,13 @@ order they should be built in, since later items lean on earlier ones.
 ## Air traffic control
 
 - A tower and ground controller that gives taxi clearances, take-off and landing clearances, and
-  holds short instructions, at first as text on screen.
+  holds short instructions, at first as text on screen (done on 2026-12-07 as one-way text and
+  speech; read-backs, requests and checking that clearances are followed are still to add).
 - Departure and approach control with vectors, altitude assignments and handoffs between
   frequencies.
 - Radio frequencies tuned on the HUD, so the right controller answers on the right frequency.
-- Speech for the controllers using the operating system's text to speech, and later speech
-  recognition for the pilot's replies.
+- Speech for the controllers using the operating system's text to speech (done on 2026-12-07 with
+  macOS's `say`), and later speech recognition for the pilot's replies.
 - ATIS with the weather, active runway and altimeter setting, built from the sim's own weather.
 
 ## Traffic

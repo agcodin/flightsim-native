@@ -46,6 +46,22 @@ private:
 	double CalloutUntil = 0, NextWarningSpeech = 0;
 	FString LastWarning;
 
+	/**
+	 * Air traffic control as text along the bottom, spoken too: pushback and taxi clearances from
+	 * ground, take-off and landing clearances from tower, and departure and approach in between,
+	 * each given once when the aircraft reaches that point of the flight.
+	 */
+	void DrawAtc(const AAircraftPawn* Plane);
+	struct FAtcMessage
+	{
+		FString Station, Text, Spoken;
+		double ShowAt;
+		bool bSpoken = false;
+	};
+	TArray<FAtcMessage> AtcMessages;
+	bool bAtcPush = false, bAtcTaxi = false, bAtcTakeoff = false, bAtcDeparture = false, bAtcApproach = false, bAtcLand = false, bAtcVacate = false;
+	double AtcStart = -1;
+
 public:
 	/** Speaks the text in the background with /usr/bin/say (macOS only; silent when unattended or with -nosound). */
 	static void Say(const FString& Words, const TCHAR* Voice = nullptr);

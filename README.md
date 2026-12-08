@@ -232,6 +232,24 @@ flaps 5.
 
 ![FLAP OVERSPEED during the autopilot test's climb](docs/screens/flap_overspeed_warning.png)
 
+Air traffic control talks to "FLIGHTSIM 123" in a box along the bottom of the screen, and on a Mac
+it also speaks with the Samantha voice, reading runways, winds and headings digit by digit and
+taxiways in the phonetic alphabet. Each call comes once, when the flight reaches that point.
+
+- Ground approves the pushback when the tug connects, and gives the taxi route ("runway 28L, taxi
+  via Y A G L F, hold short of runway 28L") once the aircraft starts rolling forward.
+- Tower clears the take-off with the wind once the aircraft is within 450 m of the departure end,
+  which happens at once when starting on the runway.
+- Passing 1,500 ft, tower hands over to departure, which climbs the aircraft to the autopilot's
+  altitude (or 5,000 ft).
+- Approach clears the ILS when X arms it, and tower clears the landing with the wind below
+  2,200 ft on the localizer, then asks the aircraft to turn off below 40 kt after landing.
+
+The pilot doesn't read back or call in yet, and nothing checks that the aircraft follows the
+clearances.
+
+![Approach and tower on a 3 nm final](docs/screens/atc_cleared_to_land.png)
+
 | Taxi map and route at SFO's B12 | LNAV turning onto the second leg |
 | --- | --- |
 | ![](docs/screens/ksfo_taxi_map.png) | ![](docs/screens/lnav_route.png) |

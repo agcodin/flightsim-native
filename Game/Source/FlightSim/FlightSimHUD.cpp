@@ -57,6 +57,7 @@ void AFlightSimHUD::DrawHUD()
 		DrawMap(Plane);
 	}
 	DrawWarnings(Plane);
+	DrawAtc(Plane);
 	if (Plane->IsPaused() || Plane->GetSimRate() != 1.0)
 	{
 		const FString State = Plane->IsPaused() ? TEXT("PAUSED") : FString::Printf(TEXT("SIM RATE %gX"), Plane->GetSimRate());
@@ -122,6 +123,183 @@ void AFlightSimHUD::Say(const FString& Words, const TCHAR* Voice)
 	FProcHandle Proc = FPlatformProcess::CreateProc(TEXT("/usr/bin/say"), *Args, true, true, true, nullptr, 0, nullptr, nullptr);
 	FPlatformProcess::CloseProc(Proc);
 #endif
+}
+
+namespace
+{
+	const TCHAR* const Callsign = TEXT("FlightSim one two three");
+	const TCHAR* const CallsignText = TEXT("FLIGHTSIM 123");
+
+	/** A number read digit by digit, as controllers read headings, winds and runways: "two five zero". */
+	FString Digits(const FString& In)
+	{
+		static const TCHAR* Names[] = { TEXT("zero"), TEXT("one"), TEXT("two"), TEXT("three"), TEXT("four"), TEXT("five"), TEXT("six"), TEXT("seven"), TEXT("eight"), TEXT("niner") };
+		TArray<FString> Words;
+		for (const TCHAR C : In)
+		{
+			if (FChar::IsDigit(C))
+			{
+				Words.Add(Names[C - '0']);
+			}
+			else if (C == 'L')
+			{
+				Words.Add(TEXT("left"));
+			}
+			else if (C == 'R')
+			{
+				Words.Add(TEXT("right"));
+			}
+			else if (C == 'C')
+			{
+				Words.Add(TEXT("center"));
+			}
+		}
+		return FString::Join(Words, TEXT(" "));
+	}
+
+	/** Taxiway names as spoken: letters in the phonetic alphabet, numbers as digits. */
+	FString Phonetic(const FString& Ref)
+	{
+		static const TCHAR* Alpha[] = { TEXT("alpha"), TEXT("bravo"), TEXT("charlie"), TEXT("delta"), TEXT("echo"), TEXT("foxtrot"), TEXT("golf"),
+			TEXT("hotel"), TEXT("india"), TEXT("juliet"), TEXT("kilo"), TEXT("lima"), TEXT("mike"), TEXT("november"), TEXT("oscar"), TEXT("papa"),
+			TEXT("quebec"), TEXT("romeo"), TEXT("sierra"), TEXT("tango"), TEXT("uniform"), TEXT("victor"), TEXT("whiskey"), TEXT("x-ray"),
+			TEXT("yankee"), TEXT("zulu") };
+		TArray<FString> Words;
+		for (const TCHAR C : Ref.ToUpper())
+		{
+			if (C >= 'A' && C <= 'Z')
+			{
+				Words.Add(Alpha[C - 'A']);
+			}
+			else if (FChar::IsDigit(C))
+			{
+				Words.Add(Digits(FString(1, &C)));
+			}
+		}
+		return FString::Join(Words, TEXT(" "));
+	}
+}
+
+void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
+{
+	const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>();
+	if (!Mode)
+	{
+		return;
+	}
+	const FAircraftState& St = Plane->FDM->AircraftState;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (AtcStart < 0)
+	{
+		AtcStart = Now;
+	}
+	FString Icao, Ident;
+	double DepLat, DepLon, Brg;
+	Mode->GetDeparture(Icao, Ident, DepLat, DepLon);
+	const bool bGround = Plane->IsOnGroundForHud();
+	const double Radio = St.AltitudeAGLFt - 17.0;
+	double WindFrom, WindKts, GustTo;
+	Plane->GetSurfaceWind(WindFrom, WindKts, GustTo);
+	const FString WindDir = FString::Printf(TEXT("%03.0f"), FMath::Fmod(FMath::RoundToDouble(WindFrom / 10.0) * 10.0 + 360.0, 360.0));
+	const FString WindText = WindKts < 3.0 ? FString(TEXT("wind calm"))
+		: FString::Printf(TEXT("wind %s at %.0f"), *WindDir, WindKts) + (GustTo > 0 ? FString::Printf(TEXT(" gusting %.0f"), GustTo) : FString());
+	const FString WindSpoken = WindKts < 3.0 ? FString(TEXT("wind calm"))
+		: TEXT("wind ") + Digits(WindDir) + TEXT(" at ") + Digits(FString::Printf(TEXT("%.0f"), WindKts)) + (GustTo > 0 ? TEXT(" gusting ") + Digits(FString::Printf(TEXT("%.0f"), GustTo)) : FString());
+	auto Transmit = [&](const FString& Station, const FString& Msg, const FString& Spoken, double Delay = 0.0)
+	{
+		AtcMessages.Add({ Station, Msg, Spoken, Now + Delay });
+		UE_LOG(LogTemp, Log, TEXT("ATC %s: %s"), *Station, *Msg);
+	};
+	const FString GroundStn = Icao + TEXT(" GROUND"), TowerStn = Icao + TEXT(" TOWER");
+
+	if (!bAtcPush && Plane->IsPushingBack())
+	{
+		bAtcPush = true;
+		Transmit(GroundStn, FString::Printf(TEXT("%s, pushback approved."), CallsignText), FString::Printf(TEXT("%s, pushback approved."), Callsign));
+	}
+	if (!bAtcTaxi && !bAtcTakeoff && bGround && !Plane->IsPushingBack() && St.GroundSpeedKts > 3.0 && !Plane->GetTaxiText().IsEmpty())
+	{
+		bAtcTaxi = true;
+		// The route text is "28L VIA A B C".
+		FString Rwy = Plane->GetTaxiText(), Via;
+		Rwy.Split(TEXT(" VIA "), &Rwy, &Via);
+		TArray<FString> Ways;
+		Via.ParseIntoArray(Ways, TEXT(" "));
+		FString ViaSpoken;
+		for (const FString& W : Ways)
+		{
+			ViaSpoken += (ViaSpoken.IsEmpty() ? TEXT("") : TEXT(", ")) + Phonetic(W);
+		}
+		Transmit(GroundStn, FString::Printf(TEXT("%s, runway %s, taxi via %s, hold short of runway %s."), CallsignText, *Rwy, *Via, *Rwy),
+			FString::Printf(TEXT("%s, runway %s, taxi via %s, hold short of runway %s."), Callsign, *Digits(Rwy), *ViaSpoken, *Digits(Rwy)));
+	}
+	const double ToDepartureEnd = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, DepLat, DepLon, Brg);
+	if (!bAtcTakeoff && bGround && Now - AtcStart > 2.0 && ToDepartureEnd < 450.0 && St.GroundSpeedKts < 40.0)
+	{
+		bAtcTakeoff = true;
+		Transmit(TowerStn, FString::Printf(TEXT("%s, %s, runway %s, cleared for takeoff."), CallsignText, *WindText, *Ident),
+			FString::Printf(TEXT("%s, %s, runway %s, cleared for takeoff."), Callsign, *WindSpoken, *Digits(Ident)));
+	}
+	if (bAtcTakeoff && !bAtcDeparture && !bGround && Radio > 1500.0 && St.AltitudeRateFtps > 0.0)
+	{
+		bAtcDeparture = true;
+		const FAutopilot& AP = Plane->GetAutopilot();
+		const double Alt = AP.bOn && AP.AltitudeFt > 2000.0 ? AP.AltitudeFt : 5000.0;
+		Transmit(TowerStn, FString::Printf(TEXT("%s, contact departure. Good day."), CallsignText), FString::Printf(TEXT("%s, contact departure. Good day."), Callsign));
+		Transmit(Icao + TEXT(" DEPARTURE"), FString::Printf(TEXT("%s, radar contact, climb and maintain %.0f."), CallsignText, Alt),
+			FString::Printf(TEXT("%s, radar contact, climb and maintain %s."), Callsign, *FString::Printf(TEXT("%.0f thousand"), FMath::RoundToDouble(Alt / 1000.0))), 6.0);
+	}
+	const FApproachRunway& App = Plane->GetApproachRunway();
+	FString AppIcao, AppIdent;
+	App.Name.Split(TEXT(" "), &AppIcao, &AppIdent);
+	if (!bAtcApproach && !bGround && Plane->GetAutopilot().bApproach)
+	{
+		bAtcApproach = true;
+		Transmit(AppIcao + TEXT(" APPROACH"), FString::Printf(TEXT("%s, cleared ILS runway %s approach."), CallsignText, *AppIdent),
+			FString::Printf(TEXT("%s, cleared I L S runway %s approach."), Callsign, *Digits(AppIdent)));
+	}
+	double Loc, Gs;
+	// Approach first if the approach mode is armed; give the sim a few seconds to settle.
+	if (!bAtcLand && !bGround && Now - AtcStart > 4.0 && (bAtcApproach || !Plane->GetAutopilot().bApproach) && Radio < 2200.0 && St.AltitudeRateFtps < 0.0 && Plane->GetIlsDeviation(Loc, Gs) && FMath::Abs(Loc) < 2.0)
+	{
+		bAtcLand = true;
+		Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), CallsignText, *WindText, *AppIdent),
+			FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), Callsign, *WindSpoken, *Digits(AppIdent)));
+	}
+	if (bAtcLand && !bAtcVacate && bGround && St.GroundSpeedKts < 40.0)
+	{
+		bAtcVacate = true;
+		Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, turn off when able, contact ground."), CallsignText),
+			FString::Printf(TEXT("%s, turn off when able, contact ground."), Callsign));
+	}
+
+	// The last three messages for 25 s each, newest at the bottom, spoken as they appear.
+	TArray<const FAtcMessage*> Shown;
+	for (FAtcMessage& M : AtcMessages)
+	{
+		if (Now >= M.ShowAt && Now < M.ShowAt + 25.0)
+		{
+			if (!M.bSpoken)
+			{
+				M.bSpoken = true;
+				AFlightSimHUD::Say(M.Spoken, TEXT("Samantha"));
+			}
+			Shown.Add(&M);
+		}
+	}
+	const int32 First = FMath::Max(0, Shown.Num() - 3);
+	if (Shown.Num() > First)
+	{
+		const double LineH = 22 * S, W = 760 * S;
+		const double Bottom = Canvas->ClipY - 40 * S;
+		const FBox2D Box(FVector2D(Canvas->ClipX / 2 - W / 2, Bottom - LineH * (Shown.Num() - First) - 8 * S), FVector2D(Canvas->ClipX / 2 + W / 2, Bottom));
+		Frame(Box, Panel);
+		double Y = Box.Min.Y + 4 * S;
+		for (int32 K = First; K < Shown.Num(); ++K, Y += LineH)
+		{
+			Text(Shown[K]->Station + TEXT(": ") + Shown[K]->Text, FLinearColor(0.55f, 0.95f, 1.0f), Box.Min.X + 10 * S, Y, GEngine->GetSmallFont());
+		}
+	}
 }
 
 void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)

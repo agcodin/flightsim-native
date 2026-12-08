@@ -99,6 +99,8 @@ public:
 	void SetWeather(double FromDeg, double Kts, double GustKts, int32 TurbulenceSeverity);
 	/** The wind at the aircraft now: from (degrees true) and speed (knots). */
 	void GetWind(double& FromDeg, double& Kts) const { FromDeg = WindFromDeg; Kts = WindNowKts; }
+	/** The wind as set, 10 m up, as a tower reports it: from (degrees true), knots and gusts (0 if none). */
+	void GetSurfaceWind(double& FromDeg, double& Kts, double& Gust) const { FromDeg = WindFromDeg; Kts = WindKts; Gust = GustKts > 0 ? WindKts + GustKts : 0; }
 	/** The runway the ILS display and the approach mode use (the start runway, or the one X picks). */
 	void SetApproachRunway(const FApproachRunway& Runway) { Approach = Runway; }
 	const FApproachRunway& GetApproachRunway() const { return Approach; }

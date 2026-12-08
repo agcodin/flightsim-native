@@ -26,9 +26,9 @@ order they should be built in, since later items lean on earlier ones.
   which the OpenStreetMap data already supports.
 - Taxi routing that finds a path along the taxiway graph from the stand to the runway (and back
   after landing) and draws it on the ground or on the map.
-- Jet bridges and taxiway signs (in progress on 2026-12-07).
-- Red runway end lights, touchdown zone lights and colour-coded centreline lights (next on the
-  current list).
+- Jet bridges and taxiway signs (done on 2026-12-07).
+- Red runway end lights, touchdown zone lights and colour-coded centreline lights (done on
+  2026-12-07).
 - Stop bars, runway guard lights and lit signs at night.
 - Ground vehicles such as tugs, fuel trucks, catering trucks and baggage carts parked around stands.
 - Doors that open, and the jet bridge docking to the aircraft at the gate.
@@ -58,8 +58,8 @@ order they should be built in, since later items lean on earlier ones.
 - Electrical, hydraulic and fuel systems with failures that can be switched on for training.
 - A full 3D cockpit for the 777 with working primary flight displays, the mode control panel and
   the overhead panel, clicked with the mouse.
-- Aircraft lights (nav lights, strobes, beacon, landing lights and cabin window glow), which are
-  on the current list.
+- Aircraft lights (nav lights, strobes, beacon, landing lights and cabin window glow), done on
+  2026-12-07.
 - Weight and balance with payload and fuel settings, and V-speeds computed for take-off.
 - Warnings such as stall warning, overspeed, GPWS callouts ("five hundred", "retard"), and the
   master caution.

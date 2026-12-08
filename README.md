@@ -327,6 +327,18 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
 - **Nearby airports.** Every two seconds the game mode builds the airports within 40 km of the
   aircraft and removes those beyond 60 km. Starting at SFO brings in Oakland, Moffett, Hayward and
   Half Moon Bay.
+- **Runway lights.** Each light is a small unlit sphere that grows with distance so it keeps its
+  size on screen. Runways get white edge lights every 60 m and a green threshold bar, and those 45 m
+  wide or more also get centreline lights every 15 m, touchdown zone lights (rows of three either
+  side of the centreline every 30 m for the first 900 m), an approach light system on runways of
+  2,400 m or more, and PAPIs. Real fixtures show different colours each way, so these lights come in
+  two sets per runway and the camera's heading picks one. Looking down a runway, the far end shows
+  the red end bar, the centreline turns red and white in turn from 900 m to go and red over the
+  last 300 m, and the edge lights turn amber over the last 600 m. The threshold bar is green from
+  the approach, and the touchdown zone lights only face the pilot landing on them. `-Time=21` shows
+  them at night.
+
+![Short of SFO's 28L at 21:00](docs/screens/ksfo_28L_night_lights.png)
 
 Stands whose gate is mapped on the terminal get a jet bridge in its parked position. Each bridge
 is a rotunda on a column at the gate, a two-part telescoping tunnel with a band of windows, a

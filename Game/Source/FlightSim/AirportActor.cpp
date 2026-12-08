@@ -380,7 +380,7 @@ AAirportActor::AAirportActor()
 
 	PrimaryActorTick.bCanEverTick = true;
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	for (const TCHAR* Name : { TEXT("WhiteLights"), TEXT("GreenLights"), TEXT("RedLights") })
+	for (const TCHAR* Name : { TEXT("WhiteLights"), TEXT("GreenLights"), TEXT("RedLights"), TEXT("AmberLights") })
 	{
 		UInstancedStaticMeshComponent* L = CreateDefaultSubobject<UInstancedStaticMeshComponent>(Name);
 		L->SetupAttachment(Mesh);
@@ -404,11 +404,40 @@ void AAirportActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
-	if (!PC || !PC->PlayerCameraManager || Papis.IsEmpty())
+	if (!PC || !PC->PlayerCameraManager || (Papis.IsEmpty() && Directional.IsEmpty()))
 	{
 		return;
 	}
 	const FVector Eye = PC->PlayerCameraManager->GetCameraLocation() - GetActorLocation();
+	const FVector Look = PC->PlayerCameraManager->GetCameraRotation().Vector();
+	bool bSwapped = false;
+	for (FDirectional& R : Directional)
+	{
+		const int32 State = FVector::DotProduct(Look, R.Dir) >= 0.0 ? 0 : 1;
+		if (State != R.State)
+		{
+			for (int32 Set = 0; Set < 2; ++Set)
+			{
+				if (Set == State || Set == R.State)
+				{
+					for (const FSwapLight& S : R.Sets[Set])
+					{
+						const FTransform T(FQuat::Identity, S.Pos, FVector(Set == State ? S.Size : 0.0f));
+						Lights[S.Colour]->UpdateInstanceTransform(S.Index, T, false, false);
+					}
+				}
+			}
+			R.State = State;
+			bSwapped = true;
+		}
+	}
+	if (bSwapped)
+	{
+		for (UInstancedStaticMeshComponent* L : Lights)
+		{
+			L->MarkRenderStateDirty();
+		}
+	}
 	bool bChanged = false;
 	for (FPapi& P : Papis)
 	{
@@ -600,6 +629,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		L->ClearInstances();
 	}
 	Papis.Reset();
+	Directional.Reset();
 	auto Light = [&](ELight Colour, const FVector& At, double Size)
 	{
 		return Lights[Colour]->AddInstance(FTransform(FQuat::Identity, At, FVector(Size)), /*bWorldSpace=*/false);
@@ -609,26 +639,68 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		const FRunwayFrame F(R, Geo);
 		const double L = F.Length, HW = R.WidthM / 2;
 		const bool bBig = R.WidthM >= 45;
-		// Edge lights every 60 m, 1.5 m outside the pavement, and centreline lights every 15 m on
-		// the wide runways airliners use.
+		FDirectional& Dirs = Directional.AddDefaulted_GetRef();
+		Dirs.Dir = F.Along;
+		// Set 0 is seen looking towards end 1, so by a pilot landing on end 0, and set 1 the other way.
+		// Instances start shrunk to nothing; Tick shows one set.
+		auto DirLight = [&](int32 Set, ELight Colour, const FVector& At, double Size)
+		{
+			Dirs.Sets[Set].Add({ Colour, Light(Colour, At, 0.0), At, float(Size) });
+		};
+		// A light seen as Colour0 looking towards end 1 and as Colour1 looking towards end 0.
+		auto TwoWay = [&](ELight Colour0, ELight Colour1, const FVector& At, double Size)
+		{
+			if (Colour0 == Colour1)
+			{
+				Light(Colour0, At, Size);
+			}
+			else
+			{
+				DirLight(0, Colour0, At, Size);
+				DirLight(1, Colour1, At, Size);
+			}
+		};
+		// Edge lights every 60 m, 1.5 m outside the pavement, amber over the last 600 m ahead on the
+		// wide runways airliners use, which also get centreline lights every 15 m: red and white in
+		// turn from 900 m to go, then red over the last 300 m.
+		auto EdgeColour = [&](double ToGo) { return bBig && ToGo < 600.0 ? Amber : White; };
 		for (double T = 0; T <= L; T += 60.0)
 		{
-			Light(White, F.At(T, -HW - 1.5, 0.4) - Centre, 0.35);
-			Light(White, F.At(T, HW + 1.5, 0.4) - Centre, 0.35);
+			for (const double D : { -HW - 1.5, HW + 1.5 })
+			{
+				TwoWay(EdgeColour(L - T), EdgeColour(T), F.At(T, D, 0.4) - Centre, 0.35);
+			}
 		}
-		for (double T = 15.0; bBig && T < L; T += 15.0)
+		int32 Count = 0;
+		auto CentreColour = [&](double ToGo) { return ToGo < 300.0 || (ToGo < 900.0 && Count % 2) ? Red : White; };
+		for (double T = 15.0; bBig && T < L; T += 15.0, ++Count)
 		{
-			Light(White, F.At(T, 0.6, 0.06) - Centre, 0.22);
+			TwoWay(CentreColour(L - T), CentreColour(T), F.At(T, 0.6, 0.06) - Centre, 0.22);
 		}
 		for (int32 E = 0; E < 2; ++E)
 		{
 			// In each end's own frame: T from that end, D to the right of a pilot landing there.
 			auto At = [&](double T, double D, double Z) { return (E == 0 ? F.At(T, D, Z) : F.At(L - T, -D, Z)) - Centre; };
 			const double Thr = R.Ends[E].DisplacedM;
-			// A green threshold bar across the runway.
+			// A threshold bar across the runway, green to a pilot landing here, and a red end bar
+			// where the pavement ends, red to a pilot rolling out towards this end. Without a
+			// displaced threshold they are the same lights.
 			for (double D = -HW; D <= HW + 0.01; D += 3.0)
 			{
-				Light(Green, At(Thr - 1.0, D, 0.3), 0.35);
+				DirLight(E, Green, At(Thr - 1.0, D, 0.3), 0.35);
+				DirLight(1 - E, Red, At(-1.0, D, 0.3), 0.35);
+			}
+			// Touchdown zone lights on the wide runways: from 30 m to 900 m past the threshold, a
+			// row of three white lights every 30 m either side of the centreline, 18 m apart.
+			for (double T = Thr + 30.0; bBig && T <= Thr + 900.0 && T < L / 2; T += 30.0)
+			{
+				for (const double Side : { -1.0, 1.0 })
+				{
+					for (const double K : { 0.0, 1.5, 3.0 })
+					{
+						DirLight(E, White, At(T, Side * (9.0 + K), 0.06), 0.22);
+					}
+				}
 			}
 			// An approach light system on the long, wide runways: a bar of five every 30 m out to
 			// 720 m, with a 30 m crossbar at 300 m, on stands 1 m up.
@@ -940,8 +1012,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	{
 		if (UMaterialInterface* LightMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_AirportLight.M_AirportLight")))
 		{
-			// Linear colours: warm white, aviation green and red.
-			const FLinearColor Colours[] = { FLinearColor(1.0f, 0.8f, 0.55f), FLinearColor(0.05f, 1.0f, 0.3f), FLinearColor(1.0f, 0.04f, 0.02f) };
+			// Linear colours: warm white, aviation green, red and amber.
+			const FLinearColor Colours[] = { FLinearColor(1.0f, 0.8f, 0.55f), FLinearColor(0.05f, 1.0f, 0.3f), FLinearColor(1.0f, 0.04f, 0.02f), FLinearColor(1.0f, 0.45f, 0.03f) };
 			for (int32 C = 0; C < NumColours; ++C)
 			{
 				UMaterialInstanceDynamic* Glow = UMaterialInstanceDynamic::Create(LightMat, this);
@@ -957,7 +1029,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		UE_LOG(LogTemp, Log, TEXT("%s: %d buildings, %d jet bridges, %d signs, %d triangles"), *Icao, NumBuildings, NumBridges, SignSpots.Num(), Built.I.Num() / 3);
 	}
 	{
-		UE_LOG(LogTemp, Log, TEXT("%s: %d white, %d green and %d red lights, %d PAPI boxes"), *Icao, Lights[White]->GetInstanceCount(),
-			Lights[Green]->GetInstanceCount(), Lights[Red]->GetInstanceCount(), Papis.Num());
+		UE_LOG(LogTemp, Log, TEXT("%s: %d white, %d green, %d red and %d amber lights, %d PAPI boxes"), *Icao, Lights[White]->GetInstanceCount(),
+			Lights[Green]->GetInstanceCount(), Lights[Red]->GetInstanceCount(), Lights[Amber]->GetInstanceCount(), Papis.Num());
 	}
 }

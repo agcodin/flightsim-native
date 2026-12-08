@@ -62,7 +62,7 @@ public:
 	bool bBuiltWithOsm = false;
 
 private:
-	enum ELight : int32 { White, Green, Red, NumColours };
+	enum ELight : int32 { White, Green, Red, Amber, NumColours };
 	/** One PAPI box: white above its angle, red below. Both instances exist; one is shrunk to nothing. */
 	struct FPapi
 	{
@@ -72,6 +72,27 @@ private:
 		bool bWhite;
 	};
 	TArray<FPapi> Papis;
+	/**
+	 * Runway lights whose colour depends on the direction they're seen from: threshold bars (green
+	 * from the approach, red from the runway), touchdown zone lights, the red and red-and-white
+	 * centreline over the last 900 m and the amber edge lights over the last 600 m. Each runway
+	 * keeps two sets, one for looking towards end 1 and one for looking towards end 0, and the
+	 * camera's heading picks which set is shown.
+	 */
+	struct FSwapLight
+	{
+		ELight Colour;
+		int32 Index;
+		FVector Pos;
+		float Size;
+	};
+	struct FDirectional
+	{
+		FVector Dir;  // from end 0 towards end 1
+		int32 State = -1;
+		TArray<FSwapLight> Sets[2];
+	};
+	TArray<FDirectional> Directional;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> LightMaterials;
 	double LightBrightness = 30;

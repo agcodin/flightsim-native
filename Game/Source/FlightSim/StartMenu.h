@@ -33,6 +33,7 @@ public:
 	SLATE_END_ARGS()
 
 	void Construct(const FArguments& InArgs);
+	virtual bool SupportsKeyboardFocus() const override { return true; }
 	/** Presses Fly, as a click would, for -MenuAutoFly. */
 	void PressFly() { Fly(); }
 	FText GetError() const { return Error; }

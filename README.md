@@ -118,6 +118,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Moving map on / off | M | |
 | Taxi route to the departure runway, or clear it | K | |
 | Pause, simulation rate (1x, 2x, 4x) | Space, Tab | |
+| Play the ATIS | I | |
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
@@ -247,6 +248,13 @@ taxiways in the phonetic alphabet. Each call comes once, when the flight reaches
 
 The pilot doesn't read back or call in yet, and nothing checks that the aircraft follows the
 clearances.
+
+I plays the ATIS of the nearest airport within 40 km (`-Atis` plays it at the start). It is built
+from the sim's own weather: the wind from `-Wind=` and `-Gust=`, visibility from `-Visibility=` (10
+statute miles without it), the cloud layer from `-Clouds=` and the departure runway in use. The
+information letter changes every hour. The altimeter is always 29.92 because the sim has no pressure
+model yet. For example, "San Francisco information Bravo, 0120Z. Wind 250 at 12, visibility 5,
+ceiling broken 1500, altimeter 2992. Landing and departing runway 28L."
 
 ![Approach and tower on a 3 nm final](docs/screens/atc_cleared_to_land.png)
 

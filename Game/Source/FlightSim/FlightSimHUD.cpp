@@ -287,6 +287,65 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			FString::Printf(TEXT("%s, turn off when able, contact ground."), Callsign));
 	}
 
+	// I: the ATIS of the nearest airport within 40 km, from the sim's own weather (-Wind=, -Clouds=,
+	// -Visibility=; the sim has no pressure model, so the altimeter is standard).
+	if (Plane->GetAtisRequests() != AtisSeen)
+	{
+		AtisSeen = Plane->GetAtisRequests();
+		const FAirport* Near = nullptr;
+		double Best = 40000.0;
+		for (const FAirport* A : FAirportDatabase::Get().Near(St.Latitude, St.Longitude, 40000.0))
+		{
+			const double D = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, A->Lat, A->Lon, Brg);
+			if (D < Best)
+			{
+				Best = D;
+				Near = A;
+			}
+		}
+		if (Near)
+		{
+			const FDateTime Utc = FDateTime::UtcNow();
+			const TCHAR Letter = TCHAR('A' + Utc.GetHour() % 26);
+			static const TCHAR* Alpha[] = { TEXT("Alpha"), TEXT("Bravo"), TEXT("Charlie"), TEXT("Delta"), TEXT("Echo"), TEXT("Foxtrot"), TEXT("Golf"),
+				TEXT("Hotel"), TEXT("India"), TEXT("Juliet"), TEXT("Kilo"), TEXT("Lima"), TEXT("Mike"), TEXT("November"), TEXT("Oscar"), TEXT("Papa"),
+				TEXT("Quebec"), TEXT("Romeo"), TEXT("Sierra"), TEXT("Tango"), TEXT("Uniform"), TEXT("Victor"), TEXT("Whiskey"), TEXT("X-ray"),
+				TEXT("Yankee"), TEXT("Zulu") };
+			const FString Info = Alpha[Letter - 'A'];
+			FString Clouds;
+			double VisM = 0;
+			FParse::Value(FCommandLine::Get(), TEXT("Clouds="), Clouds);
+			FParse::Value(FCommandLine::Get(), TEXT("Visibility="), VisM);
+			Clouds = Clouds.ToUpper();
+			const double VisSm = VisM > 0 ? VisM / 1609.34 : 10.0;
+			const FString VisText = VisSm >= 10.0 ? FString(TEXT("10")) : VisSm >= 1.0 ? FString::Printf(TEXT("%.0f"), VisSm) : FString::Printf(TEXT("%.2g"), VisSm);
+			FString SkyText = TEXT("sky clear"), SkySpoken = TEXT("sky clear");
+			static const TMap<FString, FString> CoverWords = { { TEXT("FEW"), TEXT("few clouds") }, { TEXT("SCT"), TEXT("scattered") }, { TEXT("BKN"), TEXT("ceiling broken") }, { TEXT("OVC"), TEXT("ceiling overcast") } };
+			if (const FString* Cover = CoverWords.Find(Clouds.Left(3)))
+			{
+				const int32 BaseFt = FCString::Atoi(*Clouds.Mid(3)) * 100;
+				SkyText = FString::Printf(TEXT("%s %d"), **Cover, BaseFt);
+				SkySpoken = FString::Printf(TEXT("%s %s"), **Cover, BaseFt >= 1000 ? *FString::Printf(TEXT("%d thousand%s"), BaseFt / 1000, BaseFt % 1000 ? *FString::Printf(TEXT(" %d hundred"), (BaseFt % 1000) / 100) : TEXT("")) : *FString::Printf(TEXT("%d hundred"), BaseFt / 100));
+			}
+			FString Rwy = Ident;
+			if (!Near->Icao.Equals(Icao) && App.bValid && AppIcao.Equals(Near->Icao))
+			{
+				Rwy = AppIdent;
+			}
+			else if (!Near->Icao.Equals(Icao))
+			{
+				Rwy = Near->Runways.Num() ? Near->Runways[0].Ends[0].Ident : FString();
+			}
+			const FString Place = Near->City.IsEmpty() ? Near->Name : Near->City;
+			const FString Time = Utc.ToString(TEXT("%H%M"));
+			Transmit(Near->Icao + TEXT(" ATIS"),
+				FString::Printf(TEXT("%s information %s, %sZ. %s, visibility %s, %s, altimeter 2992. Landing and departing runway %s. Advise you have %s."),
+					*Place, *Info, *Time, *(WindText.Left(1).ToUpper() + WindText.Mid(1)), *VisText, *SkyText, *Rwy, *Info),
+				FString::Printf(TEXT("%s information %s, %s zulu. %s, visibility %s, %s, altimeter two niner niner two. Landing and departing runway %s. Advise on initial contact you have information %s."),
+					*Place, *Info, *Digits(Time), *WindSpoken, *(VisSm >= 10.0 ? FString(TEXT("one zero")) : VisText), *SkySpoken, *Digits(Rwy), *Info));
+		}
+	}
+
 	// The last three messages for 25 s each, newest at the bottom, spoken as they appear.
 	TArray<const FAtcMessage*> Shown;
 	for (FAtcMessage& M : AtcMessages)
@@ -301,17 +360,35 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			Shown.Add(&M);
 		}
 	}
-	const int32 First = FMath::Max(0, Shown.Num() - 3);
-	if (Shown.Num() > First)
+	// Word-wrapped to the box (about 95 characters of the small font), continuation lines indented.
+	TArray<FString> Lines;
+	for (int32 K = FMath::Max(0, Shown.Num() - 3); K < Shown.Num(); ++K)
 	{
-		const double LineH = 22 * S, W = 760 * S;
+		TArray<FString> Words;
+		(Shown[K]->Station + TEXT(": ") + Shown[K]->Text).ParseIntoArray(Words, TEXT(" "));
+		FString Line;
+		for (const FString& Word : Words)
+		{
+			if (!Line.IsEmpty() && Line.Len() + 1 + Word.Len() > 95)
+			{
+				Lines.Add(Line);
+				Line = TEXT("    ");
+			}
+			Line += (Line.IsEmpty() || Line == TEXT("    ") ? TEXT("") : TEXT(" ")) + Word;
+		}
+		Lines.Add(Line);
+	}
+	if (!Lines.IsEmpty())
+	{
+		const double LineH = 20 * S, W = 760 * S;
 		const double Bottom = Canvas->ClipY - 40 * S;
-		const FBox2D Box(FVector2D(Canvas->ClipX / 2 - W / 2, Bottom - LineH * (Shown.Num() - First) - 8 * S), FVector2D(Canvas->ClipX / 2 + W / 2, Bottom));
+		const FBox2D Box(FVector2D(Canvas->ClipX / 2 - W / 2, Bottom - LineH * Lines.Num() - 8 * S), FVector2D(Canvas->ClipX / 2 + W / 2, Bottom));
 		Frame(Box, Panel);
 		double Y = Box.Min.Y + 4 * S;
-		for (int32 K = First; K < Shown.Num(); ++K, Y += LineH)
+		for (const FString& L : Lines)
 		{
-			Text(Shown[K]->Station + TEXT(": ") + Shown[K]->Text, FLinearColor(0.55f, 0.95f, 1.0f), Box.Min.X + 10 * S, Y, GEngine->GetSmallFont());
+			Text(L, FLinearColor(0.55f, 0.95f, 1.0f), Box.Min.X + 10 * S, Y, GEngine->GetSmallFont());
+			Y += LineH;
 		}
 	}
 }

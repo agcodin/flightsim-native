@@ -44,7 +44,8 @@ order they should be built in, since later items lean on earlier ones.
 - Radio frequencies tuned on the HUD, so the right controller answers on the right frequency.
 - Speech for the controllers using the operating system's text to speech (done on 2026-12-07 with
   macOS's `say`), and later speech recognition for the pilot's replies.
-- ATIS with the weather, active runway and altimeter setting, built from the sim's own weather.
+- ATIS with the weather, active runway and altimeter setting, built from the sim's own weather
+  (done on 2026-12-07; a real altimeter setting needs a pressure model).
 
 ## Traffic
 

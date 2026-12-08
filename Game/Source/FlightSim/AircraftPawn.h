@@ -176,6 +176,8 @@ public:
 		bool bOnRunway = false;
 	};
 	const FLanding& GetLastLanding() const { return LastLanding; }
+	/** How many times I has asked for the ATIS; the HUD plays it when this changes. */
+	int32 GetAtisRequests() const { return AtisRequests; }
 	/** Whether the HUD draws the moving map (M toggles it). */
 	bool IsMapShown() const { return bShowMap; }
 
@@ -235,6 +237,8 @@ private:
 	 */
 	void UpdateFlightLog(float DeltaSeconds);
 	FLanding LastLanding;
+	int32 AtisRequests = 0;
+	void OnAtis() { ++AtisRequests; }
 	bool bLogAirborne = false;
 	double LogStateTime = 0, LastSinkFpm = 0;
 	bool bPaused = false;

@@ -61,6 +61,7 @@ private:
 	TArray<FAtcMessage> AtcMessages;
 	bool bAtcPush = false, bAtcTaxi = false, bAtcTakeoff = false, bAtcDeparture = false, bAtcApproach = false, bAtcLand = false, bAtcVacate = false;
 	double AtcStart = -1;
+	int32 AtisSeen = 0;
 
 public:
 	/** Speaks the text in the background with /usr/bin/say (macOS only; silent when unattended or with -nosound). */

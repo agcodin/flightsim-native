@@ -10,6 +10,7 @@ class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 struct FAirport;
 struct FRunway;
+struct FStand;
 
 /**
  * An airport's runways built from Game/Data/runways.json: paved surfaces with collision (JSBSim's
@@ -31,6 +32,9 @@ public:
 	void Build(const FAirport& Airport, const ACesiumGeoreference* Geo);
 
 	/** The point Along metres from a runway end towards the other, Across metres to the right and Up above the surface, in world space. */
+	/** Whether a parked airliner stands at this stand (only ever at the departure airport). */
+	static bool IsStandTaken(const FAirport& Airport, const FStand& Stand);
+
 	static FVector RunwayPoint(const FRunway& Rwy, int32 End, double Along, double Across, double Up, const ACesiumGeoreference* Geo);
 
 	UPROPERTY(VisibleAnywhere)

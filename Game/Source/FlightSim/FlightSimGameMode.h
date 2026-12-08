@@ -38,6 +38,11 @@ public:
 	 * text such as "28L VIA A B M2". False if there's no taxiway data or no connection.
 	 */
 	bool PlanTaxi(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const;
+	/**
+	 * After landing: the route from here to a gate at the nearest airport, the -Gate= stand if it
+	 * is there, else the nearest free stand with a jet bridge (or any stand if none has one).
+	 */
+	bool PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const;
 
 	/** The departure airport and runway end that taxi routes and the take-off clearance use. */
 	void GetDeparture(FString& Icao, FString& Ident, double& Lat, double& Lon) const { Icao = DepartureIcao; Ident = DepartureIdent; Lat = DepartureLat; Lon = DepartureLon; }

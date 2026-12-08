@@ -116,7 +116,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Approach to the runway ahead (localizer, glideslope, autoland) | X | |
 | LNAV on / off (flies the `-Route=` waypoints) | N | |
 | Moving map on / off, map range (auto, 1 km, 3 km, 15 nm, 40 nm) | M, O | |
-| Taxi route to the departure runway, or clear it | K | |
+| Taxi route to the departure runway (to a gate after landing), or clear it | K | |
 | Pause, simulation rate (1x, 2x, 4x) | Space, Tab | |
 | Play the ATIS | I | |
 | List of keys on screen (`-Help` shows it from the start) | H | |
@@ -218,6 +218,10 @@ OpenStreetMap become a graph where ways that share a node join, and a shortest-p
 from the node nearest the stand to the node nearest the runway's end. The map draws the route in
 green with the taxiways to follow along the bottom, such as "TAXI 28L VIA Y A G L F" (2.8 km from
 B12 at SFO). K plans a new route from wherever the aircraft is, and pressing it again clears it.
+After a landing K plans the route to a gate at the nearest airport instead. It picks the `-Gate=`
+stand if that airport has it, else the nearest stand with a jet bridge that no parked airliner
+holds. `-TaxiToGate` makes K do this before landing too, and with `-FlightTest` it plans one a
+second in. From 28L at SFO that gives "TAXI GATE D7 VIA F L W A".
 
 Space pauses the aircraft and Tab steps the simulation rate through 1x, 2x and 4x (`-SimRate=`
 sets it from the start, up to 8x). Both work through the pawn's time dilation, so JSBSim takes more

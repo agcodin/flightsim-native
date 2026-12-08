@@ -483,6 +483,15 @@ void AAirportActor::Tick(float DeltaSeconds)
 	}
 }
 
+bool AAirportActor::IsStandTaken(const FAirport& Airport, const FStand& Stand)
+{
+	FString Departure = TEXT("KSFO"), PlayerGate;
+	FParse::Value(FCommandLine::Get(), TEXT("Airport="), Departure);
+	FParse::Value(FCommandLine::Get(), TEXT("Gate="), PlayerGate);
+	return Airport.Icao.Equals(Departure, ESearchCase::IgnoreCase) && !FParse::Param(FCommandLine::Get(), TEXT("NoParked"))
+		&& Stand.bHasGate && !Stand.Ref.Equals(PlayerGate, ESearchCase::IgnoreCase) && GetTypeHash(Stand.Ref) % 100 < 45;
+}
+
 FVector AAirportActor::RunwayPoint(const FRunway& Rwy, int32 End, double Along, double Across, double Up, const ACesiumGeoreference* Geo)
 {
 	const FRunwayFrame F(Rwy, Geo);
@@ -974,14 +983,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 	Parked.Reset();
-	FString Departure = TEXT("KSFO"), PlayerGate;
-	FParse::Value(FCommandLine::Get(), TEXT("Airport="), Departure);
-	FParse::Value(FCommandLine::Get(), TEXT("Gate="), PlayerGate);
-	USkeletalMesh* Airliner = Airport.Icao.Equals(Departure, ESearchCase::IgnoreCase) && !FParse::Param(FCommandLine::Get(), TEXT("NoParked"))
-		? LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Aircraft/B777_300ER/B777_300ER.B777_300ER")) : nullptr;
+	USkeletalMesh* Airliner = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Aircraft/B777_300ER/B777_300ER.B777_300ER"));
 	for (const FStand& St : Airport.Stands)
 	{
-		if (!Airliner || !St.bHasGate || St.Ref.Equals(PlayerGate, ESearchCase::IgnoreCase) || GetTypeHash(St.Ref) % 100 >= 45)
+		if (!Airliner || !IsStandTaken(Airport, St))
 		{
 			continue;
 		}

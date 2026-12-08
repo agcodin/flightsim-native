@@ -379,6 +379,56 @@ bool AFlightSimGameMode::PlanTaxi(double Lat, double Lon, TArray<FVector2D>& Lon
 	return true;
 }
 
+bool AFlightSimGameMode::PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const
+{
+	double Brg;
+	const FAirport* A = nullptr;
+	double Best = 1e30;
+	for (const FAirport* Near : FAirportDatabase::Get().Near(Lat, Lon, 6000.0))
+	{
+		const double D = AAircraftPawn::GreatCircle(Lat, Lon, Near->Lat, Near->Lon, Brg);
+		if (!Near->Stands.IsEmpty() && D < Best)
+		{
+			Best = D;
+			A = Near;
+		}
+	}
+	if (!A)
+	{
+		UE_LOG(LogFlightSimWorld, Log, TEXT("No airport with stands near %.4f %.4f"), Lat, Lon);
+		return false;
+	}
+	FString GateRef;
+	FParse::Value(FCommandLine::Get(), TEXT("Gate="), GateRef);
+	const FStand* Stand = GateRef.IsEmpty() ? nullptr : A->FindStand(GateRef);
+	for (int32 Pass = 0; Pass < 2 && !Stand; ++Pass)
+	{
+		Best = 1e30;
+		for (const FStand& St : A->Stands)
+		{
+			if ((Pass == 0 && !St.bHasGate) || AAirportActor::IsStandTaken(*A, St))
+			{
+				continue;
+			}
+			const double D = AAircraftPawn::GreatCircle(Lat, Lon, St.Lat, St.Lon, Brg);
+			if (D < Best)
+			{
+				Best = D;
+				Stand = &St;
+			}
+		}
+	}
+	TArray<FString> Via;
+	if (!Stand || !A->FindTaxiRoute(Lat, Lon, Stand->Lat, Stand->Lon, LonLatPath, Via))
+	{
+		UE_LOG(LogFlightSimWorld, Log, TEXT("No taxi route to a gate at %s"), *A->Icao);
+		return false;
+	}
+	Text = TEXT("GATE ") + Stand->Ref + (Via.IsEmpty() ? FString() : TEXT(" VIA ") + FString::Join(Via, TEXT(" ")));
+	UE_LOG(LogFlightSimWorld, Log, TEXT("Taxi route to %s gate %s: %s"), *A->Icao, *Stand->Ref, *Text);
+	return true;
+}
+
 void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 {
 	double Hour = -1;

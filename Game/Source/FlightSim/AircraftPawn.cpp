@@ -1169,7 +1169,16 @@ void AAircraftPawn::OnTaxiRoute()
 	}
 	if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
 	{
-		Mode->PlanTaxi(FDM->AircraftState.Latitude, FDM->AircraftState.Longitude, TaxiPath, TaxiText);
+		// After a landing the route goes to a gate, before it to the departure runway.
+		const double Lat = FDM->AircraftState.Latitude, Lon = FDM->AircraftState.Longitude;
+		if (LastLanding.Time >= 0 || FParse::Param(FCommandLine::Get(), TEXT("TaxiToGate")))
+		{
+			Mode->PlanTaxiToGate(Lat, Lon, TaxiPath, TaxiText);
+		}
+		else
+		{
+			Mode->PlanTaxi(Lat, Lon, TaxiPath, TaxiText);
+		}
 	}
 }
 
@@ -1481,6 +1490,11 @@ void AAircraftPawn::LogTest()
 	}
 	if (TestTime >= NextLog)
 	{
+		// -TaxiToGate plans the route to a gate one second in, as K does after a landing.
+		if (NextLog == 1.0 && FParse::Param(FCommandLine::Get(), TEXT("TaxiToGate")) && TaxiPath.IsEmpty())
+		{
+			OnTaxiRoute();
+		}
 		NextLog += 1.0;
 		const FVector L = GetActorLocation();
 		// Component-space rotations of one bone from the gear clip and one from the left aileron's,

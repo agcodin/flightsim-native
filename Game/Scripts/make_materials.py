@@ -1,7 +1,8 @@
 """Creates /Game/Materials/M_VertexColor, a lit, rough material whose base colour is the mesh's
 vertex colour, which the generated runways use for asphalt and paint. Also creates
 /Game/Materials/M_AirportLight for the runway and taxiway lights, and /Game/Materials/M_Emissive
-for the aircraft's cabin windows.
+for the aircraft's cabin windows, /Game/Materials/M_Building for the airport buildings (lit windows
+at night) and /Game/Materials/M_LightPool for the glow on the ground under the airport lights.
 
 usage: UnrealEditor-Cmd Game/FlightSim.uproject -run=pythonscript -script=Game/Scripts/make_materials.py
 """
@@ -101,6 +102,89 @@ link(colour, glow, 'A')
 link(bright, glow, 'B')
 if not lib.connect_material_property(glow, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
     raise RuntimeError('could not connect the emissive colour')
+lib.recompile_material(mat)
+unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
+unreal.log(f'MATERIAL {PATH}/{NAME} saved')
+
+# /Game/Materials/M_Building: like M_VertexColor, plus windows that light up at night. Walls whose
+# vertex alpha is below 0.75 get a grid of windows (3.2 m wide, 3.6 m storeys) in world space; a
+# hash of each window's cell decides whether it is lit, more of them the lower the alpha (0.5
+# terminals, 0.6 offices, 0.7 hangars and car parks), most warm and some cool white. Night (0 to 1)
+# scales the glow.
+PATH, NAME = '/Game/Materials', 'M_Building'
+if unreal.EditorAssetLibrary.does_asset_exist(f'{PATH}/{NAME}'):
+    unreal.EditorAssetLibrary.delete_asset(f'{PATH}/{NAME}')
+mat = tools.create_asset(NAME, PATH, unreal.Material, unreal.MaterialFactoryNew())
+colour = node(unreal.MaterialExpressionVertexColor, -900, 0)
+if not lib.connect_material_property(colour, '', unreal.MaterialProperty.MP_BASE_COLOR):
+    raise RuntimeError('could not connect the vertex colour to the base colour')
+rough = node(unreal.MaterialExpressionConstant, -300, 200, r=0.8)
+lib.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
+pos = node(unreal.MaterialExpressionWorldPosition, -900, 300)
+nrm = node(unreal.MaterialExpressionVertexNormalWS, -900, 400)
+night = node(unreal.MaterialExpressionScalarParameter, -900, 500, parameter_name='Night', default_value=0.0)
+custom = node(unreal.MaterialExpressionCustom, -500, 350)
+custom.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+inputs = []
+for n in ('Pos', 'Nrm', 'A', 'Night'):
+    ci = unreal.CustomInput()
+    ci.set_editor_property('input_name', n)
+    inputs.append(ci)
+custom.set_editor_property('inputs', inputs)
+custom.set_editor_property('code', """
+float3 n = normalize(Nrm);
+if (abs(n.z) > 0.5 || A > 0.75 || Night <= 0.001) return float3(0, 0, 0);
+float3 t = normalize(float3(-n.y, n.x, 0.0));
+float u = dot(Pos, t) / 100.0;
+float v = Pos.z / 100.0;
+float2 g = float2(u / 3.2, v / 3.6);
+float2 cell = floor(g);
+float2 f = frac(g);
+float inWin = step(0.2, f.x) * step(f.x, 0.8) * step(0.35, f.y) * step(f.y, 0.75);
+float h = frac(sin(dot(cell, float2(12.9898, 78.233))) * 43758.5453);
+float density = saturate((0.75 - A) * 4.0);
+float lit = step(1.0 - 0.55 * density, h);
+float3 warm = lerp(float3(1.0, 0.68, 0.38), float3(0.8, 0.88, 1.0), step(0.75, frac(h * 7.13)));
+return warm * inWin * lit * Night * (0.25 + 0.35 * frac(h * 3.7));
+""")
+link(pos, custom, 'Pos')
+link(nrm, custom, 'Nrm')
+link(colour, custom, 'A', 'A')
+link(night, custom, 'Night')
+if not lib.connect_material_property(custom, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+    raise RuntimeError('could not connect the windows')
+lib.recompile_material(mat)
+unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
+unreal.log(f'MATERIAL {PATH}/{NAME} saved')
+
+# /Game/Materials/M_LightPool: an additive, unlit disc for instanced quads lying on the ground
+# under the airport lights: Colour times Brightness, fading from the middle to nothing at the edge.
+PATH, NAME = '/Game/Materials', 'M_LightPool'
+if unreal.EditorAssetLibrary.does_asset_exist(f'{PATH}/{NAME}'):
+    unreal.EditorAssetLibrary.delete_asset(f'{PATH}/{NAME}')
+mat = tools.create_asset(NAME, PATH, unreal.Material, unreal.MaterialFactoryNew())
+mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
+mat.set_editor_property('blend_mode', unreal.BlendMode.BLEND_ADDITIVE)
+mat.set_editor_property('used_with_instanced_static_meshes', True)
+uv = node(unreal.MaterialExpressionTextureCoordinate, -900, 300)
+fall = node(unreal.MaterialExpressionCustom, -600, 300)
+fall.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+ci = unreal.CustomInput()
+ci.set_editor_property('input_name', 'UV')
+fall.set_editor_property('inputs', [ci])
+fall.set_editor_property('code', 'float d = length(UV - 0.5) * 2.0; float k = saturate(1.0 - d); return k * k;')
+link(uv, fall, 'UV')
+colour = node(unreal.MaterialExpressionVectorParameter, -900, 0, parameter_name='Colour',
+              default_value=unreal.LinearColor(1, 1, 1, 1))
+bright = node(unreal.MaterialExpressionScalarParameter, -900, 150, parameter_name='Brightness', default_value=0.0)
+glow = node(unreal.MaterialExpressionMultiply, -500, 50)
+link(colour, glow, 'A')
+link(bright, glow, 'B')
+glow2 = node(unreal.MaterialExpressionMultiply, -300, 150)
+link(glow, glow2, 'A')
+link(fall, glow2, 'B')
+if not lib.connect_material_property(glow2, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+    raise RuntimeError('could not connect the pool glow')
 lib.recompile_material(mat)
 unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
 unreal.log(f'MATERIAL {PATH}/{NAME} saved')

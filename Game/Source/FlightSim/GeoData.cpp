@@ -538,23 +538,67 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 		}
 		if (Str(E, TEXT("type")) == TEXT("relation"))
 		{
-			// Multipolygon aprons and buildings: each closed outer ring on its own (holes and split
-			// rings are skipped).
+			// Multipolygon aprons and buildings: the outer rings, each on its own. A ring is often
+			// split over several ways (SFO's International Terminal over 18), so open pieces are
+			// joined end to end, either way round, until they close. Holes are left out.
 			const TArray<TSharedPtr<FJsonValue>>* Members;
 			if (!bTaxi && E->TryGetArrayField(TEXT("members"), Members))
 			{
+				TArray<TArray<FVector2D>> Pieces;
 				for (const TSharedPtr<FJsonValue>& M : *Members)
 				{
 					const TSharedPtr<FJsonObject> MO = M->AsObject();
 					const TArray<TSharedPtr<FJsonValue>>* Geometry;
 					if (MO && Str(MO, TEXT("role")) == TEXT("outer") && MO->TryGetArrayField(TEXT("geometry"), Geometry))
 					{
-						FPavement P = Template;
-						P.LonLat = Points(*Geometry);
-						if (Closed(P.LonLat))
+						TArray<FVector2D> Pts = Points(*Geometry);
+						if (Pts.Num() >= 2)
 						{
-							Out.Add(MoveTemp(P));
+							Pieces.Add(MoveTemp(Pts));
 						}
+					}
+				}
+				auto Same = [](const FVector2D& A, const FVector2D& B) { return A.Equals(B, 1e-7); };
+				while (!Pieces.IsEmpty())
+				{
+					TArray<FVector2D> Ring = Pieces.Pop();
+					bool bGrew = true;
+					while (!Closed(Ring) && bGrew)
+					{
+						bGrew = false;
+						for (int32 K = 0; K < Pieces.Num(); ++K)
+						{
+							TArray<FVector2D>& Pc = Pieces[K];
+							if (Same(Ring.Last(), Pc[0]))
+							{
+								Ring.Append(Pc.GetData() + 1, Pc.Num() - 1);
+							}
+							else if (Same(Ring.Last(), Pc.Last()))
+							{
+								for (int32 J = Pc.Num() - 2; J >= 0; --J) { Ring.Add(Pc[J]); }
+							}
+							else if (Same(Ring[0], Pc.Last()))
+							{
+								Ring.Insert(Pc.GetData(), Pc.Num() - 1, 0);
+							}
+							else if (Same(Ring[0], Pc[0]))
+							{
+								for (int32 J = 1; J < Pc.Num(); ++J) { Ring.Insert(Pc[J], 0); }
+							}
+							else
+							{
+								continue;
+							}
+							Pieces.RemoveAtSwap(K);
+							bGrew = true;
+							break;
+						}
+					}
+					if (Closed(Ring))
+					{
+						FPavement P = Template;
+						P.LonLat = MoveTemp(Ring);
+						Out.Add(MoveTemp(P));
 					}
 				}
 			}

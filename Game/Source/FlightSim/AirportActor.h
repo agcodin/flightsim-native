@@ -133,5 +133,16 @@ private:
 	int32 WigWag = -1;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> LightMaterials;
+	/** Glow on the ground under the lights, one instanced quad per light, per colour (night only). */
+	UPROPERTY(VisibleAnywhere)
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> Pools;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> PoolMaterials;
+	/** Spotlights on the apron floodlight masts (night only). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class USpotLightComponent>> Floods;
+	/** M_Building: vertex colours, and windows lit at night on the walls. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BuildingMaterial;
 	double LightBrightness = 30;
 };

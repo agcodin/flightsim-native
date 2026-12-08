@@ -759,6 +759,12 @@ void AAircraftPawn::SetLightBrightness(double Brightness)
 		WindowMaterial->SetScalarParameterValue(TEXT("Brightness"), float(0.12 * Night));
 	}
 	Windows->SetVisibility(Night > 0.3);
+	// More bloom at night, so the lights glow and bleed a little into the dark around them.
+	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get() })
+	{
+		Camera->PostProcessSettings.bOverride_BloomIntensity = true;
+		Camera->PostProcessSettings.BloomIntensity = float(FMath::Lerp(0.675, 2.0, Night));
+	}
 	for (int32 K = 0; K < ExtLightMaterials.Num(); ++K)
 	{
 		ExtLightMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(Brightness * (K >= StrobeLeft && K <= StrobeTail ? 4.0 : 1.0)));
@@ -847,14 +853,15 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 		{
 			AP.bAutoThrottle = false;
 		}
-		// The keys move the controls while held, and the controls stay where they are left, like
-		// a yoke that holds its position; 5 centres them. Full travel takes about 2 s on the
-		// elevator and 1.3 s on the ailerons and rudder. A stick sets them directly.
+		// The pitch and roll keys move the controls while held, and the controls stay where they
+		// are left, like a yoke that holds its position; 5 centres them. Full travel takes about 2 s
+		// on the elevator and 1.3 s on the ailerons. A stick sets them directly.
 		if (!AP.bOn)
 		{
 			Elevator = FMath::Clamp(Elevator - PitchInput * 0.5 * DeltaSeconds, -1.0, 1.0);
 			Aileron = FMath::Clamp(Aileron + RollInput * 0.75 * DeltaSeconds, -1.0, 1.0);
-			Rudder = FMath::Clamp(Rudder + YawInput * 0.75 * DeltaSeconds, -1.0, 1.0);
+			// The rudder and nosewheel are pedals: they centre themselves when the key is let go.
+			Rudder = FMath::FInterpConstantTo(Rudder, YawInput, DeltaSeconds, 1.5);
 			if (bStickPitch) { Elevator = -StickPitch; }
 			if (bStickRoll) { Aileron = StickRoll; }
 			if (bStickYaw) { Rudder = StickYaw; }

@@ -110,7 +110,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Speedbrake | `/` | |
 | Brakes, parking brake | B (hold), P | |
 | Autobrake setting (OFF, 1 to 4, MAX) | Y | |
-| Centre the pitch, roll and rudder controls | 5 | |
+| Centre the pitch and roll controls | 5 | |
 | Pushback tug on / off (Q / E steer it) | U | |
 | Landing lights on / off | L | |
 | Chase / nose camera | V | |
@@ -128,10 +128,10 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
 
-The pitch, roll and rudder keys move the controls while they're held, and the controls stay
-where they are let go, like a yoke that holds its position. Full travel takes about 2 s on the
-elevator and 1.3 s on the ailerons and rudder, so a tap is a small correction. 5 centres all
-three. A magenta dot in a small box between the N1 gauges shows where the elevator and ailerons
+The pitch and roll keys move the controls while they're held, and the controls stay where they
+are let go, like a yoke that holds its position. Full travel takes about 2 s on the elevator and
+1.3 s on the ailerons, so a tap is a small correction. 5 centres them. The rudder and nosewheel
+work like pedals instead, and spring back to the centre when Q or E is let go. A magenta dot in a small box between the N1 gauges shows where the elevator and ailerons
 sit, with a bar under it for the rudder. A gamepad's sticks still set the controls directly and
 spring back as the stick does.
 
@@ -490,7 +490,9 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   12 m for car parks and 8 m otherwise. Terminals are a dark blue-grey and hangars a light grey.
   Walls run 3 m into the ground, and the terrain is flattened under the outlines as it is under
   aprons. Canopies (`building=roof`), carports and ruins are left out, and so are holes in
-  multipolygons. SFO gets about 130 buildings and 21,000 triangles. The buildings have no
+  multipolygons. A multipolygon's outline is often split over several ways (SFO's International
+  Terminal main hall over 18), so the pieces are joined end to end until they close. Before that
+  the main hall, Harvey Milk Terminal 1 and two garages were missing. SFO gets 133 buildings. The buildings have no
   collision. Adding buildings changed the query, so the cache files are now `<ICAO>.v2.json`.
 - **Stands and gates.** A second, smaller Overpass query per airport asks for stands
   (`aeroway=parking_position`) and gates (`aeroway=gate`), cached in `<ICAO>.stands.json` so the
@@ -524,6 +526,23 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   them at night.
 
 ![Short of SFO's 28L at 21:00](docs/screens/ksfo_28L_night_lights.png)
+
+At night the airport is lit as well as dotted with lights.
+
+- **Lit windows.** The buildings use `M_Building` (from `make_materials.py`). It draws a grid of
+  windows 3.2 m wide on storeys 3.6 m high across the walls, and a hash of each window decides
+  whether it is lit. Terminals light about half of theirs, offices fewer and hangars and garages
+  few, mostly warm and some cool white, at slightly different brightness. The walls' vertex alpha
+  carries the building's use to the material.
+- **Apron floodlights.** A 25 m mast with a lamp head stands behind every second gate stand,
+  between it and the next (up to 80 an airport). Each has a real spotlight, warm white and
+  shadowless, that lights a pool of apron about 90 m across. SFO gets about 50.
+- **Glow on the ground.** Every runway edge, centreline, approach and taxiway light has a soft
+  pool of its colour on the pavement under it (`M_LightPool`, additive quads). Together they make
+  the lines of lights glow and look as though the pavement reflects them.
+- **Bloom.** The cameras use more bloom at night, so the lights bleed a little into the dark.
+
+![Pushing back from B12 at 21:00](docs/screens/ksfo_apron_night.png)
 
 Stands whose gate is mapped on the terminal get a jet bridge in its parked position. Each bridge
 is a rotunda on a column at the gate, a two-part telescoping tunnel with a band of windows, a

@@ -9,6 +9,7 @@
 #include "Engine/StaticMesh.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Components/SpotLightComponent.h"
 #include "Misc/CommandLine.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GeoData.h"
@@ -259,8 +260,12 @@ namespace
 			FLinearColor(0.26f, 0.26f, 0.25f),   // hangar
 			FLinearColor(0.30f, 0.30f, 0.29f),   // tower
 			FLinearColor(0.11f, 0.11f, 0.11f) }; // parking
-		const FLinearColor Col = Wall[int32(B.Use)];
+		// The walls' alpha tells M_Building how many windows to light at night: 0.5 terminals
+		// (most), 0.6 offices and towers, 0.7 hangars and car parks (few). Everything else is 1.
+		static const float Windows[] = { 0.6f, 0.5f, 0.7f, 0.6f, 0.7f };
+		FLinearColor Col = Wall[int32(B.Use)];
 		const FLinearColor RoofCol = Col * 1.3f;
+		Col.A = Windows[int32(B.Use)];
 		const double Base = B.MinHeightM > 0 ? B.MinHeightM : -3.0;
 		FMeshBuilder& Out = Roofs.Out;
 		for (int32 K = 0; K < P.Num(); ++K)
@@ -391,11 +396,43 @@ AAirportActor::AAirportActor()
 		L->SetCastShadow(false);
 		Lights.Add(L);
 	}
+	// A soft pool of light on the ground under the runway, approach and taxiway lights, one
+	// instanced quad each, shown at night (M_LightPool).
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Plane(TEXT("/Engine/BasicShapes/Plane.Plane"));
+	for (const TCHAR* Name : { TEXT("WhitePools"), TEXT("GreenPools"), TEXT("RedPools"), TEXT("AmberPools") })
+	{
+		UInstancedStaticMeshComponent* L = CreateDefaultSubobject<UInstancedStaticMeshComponent>(Name);
+		L->SetupAttachment(Mesh);
+		L->SetStaticMesh(Plane.Object);
+		L->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		L->SetCastShadow(false);
+		L->SetVisibility(false);
+		Pools.Add(L);
+	}
 }
 
 void AAirportActor::SetLightBrightness(double Brightness)
 {
 	LightBrightness = Brightness;
+	// 0 by day, 1 at night, on the scale the game mode uses (400 by day, 2.5 at night).
+	const double Night = FMath::Clamp((400.0 - Brightness) / (400.0 - 2.5), 0.0, 1.0);
+	for (UMaterialInstanceDynamic* Pool : PoolMaterials)
+	{
+		Pool->SetScalarParameterValue(TEXT("Brightness"), float(0.18 * Night));
+	}
+	for (UInstancedStaticMeshComponent* P : Pools)
+	{
+		P->SetVisibility(Night > 0.3);
+	}
+	if (BuildingMaterial)
+	{
+		BuildingMaterial->SetScalarParameterValue(TEXT("Night"), float(Night));
+	}
+	for (USpotLightComponent* F : Floods)
+	{
+		F->SetIntensity(float(22000.0 * Night));
+		F->SetVisibility(Night > 0.3);
+	}
 	for (UMaterialInstanceDynamic* Glow : LightMaterials)
 	{
 		Glow->SetScalarParameterValue(TEXT("Brightness"), float(Brightness));
@@ -694,6 +731,15 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	{
 		return Lights[Colour]->AddInstance(FTransform(FQuat::Identity, At, FVector(Size)), /*bWorldSpace=*/false);
 	};
+	for (UInstancedStaticMeshComponent* P : Pools)
+	{
+		P->ClearInstances();
+	}
+	// A pool RadiusM across on the ground at At (actor space), lying flat to Up (world).
+	auto Pool = [&](ELight Colour, const FVector& At, const FVector& Up, double RadiusM)
+	{
+		Pools[Colour]->AddInstance(FTransform(FQuat::FindBetweenNormals(FVector::UpVector, Up), At, FVector(RadiusM * 2.0, RadiusM * 2.0, 1.0)), /*bWorldSpace=*/false);
+	};
 	for (const FRunway& R : Airport.Runways)
 	{
 		const FRunwayFrame F(R, Geo);
@@ -729,6 +775,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			for (const double D : { -HW - 1.5, HW + 1.5 })
 			{
 				TwoWay(EdgeColour(L - T), EdgeColour(T), F.At(T, D, 0.4) - Centre, 0.35);
+				Pool(White, F.At(T, D, 0.03) - Centre, F.Up, 9.0);
 			}
 		}
 		int32 Count = 0;
@@ -736,6 +783,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		for (double T = 15.0; bBig && T < L; T += 15.0, ++Count)
 		{
 			TwoWay(CentreColour(L - T), CentreColour(T), F.At(T, 0.6, 0.06) - Centre, 0.22);
+			Pool(White, F.At(T, 0.6, 0.03) - Centre, F.Up, 4.0);
 		}
 		for (int32 E = 0; E < 2; ++E)
 		{
@@ -771,6 +819,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 					for (double D = -2.0; D <= 2.01; D += 1.0)
 					{
 						Light(White, At(Thr - Out, D, 1.0), 0.4);
+						Pool(White, At(Thr - Out, D, 0.05), F.Up, 4.0);
 					}
 				}
 				for (double D = -15.0; D <= 15.01; D += 1.5)
@@ -843,6 +892,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			for (; Carry < Len; Carry += 30.0)
 			{
 				Light(Green, World(FMath::Lerp(P[K], P[K + 1], Carry / Len), 0.0), 0.2);
+				Pool(Green, World(FMath::Lerp(P[K], P[K + 1], Carry / Len), 0.02), Up, 5.0);
 			}
 			Carry -= Len;
 		}
@@ -1002,6 +1052,54 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 
+	// Apron floodlights: a 25 m mast behind every second gate stand, between it and the next,
+	// with a spotlight that lights the apron around it at night.
+	for (USpotLightComponent* F : Floods)
+	{
+		if (F)
+		{
+			F->DestroyComponent();
+		}
+	}
+	Floods.Reset();
+	{
+		int32 K = 0;
+		TArray<FVector2D> Masts;
+		for (const FStand& St : Airport.Stands)
+		{
+			if (!St.bHasGate || (K++ % 2) || Floods.Num() >= 80)
+			{
+				continue;
+			}
+			const FVector2D Nose = Geo::ToLocal(Airport.Lat, Airport.Lon, St.Lat, St.Lon);
+			const double H = FMath::DegreesToRadians(St.HeadingDeg);
+			const FVector2D Fwd(FMath::Sin(H), FMath::Cos(H)), Right(Fwd.Y, -Fwd.X);
+			const FVector2D At = Nose - Fwd * 85.0 + Right * 32.0;
+			if (Masts.ContainsByPredicate([&](const FVector2D& Mast) { return FVector2D::Distance(Mast, At) < 50.0; }))
+			{
+				continue;
+			}
+			Masts.Add(At);
+			AddBox(Roofs, At, Fwd, 0.7, 0.7, -1.0, 25.0, FLinearColor(0.25f, 0.25f, 0.25f));
+			AddBox(Roofs, At, Right, 4.0, 1.2, 25.0, 26.0, FLinearColor(0.2f, 0.2f, 0.2f));
+			Light(White, World(At, 24.8), 0.5);
+			USpotLightComponent* F = NewObject<USpotLightComponent>(this);
+			F->SetupAttachment(Mesh);
+			F->RegisterComponent();
+			F->SetRelativeLocation(World(At, 24.5));
+			F->SetWorldRotation((-Up).Rotation());
+			F->SetIntensityUnits(ELightUnits::Lumens);
+			F->SetIntensity(0.0f);
+			F->SetLightColor(FLinearColor(1.0f, 0.85f, 0.65f));
+			F->SetAttenuationRadius(9000.0f);
+			F->SetOuterConeAngle(62.0f);
+			F->SetInnerConeAngle(35.0f);
+			F->SetCastShadows(false);
+			F->SetVisibility(false);
+			Floods.Add(F);
+		}
+	}
+
 	// Jet bridges at stands whose gate is mapped on the terminal.
 	int32 NumBridges = 0;
 	for (const FStand& St : Airport.Stands)
@@ -1131,6 +1229,26 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 		Buildings->SetMaterial(0, Mat);
 	}
+	if (UMaterialInterface* BuildingMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Building.M_Building")))
+	{
+		BuildingMaterial = UMaterialInstanceDynamic::Create(BuildingMat, this);
+		Buildings->SetMaterial(0, BuildingMaterial);
+	}
+	if (PoolMaterials.IsEmpty())
+	{
+		if (UMaterialInterface* PoolMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_LightPool.M_LightPool")))
+		{
+			const FLinearColor Colours[] = { FLinearColor(1.0f, 0.75f, 0.45f), FLinearColor(0.1f, 1.0f, 0.35f), FLinearColor(1.0f, 0.08f, 0.04f), FLinearColor(1.0f, 0.5f, 0.08f) };
+			for (int32 C = 0; C < NumColours; ++C)
+			{
+				UMaterialInstanceDynamic* PoolMid = UMaterialInstanceDynamic::Create(PoolMat, this);
+				PoolMid->SetVectorParameterValue(TEXT("Colour"), Colours[C]);
+				Pools[C]->SetMaterial(0, PoolMid);
+				PoolMaterials.Add(PoolMid);
+			}
+		}
+	}
+	SetLightBrightness(LightBrightness);
 	if (LightMaterials.IsEmpty())
 	{
 		if (UMaterialInterface* LightMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_AirportLight.M_AirportLight")))

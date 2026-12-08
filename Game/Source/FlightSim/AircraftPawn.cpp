@@ -428,6 +428,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["ApproachMode"], ETriggerEvent::Started, this, &AAircraftPawn::OnApproachToggle);
 	Input->BindAction(Actions["Lnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnLnavToggle);
 	Input->BindAction(Actions["Vnav"], ETriggerEvent::Started, this, &AAircraftPawn::OnVnavToggle);
+	Input->BindAction(Actions["Radio"], ETriggerEvent::Started, this, &AAircraftPawn::OnRadioCall);
 	Input->BindAction(Actions["Map"], ETriggerEvent::Started, this, &AAircraftPawn::OnMapToggle);
 	Input->BindAction(Actions["TaxiRoute"], ETriggerEvent::Started, this, &AAircraftPawn::OnTaxiRoute);
 	Input->BindAction(Actions["Pause"], ETriggerEvent::Started, this, &AAircraftPawn::OnPauseToggle);
@@ -488,6 +489,7 @@ void AAircraftPawn::BuildInput()
 	Map(Action("ApproachMode", EV::Boolean), EKeys::X);
 	Map(Action("Lnav", EV::Boolean), EKeys::N);
 	Map(Action("Vnav", EV::Boolean), EKeys::J);
+	Map(Action("Radio", EV::Boolean), EKeys::C);
 	Map(Action("Map", EV::Boolean), EKeys::M);
 	Map(Action("TaxiRoute", EV::Boolean), EKeys::K);
 	Map(Action("Pause", EV::Boolean), EKeys::SpaceBar);
@@ -1673,6 +1675,15 @@ void AAircraftPawn::LogTest()
 	{
 		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("FlightTest_%03d.png"), int32(TestTime)), true, false);
 		NextShot += 6.0;
+	}
+	// The tests make each radio request as it comes up, pressing C every 6 s (-NoRadioCalls to stop it).
+	if (TestTime >= NextTestCall)
+	{
+		NextTestCall += 6.0;
+		if (!FParse::Param(FCommandLine::Get(), TEXT("NoRadioCalls")))
+		{
+			OnRadioCall();
+		}
 	}
 	if (TestTime >= NextLog)
 	{

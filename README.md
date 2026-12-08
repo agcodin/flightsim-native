@@ -120,6 +120,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Taxi route to the departure runway (to a gate after landing), or clear it | K | |
 | Pause, simulation rate (1x, 2x, 4x) | Space, Tab | |
 | Play the ATIS | I | |
+| Call ATC with the next request (pushback, taxi, departure, approach, landing, gate) | C | |
 | List of keys on screen (`-Help` shows it from the start) | H | |
 | Autopilot heading, altitude, speed (hold to change) | `,` / `.`, `-` / `=`, `;` / `'` | |
 | Look around, zoom | mouse with the right button held, mouse wheel | right stick |
@@ -266,21 +267,35 @@ flaps 5.
 
 ![FLAP OVERSPEED during the autopilot test's climb](docs/screens/flap_overspeed_warning.png)
 
-Air traffic control talks to "FLIGHTSIM 123" in a box along the bottom of the screen, and on a Mac
-it also speaks with the Samantha voice, reading runways, winds and headings digit by digit and
-taxiways in the phonetic alphabet. Each call comes once, when the flight reaches that point.
+Air traffic control talks to "FLIGHTSIM 123" in a box along the bottom of the screen. On a Mac it
+speaks too, with the controllers in the Samantha voice and the pilot in Eddy's, reading runways,
+winds and headings digit by digit and taxiways in the phonetic alphabet. Transmissions queue, so
+the AI traffic and you never talk over each other.
 
-- Ground approves the pushback when the tug connects, and gives the taxi route ("runway 28L, taxi
-  via Y A G L F, hold short of runway 28L") once the aircraft starts rolling forward.
-- Tower clears the take-off with the wind once the aircraft is within 450 m of the departure end,
-  which happens at once when starting on the runway.
-- Passing 1,500 ft, tower hands over to departure, which climbs the aircraft to the autopilot's
-  altitude (or 5,000 ft).
-- Approach clears the ILS when X arms it, and tower clears the landing with the wind below
-  2,200 ft on the localizer, then asks the aircraft to turn off below 40 kt after landing.
+The radio is two-way. C makes the request that fits the moment, shown under the box as "C: ready to
+taxi" and so on. The controller answers and the pilot reads the clearance back.
 
-The pilot doesn't read back or call in yet, and nothing checks that the aircraft follows the
-clearances.
+- At a `-Gate=` stand, "request pushback" gets "pushback approved, expect runway 28L". Starting the
+  tug with U without asking still gets it approved.
+- Away from the runway, "ready to taxi" gets the taxi route ("runway 28L, taxi via Y A G L F, hold
+  short of runway 28L"), and the route appears on the map.
+- Near the departure runway, "ready for departure" gets the take-off clearance with the wind, and
+  the stop bars within 250 m switch off. They light again once you're airborne. If an AI aircraft
+  is landing on that runway, tower tells you to hold short and clears you once it has gone by.
+- Passing 1,500 ft, tower hands you to departure, and "check in" gets "radar contact, climb and
+  maintain" the autopilot's altitude (or 5,000 ft).
+- In the air with a runway ahead, "request the ILS" gets the approach clearance (arming X without
+  asking gets it too). Established on the localizer, approach hands you to tower, and "call tower"
+  gets the landing clearance.
+- After landing, below 40 kt, tower asks you to turn off, and "request taxi to the gate" plans the
+  route to a free gate and reads it out.
+
+Tower also calls out moving onto the departure runway without a take-off clearance ("stop... hold
+position") and landing without a landing clearance. The flight tests press C every 6 s, so they
+work through the whole exchange (`-NoRadioCalls` stops that). The `ATC` lines in the log record
+every transmission.
+
+![The taxi clearance and read-back at B12](docs/screens/atc_taxi_readback.png)
 
 I plays the ATIS of the nearest airport within 40 km (`-Atis` plays it at the start). It is built
 from the sim's own weather: the wind from `-Wind=` and `-Gust=`, visibility from `-Visibility=` (10

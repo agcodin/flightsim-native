@@ -32,16 +32,17 @@ order they should be built in, since later items lean on earlier ones.
 - Jet bridges and taxiway signs (done on 2026-12-07).
 - Red runway end lights, touchdown zone lights and colour-coded centreline lights (done on
   2026-12-07).
-- Stop bars, runway guard lights and lit signs at night (stop bars and flashing guard lights
-  done on 2026-12-07; switching stop bars off with the clearance and lit signs are still to add).
+- Stop bars, runway guard lights and lit signs at night (stop bars that switch off with
+  the take-off clearance and flashing guard lights done on 2026-12-07; lit signs are still to add).
 - Ground vehicles such as tugs, fuel trucks, catering trucks and baggage carts parked around stands.
 - Doors that open, and the jet bridge docking to the aircraft at the gate.
 
 ## Air traffic control
 
 - A tower and ground controller that gives taxi clearances, take-off and landing clearances, and
-  holds short instructions, at first as text on screen (done on 2026-12-07 as one-way text and
-  speech; read-backs, requests and checking that clearances are followed are still to add).
+  holds short instructions, at first as text on screen (done on 2026-12-07 as text and speech, with
+  requests on C, read-backs, holds for landing traffic and calls for runway incursions and landings
+  without clearance).
 - Departure and approach control with vectors, altitude assignments and handoffs between
   frequencies.
 - Radio frequencies tuned on the HUD, so the right controller answers on the right frequency.

@@ -483,6 +483,32 @@ void AAirportActor::Tick(float DeltaSeconds)
 	}
 }
 
+int32 AAirportActor::SetStopBars(const FString& RunwayIdent, double Lat, double Lon, double RadiusM, bool bLit)
+{
+	const FVector2D At = Geo::ToLocal(AirportLat, AirportLon, Lat, Lon);
+	int32 Changed = 0;
+	for (FStopBar& Bar : StopBars)
+	{
+		const bool bThisRunway = RunwayIdents[0].IsValidIndex(Bar.Runway)
+			&& (RunwayIdents[0][Bar.Runway].Equals(RunwayIdent, ESearchCase::IgnoreCase) || RunwayIdents[1][Bar.Runway].Equals(RunwayIdent, ESearchCase::IgnoreCase));
+		if (!bThisRunway || Bar.bLit == bLit || FVector2D::Distance(Bar.Local, At) > RadiusM)
+		{
+			continue;
+		}
+		Bar.bLit = bLit;
+		for (int32 K = 0; K < Bar.Indices.Num(); ++K)
+		{
+			Lights[Red]->UpdateInstanceTransform(Bar.Indices[K], FTransform(FQuat::Identity, Bar.Pos[K], FVector(bLit ? 0.22 : 0.0)), false, false);
+		}
+		++Changed;
+	}
+	if (Changed)
+	{
+		Lights[Red]->MarkRenderStateDirty();
+	}
+	return Changed;
+}
+
 bool AAirportActor::IsStandTaken(const FAirport& Airport, const FStand& Stand)
 {
 	FString Departure = TEXT("KSFO"), PlayerGate;
@@ -653,6 +679,16 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	Papis.Reset();
 	Directional.Reset();
 	Guards.Reset();
+	StopBars.Reset();
+	RunwayIdents[0].Reset();
+	RunwayIdents[1].Reset();
+	for (const FRunway& R : Airport.Runways)
+	{
+		RunwayIdents[0].Add(R.Ends[0].Ident);
+		RunwayIdents[1].Add(R.Ends[1].Ident);
+	}
+	AirportLat = Airport.Lat;
+	AirportLon = Airport.Lon;
 	WigWag = -1;
 	auto Light = [&](ELight Colour, const FVector& At, double Size)
 	{
@@ -857,9 +893,14 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 					const double Span = HW * 1.1;
 					// A red stop bar set in the taxiway 2 m short of the holding line, and a pair
 					// of raised amber runway guard lights either side of the taxiway behind it.
+					FStopBar& Bar = StopBars.AddDefaulted_GetRef();
+					Bar.Local = X;
+					Bar.Runway = Ri;
 					for (double S = -Span; S <= Span + 0.01; S += 3.0)
 					{
-						Light(Red, World(X + Away * 3.4 + U * S, 0.0), 0.22);
+						const FVector At = World(X + Away * 3.4 + U * S, 0.0);
+						Bar.Indices.Add(Light(Red, At, 0.22));
+						Bar.Pos.Add(At);
 					}
 					for (double Edge : { -1.0, 1.0 })
 					{

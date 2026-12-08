@@ -62,6 +62,12 @@ public:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<class UTextRenderComponent>> SignTexts;
 
+	/**
+	 * Switches the stop bars of runway RunwayIdent's holding positions within RadiusM of the point
+	 * off or back on. Returns how many bars changed.
+	 */
+	int32 SetStopBars(const FString& RunwayIdent, double Lat, double Lon, double RadiusM, bool bLit);
+
 	/** How strongly the lights glow: high by day, low at night (set by the game mode). */
 	void SetLightBrightness(double Brightness);
 
@@ -112,6 +118,18 @@ private:
 		bool bSecond;
 	};
 	TArray<FGuard> Guards;
+	/** One stop bar: its red lights, where it is (metres east and north of the airport) and the runway it guards. */
+	struct FStopBar
+	{
+		TArray<int32> Indices;
+		TArray<FVector> Pos;
+		FVector2D Local;
+		int32 Runway;
+		bool bLit = true;
+	};
+	TArray<FStopBar> StopBars;
+	TArray<FString> RunwayIdents[2];   // per runway: [0] its end 0 ident, [1] end 1
+	double AirportLat = 0, AirportLon = 0;
 	int32 WigWag = -1;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> LightMaterials;

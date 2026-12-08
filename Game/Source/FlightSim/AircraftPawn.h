@@ -182,6 +182,8 @@ public:
 	const FLanding& GetLastLanding() const { return LastLanding; }
 	/** How many times I has asked for the ATIS; the HUD plays it when this changes. */
 	int32 GetAtisRequests() const { return AtisRequests; }
+	/** How many times C (call ATC with the next request) has been pressed; the HUD answers each. */
+	int32 GetRadioCalls() const { return RadioCalls; }
 	/** The map's range: 0 picks it automatically (1 km on the ground, 15 nm in the air), else 1 km, 3 km, 15 nm or 40 nm. O cycles it. */
 	int32 GetMapRange() const { return MapRange; }
 	/** H shows the list of keys; it also shows for the first 12 s of a flight. */
@@ -256,6 +258,9 @@ private:
 	void OnHelp() { bShowHelp = !bShowHelp; }
 	void OnMapRange() { MapRange = (MapRange + 1) % 5; }
 	void OnAtis() { ++AtisRequests; }
+	int32 RadioCalls = 0;
+	void OnRadioCall() { ++RadioCalls; }
+	double NextTestCall = 0.5;
 	bool bLogAirborne = false;
 	double LogStateTime = 0, LastSinkFpm = 0;
 	bool bPaused = false;

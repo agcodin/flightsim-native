@@ -65,6 +65,13 @@ private:
 	TWeakObjectPtr<class ATrafficActor> Traffic;
 	TArray<FAtcMessage> AtcMessages;
 	bool bAtcPush = false, bAtcTaxi = false, bAtcTakeoff = false, bAtcDeparture = false, bAtcApproach = false, bAtcLand = false, bAtcVacate = false;
+	/** Two-way radio: requests answered, holds for traffic, stop bars switched off, deviations called. */
+	bool bCheckedIn = false, bTowerHandoff = false, bAtcGate = false, bHoldForTraffic = false, bStopBarsOff = false;
+	bool bDevRunway = false, bDevLanding = false, bLandedSeen = false;
+	int32 RadioSeen = 0;
+	double TakeoffClearedAt = -1, StartLat = 0, StartLon = 0, MovedM = 0;
+	bool bHaveStart = false;
+	FString NextRequest;
 	double AtcStart = -1;
 	int32 AtisSeen = 0;
 

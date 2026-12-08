@@ -1,6 +1,7 @@
 #include "FlightSimHUD.h"
 #include "Radio.h"
 #include "Traffic.h"
+#include "AirportActor.h"
 #include "EngineUtils.h"
 
 #include "FlightSimGameMode.h"
@@ -107,7 +108,7 @@ void AFlightSimHUD::DrawHUD()
 			{ TEXT("T"), TEXT("thrust reversers") }, { TEXT("[ ]"), TEXT("flaps") }, { TEXT("G"), TEXT("gear") }, { TEXT("/"), TEXT("speedbrake") },
 			{ TEXT("B / P"), TEXT("brakes / parking brake") }, { TEXT("U"), TEXT("pushback tug") }, { TEXT("L"), TEXT("landing lights") },
 			{ TEXT("V"), TEXT("chase / nose camera") }, { TEXT("Z"), TEXT("autopilot") }, { TEXT("X"), TEXT("ILS approach and autoland") },
-			{ TEXT("N"), TEXT("LNAV (fly the -Route=)") }, { TEXT(", .  - =  ; '"), TEXT("autopilot heading, altitude, speed") },
+			{ TEXT("N / J"), TEXT("LNAV / VNAV (fly the -Route=)") }, { TEXT("C"), TEXT("call ATC with the next request") }, { TEXT(", .  - =  ; '"), TEXT("autopilot heading, altitude, speed") },
 			{ TEXT("M / O"), TEXT("map on / map range") }, { TEXT("K"), TEXT("taxi route to the runway") }, { TEXT("I"), TEXT("ATIS") },
 			{ TEXT("Space / Tab"), TEXT("pause / sim rate") }, { TEXT("H"), TEXT("this list") } };
 		const double LineH = 19 * S;
@@ -257,46 +258,280 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	};
 	const FString GroundStn = Icao + TEXT(" GROUND"), TowerStn = Icao + TEXT(" TOWER");
 
+	// The two-way radio. C makes the request that fits the moment, read out in the pilot's voice,
+	// and the controller answers; read-backs follow. Departure and approach hand the aircraft on
+	// by themselves, and the tower calls out a runway entered or a landing made without clearance.
+	const double ToDepartureEnd = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, DepLat, DepLon, Brg);
+	const FApproachRunway& App = Plane->GetApproachRunway();
+	FString AppIcao, AppIdent;
+	App.Name.Split(TEXT(" "), &AppIcao, &AppIdent);
+	const FString PilotVoice = TEXT("Eddy (English (US))");
+	auto Pilot = [&](const FString& Msg, const FString& Spoken)
+	{
+		AtcMessages.Add({ FString(CallsignText), Msg, Spoken, Now, false, PilotVoice });
+		UE_LOG(LogTemp, Log, TEXT("ATC %s: %s"), CallsignText, *Msg);
+	};
+	auto ViaText = [](const FString& Route, FString& Rwy, FString& Via, FString& ViaSpoken)
+	{
+		Rwy = Route;
+		Via.Reset();
+		Rwy.Split(TEXT(" VIA "), &Rwy, &Via);
+		TArray<FString> Ways;
+		Via.ParseIntoArray(Ways, TEXT(" "));
+		ViaSpoken.Reset();
+		for (const FString& W : Ways)
+		{
+			ViaSpoken += (ViaSpoken.IsEmpty() ? TEXT("") : TEXT(", ")) + Phonetic(W);
+		}
+	};
+	AAircraftPawn* Pawn = Cast<AAircraftPawn>(GetOwningPawn());
+	if (!bHaveStart)
+	{
+		bHaveStart = true;
+		StartLat = St.Latitude;
+		StartLon = St.Longitude;
+	}
+	MovedM = FMath::Max(MovedM, AAircraftPawn::GreatCircle(StartLat, StartLon, St.Latitude, St.Longitude, Brg));
+	// Where the aircraft is against the departure runway: metres along from its end and across.
+	double DepAlong = 1e9, DepAcross = 1e9, DepHalfWidth = 30, DepLength = 0;
+	if (const FAirport* DepA = FAirportDatabase::Get().Find(Icao))
+	{
+		for (const FRunway& R : DepA->Runways)
+		{
+			for (int32 E = 0; E < 2; ++E)
+			{
+				if (R.Ends[E].Ident.Equals(Ident, ESearchCase::IgnoreCase))
+				{
+					const FVector2D T = Geo::ToLocal(DepA->Lat, DepA->Lon, R.Ends[E].Lat, R.Ends[E].Lon);
+					const FVector2D Dir = (Geo::ToLocal(DepA->Lat, DepA->Lon, R.Ends[1 - E].Lat, R.Ends[1 - E].Lon) - T).GetSafeNormal();
+					const FVector2D P = Geo::ToLocal(DepA->Lat, DepA->Lon, St.Latitude, St.Longitude) - T;
+					DepAlong = FVector2D::DotProduct(P, Dir);
+					DepAcross = FVector2D::CrossProduct(Dir, P);
+					DepHalfWidth = R.WidthM / 2;
+					DepLength = R.LengthM;
+				}
+			}
+		}
+	}
+	const bool bLanded = Plane->GetLastLanding().Time >= 0;
+	const bool bAlongRunway = DepAlong > -150.0 && DepAlong < DepLength + 60.0;
+	const bool bOnDepRunway = bGround && FMath::Abs(DepAcross) < DepHalfWidth + 10.0 && bAlongRunway;
+	const bool bNearRunway = ToDepartureEnd < 600.0 || (FMath::Abs(DepAcross) < 150.0 && bAlongRunway);
+	FString GateRef;
+	const bool bGateStart = FParse::Value(FCommandLine::Get(), TEXT("Gate="), GateRef);
+	auto SetStopBars = [&](bool bLit)
+	{
+		for (TActorIterator<AAirportActor> It(GetWorld()); It; ++It)
+		{
+			if (It->Icao.Equals(Icao))
+			{
+				const int32 N = It->SetStopBars(Ident, St.Latitude, St.Longitude, bLit ? 1e6 : 250.0, bLit);
+				UE_LOG(LogTemp, Log, TEXT("ATC stop bars for %s %s: %d"), *Ident, bLit ? TEXT("lit") : TEXT("off"), N);
+			}
+		}
+	};
+
+	// The request C would make now.
+	enum class EReq : uint8 { None, Push, Taxi, Departure, CheckIn, Approach, Tower, Gate };
+	EReq Req = EReq::None;
+	if (bGround && !bLanded && !bAtcTakeoff)
+	{
+		Req = bGateStart && !bAtcPush && !bAtcTaxi && MovedM < 100.0 ? EReq::Push
+			: !bAtcTaxi && !bNearRunway ? EReq::Taxi
+			: bNearRunway && !bHoldForTraffic ? EReq::Departure : EReq::None;
+	}
+	else if (!bGround && bAtcTakeoff && bAtcDeparture && !bCheckedIn)
+	{
+		Req = EReq::CheckIn;
+	}
+	else if (!bGround && App.bValid && !bAtcApproach && (!bAtcTakeoff || (bCheckedIn && Now - TakeoffClearedAt > 120.0)))
+	{
+		Req = EReq::Approach;
+	}
+	else if (!bGround && bAtcApproach && !bAtcLand)
+	{
+		Req = EReq::Tower;
+	}
+	else if (bGround && bLanded && St.GroundSpeedKts < 40.0 && !bAtcGate)
+	{
+		Req = EReq::Gate;
+	}
+	static const TCHAR* ReqNames[] = { TEXT(""), TEXT("request pushback"), TEXT("ready to taxi"), TEXT("ready for departure"),
+		TEXT("check in with departure"), TEXT("request the ILS approach"), TEXT("call tower on final"), TEXT("request taxi to the gate") };
+	NextRequest = ReqNames[int32(Req)];
+
+	const auto TakeoffClearance = [&]()
+	{
+		bAtcTakeoff = true;
+		bHoldForTraffic = false;
+		TakeoffClearedAt = Now;
+		Transmit(TowerStn, FString::Printf(TEXT("%s, %s, runway %s, cleared for takeoff."), CallsignText, *WindText, *Ident),
+			FString::Printf(TEXT("%s, %s, runway %s, cleared for takeoff."), Callsign, *WindSpoken, *Digits(Ident)));
+		Pilot(FString::Printf(TEXT("Cleared for takeoff %s, %s."), *Ident, CallsignText), FString::Printf(TEXT("Cleared for takeoff %s, %s."), *Digits(Ident), Callsign));
+		SetStopBars(false);
+		bStopBarsOff = true;
+	};
+
+	if (Plane->GetRadioCalls() != RadioSeen)
+	{
+		RadioSeen = Plane->GetRadioCalls();
+		switch (Req)
+		{
+		case EReq::Push:
+			bAtcPush = true;
+			Pilot(FString::Printf(TEXT("%s ground, %s at gate %s, request pushback."), *Icao, CallsignText, *GateRef.ToUpper()),
+				FString::Printf(TEXT("%s ground, %s at gate %s, request pushback."), *Icao, Callsign, *Phonetic(GateRef)));
+			Transmit(GroundStn, FString::Printf(TEXT("%s, pushback approved, expect runway %s."), CallsignText, *Ident),
+				FString::Printf(TEXT("%s, pushback approved, expect runway %s."), Callsign, *Digits(Ident)));
+			Pilot(FString::Printf(TEXT("Pushback approved, %s."), CallsignText), FString::Printf(TEXT("Pushback approved, %s."), Callsign));
+			break;
+		case EReq::Taxi:
+		{
+			TArray<FVector2D> Path;
+			FString Route;
+			Pilot(FString::Printf(TEXT("%s ground, %s, ready to taxi."), *Icao, CallsignText), FString::Printf(TEXT("%s ground, %s, ready to taxi."), *Icao, Callsign));
+			if (Mode->PlanTaxi(St.Latitude, St.Longitude, Path, Route))
+			{
+				bAtcTaxi = true;
+				if (Pawn)
+				{
+					Pawn->SetTaxiRoute(Path, Route);
+				}
+				FString Rwy, Via, ViaSpoken;
+				ViaText(Route, Rwy, Via, ViaSpoken);
+				Transmit(GroundStn, FString::Printf(TEXT("%s, runway %s, taxi via %s, hold short of runway %s."), CallsignText, *Rwy, *Via, *Rwy),
+					FString::Printf(TEXT("%s, runway %s, taxi via %s, hold short of runway %s."), Callsign, *Digits(Rwy), *ViaSpoken, *Digits(Rwy)));
+				Pilot(FString::Printf(TEXT("Runway %s via %s, hold short %s, %s."), *Rwy, *Via, *Rwy, CallsignText),
+					FString::Printf(TEXT("Runway %s via %s, hold short %s, %s."), *Digits(Rwy), *ViaSpoken, *Digits(Rwy), Callsign));
+			}
+			else
+			{
+				Transmit(GroundStn, FString::Printf(TEXT("%s, taxi to runway %s at your discretion."), CallsignText, *Ident),
+					FString::Printf(TEXT("%s, taxi to runway %s at your discretion."), Callsign, *Digits(Ident)));
+				bAtcTaxi = true;
+			}
+			break;
+		}
+		case EReq::Departure:
+		{
+			Pilot(FString::Printf(TEXT("%s tower, %s, holding short runway %s, ready for departure."), *Icao, CallsignText, *Ident),
+				FString::Printf(TEXT("%s tower, %s, holding short runway %s, ready for departure."), *Icao, Callsign, *Digits(Ident)));
+			const FString Landing = Traffic.IsValid() ? Traffic->TrafficLandingOn(Ident) : FString();
+			if (!Landing.IsEmpty())
+			{
+				bHoldForTraffic = true;
+				Transmit(TowerStn, FString::Printf(TEXT("%s, hold short runway %s, traffic landing, %s."), CallsignText, *Ident, *Landing),
+					FString::Printf(TEXT("%s, hold short runway %s, traffic landing."), Callsign, *Digits(Ident)));
+				Pilot(FString::Printf(TEXT("Holding short %s, %s."), *Ident, CallsignText), FString::Printf(TEXT("Holding short %s, %s."), *Digits(Ident), Callsign));
+			}
+			else
+			{
+				TakeoffClearance();
+			}
+			break;
+		}
+		case EReq::CheckIn:
+		{
+			bCheckedIn = true;
+			const FAutopilot& AP = Plane->GetAutopilot();
+			const double Alt = AP.bOn && AP.AltitudeFt > 2000.0 ? AP.AltitudeFt : 5000.0;
+			const double Passing = FMath::RoundToDouble((St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084) / 100.0) * 100.0;
+			Pilot(FString::Printf(TEXT("%s departure, %s, passing %.0f for %.0f."), *Icao, CallsignText, Passing, Alt),
+				FString::Printf(TEXT("%s departure, %s, passing %.0f for %.0f."), *Icao, Callsign, Passing, Alt));
+			Transmit(Icao + TEXT(" DEPARTURE"), FString::Printf(TEXT("%s, radar contact, climb and maintain %.0f."), CallsignText, Alt),
+				FString::Printf(TEXT("%s, radar contact, climb and maintain %.0f."), Callsign, Alt));
+			Pilot(FString::Printf(TEXT("Climb and maintain %.0f, %s."), Alt, CallsignText), FString::Printf(TEXT("Climb and maintain %.0f, %s."), Alt, Callsign));
+			break;
+		}
+		case EReq::Approach:
+			bAtcApproach = true;
+			Pilot(FString::Printf(TEXT("%s approach, %s, request ILS runway %s."), *AppIcao, CallsignText, *AppIdent),
+				FString::Printf(TEXT("%s approach, %s, request I L S runway %s."), *AppIcao, Callsign, *Digits(AppIdent)));
+			Transmit(AppIcao + TEXT(" APPROACH"), FString::Printf(TEXT("%s, cleared ILS runway %s approach."), CallsignText, *AppIdent),
+				FString::Printf(TEXT("%s, cleared I L S runway %s approach."), Callsign, *Digits(AppIdent)));
+			Pilot(FString::Printf(TEXT("Cleared ILS %s, %s."), *AppIdent, CallsignText), FString::Printf(TEXT("Cleared I L S %s, %s."), *Digits(AppIdent), Callsign));
+			break;
+		case EReq::Tower:
+			bAtcLand = true;
+			Pilot(FString::Printf(TEXT("%s tower, %s, ILS runway %s."), *AppIcao, CallsignText, *AppIdent),
+				FString::Printf(TEXT("%s tower, %s, I L S runway %s."), *AppIcao, Callsign, *Digits(AppIdent)));
+			Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), CallsignText, *WindText, *AppIdent),
+				FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), Callsign, *WindSpoken, *Digits(AppIdent)));
+			Pilot(FString::Printf(TEXT("Cleared to land %s, %s."), *AppIdent, CallsignText), FString::Printf(TEXT("Cleared to land %s, %s."), *Digits(AppIdent), Callsign));
+			break;
+		case EReq::Gate:
+		{
+			bAtcGate = true;
+			Pilot(FString::Printf(TEXT("Ground, %s, clear of the runway, request taxi to the gate."), CallsignText),
+				FString::Printf(TEXT("Ground, %s, clear of the runway, request taxi to the gate."), Callsign));
+			TArray<FVector2D> Path;
+			FString Route;
+			if (Mode->PlanTaxiToGate(St.Latitude, St.Longitude, Path, Route))
+			{
+				if (Pawn)
+				{
+					Pawn->SetTaxiRoute(Path, Route);
+				}
+				FString Gate, Via, ViaSpoken;
+				ViaText(Route, Gate, Via, ViaSpoken);
+				Gate.RemoveFromStart(TEXT("GATE "));
+				Transmit(TEXT("GROUND"), FString::Printf(TEXT("%s, taxi to gate %s via %s."), CallsignText, *Gate, *Via),
+					FString::Printf(TEXT("%s, taxi to gate %s via %s."), Callsign, *Phonetic(Gate), *ViaSpoken));
+				Pilot(FString::Printf(TEXT("Gate %s via %s, %s."), *Gate, *Via, CallsignText), FString::Printf(TEXT("Gate %s via %s, %s."), *Phonetic(Gate), *ViaSpoken, Callsign));
+			}
+			else
+			{
+				Transmit(TEXT("GROUND"), FString::Printf(TEXT("%s, taxi to the ramp at your discretion."), CallsignText),
+					FString::Printf(TEXT("%s, taxi to the ramp at your discretion."), Callsign));
+			}
+			break;
+		}
+		case EReq::None:
+			break;
+		}
+	}
+
+	// Held short for landing traffic: cleared once it has gone by.
+	if (bHoldForTraffic && !bAtcTakeoff && Traffic.IsValid() && Traffic->TrafficLandingOn(Ident).IsEmpty())
+	{
+		TakeoffClearance();
+	}
+	// The stop bars light again once the aircraft is off the ground.
+	if (bStopBarsOff && !bGround)
+	{
+		bStopBarsOff = false;
+		SetStopBars(true);
+	}
+	// Ground answers a pushback nobody asked for, since the tug is already on.
 	if (!bAtcPush && Plane->IsPushingBack())
 	{
 		bAtcPush = true;
 		Transmit(GroundStn, FString::Printf(TEXT("%s, pushback approved."), CallsignText), FString::Printf(TEXT("%s, pushback approved."), Callsign));
 	}
-	if (!bAtcTaxi && !bAtcTakeoff && bGround && !Plane->IsPushingBack() && St.GroundSpeedKts > 3.0 && !Plane->GetTaxiText().IsEmpty())
+	// Deviations: on the runway and moving without a take-off clearance, or landing without one.
+	if (!bDevRunway && bOnDepRunway && !bLanded && !bAtcTakeoff && St.GroundSpeedKts > 3.0)
 	{
-		bAtcTaxi = true;
-		// The route text is "28L VIA A B C".
-		FString Rwy = Plane->GetTaxiText(), Via;
-		Rwy.Split(TEXT(" VIA "), &Rwy, &Via);
-		TArray<FString> Ways;
-		Via.ParseIntoArray(Ways, TEXT(" "));
-		FString ViaSpoken;
-		for (const FString& W : Ways)
+		bDevRunway = true;
+		Transmit(TowerStn, FString::Printf(TEXT("%s, stop. You are on runway %s without a clearance. Hold position."), CallsignText, *Ident),
+			FString::Printf(TEXT("%s, stop. You are on runway %s without a clearance. Hold position."), Callsign, *Digits(Ident)));
+	}
+	if (bLanded && !bLandedSeen)
+	{
+		bLandedSeen = true;
+		if (!bAtcLand && !bDevLanding)
 		{
-			ViaSpoken += (ViaSpoken.IsEmpty() ? TEXT("") : TEXT(", ")) + Phonetic(W);
+			bDevLanding = true;
+			Transmit(AppIcao.IsEmpty() ? TowerStn : AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, you landed without a landing clearance. Call the tower when you're at the gate."), CallsignText),
+				FString::Printf(TEXT("%s, you landed without a landing clearance. Call the tower when you're at the gate."), Callsign));
 		}
-		Transmit(GroundStn, FString::Printf(TEXT("%s, runway %s, taxi via %s, hold short of runway %s."), CallsignText, *Rwy, *Via, *Rwy),
-			FString::Printf(TEXT("%s, runway %s, taxi via %s, hold short of runway %s."), Callsign, *Digits(Rwy), *ViaSpoken, *Digits(Rwy)));
 	}
-	const double ToDepartureEnd = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, DepLat, DepLon, Brg);
-	if (!bAtcTakeoff && bGround && Now - AtcStart > 2.0 && ToDepartureEnd < 450.0 && St.GroundSpeedKts < 40.0)
-	{
-		bAtcTakeoff = true;
-		Transmit(TowerStn, FString::Printf(TEXT("%s, %s, runway %s, cleared for takeoff."), CallsignText, *WindText, *Ident),
-			FString::Printf(TEXT("%s, %s, runway %s, cleared for takeoff."), Callsign, *WindSpoken, *Digits(Ident)));
-	}
+	// Handoffs.
 	if (bAtcTakeoff && !bAtcDeparture && !bGround && Radio > 1500.0 && St.AltitudeRateFtps > 0.0)
 	{
 		bAtcDeparture = true;
-		const FAutopilot& AP = Plane->GetAutopilot();
-		const double Alt = AP.bOn && AP.AltitudeFt > 2000.0 ? AP.AltitudeFt : 5000.0;
 		Transmit(TowerStn, FString::Printf(TEXT("%s, contact departure. Good day."), CallsignText), FString::Printf(TEXT("%s, contact departure. Good day."), Callsign));
-		Transmit(Icao + TEXT(" DEPARTURE"), FString::Printf(TEXT("%s, radar contact, climb and maintain %.0f."), CallsignText, Alt),
-			FString::Printf(TEXT("%s, radar contact, climb and maintain %s."), Callsign, *FString::Printf(TEXT("%.0f thousand"), FMath::RoundToDouble(Alt / 1000.0))), 6.0);
 	}
-	const FApproachRunway& App = Plane->GetApproachRunway();
-	FString AppIcao, AppIdent;
-	App.Name.Split(TEXT(" "), &AppIcao, &AppIdent);
+	// Arming the approach (X) without having asked still gets the clearance.
 	if (!bAtcApproach && !bGround && Plane->GetAutopilot().bApproach)
 	{
 		bAtcApproach = true;
@@ -304,17 +539,15 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			FString::Printf(TEXT("%s, cleared I L S runway %s approach."), Callsign, *Digits(AppIdent)));
 	}
 	double Loc, Gs;
-	// Approach first if the approach mode is armed; give the sim a few seconds to settle.
-	if (!bAtcLand && !bGround && Now - AtcStart > 4.0 && (bAtcApproach || !Plane->GetAutopilot().bApproach) && Radio < 2200.0 && St.AltitudeRateFtps < 0.0 && Plane->GetIlsDeviation(Loc, Gs) && FMath::Abs(Loc) < 2.0)
+	if (bAtcApproach && !bTowerHandoff && !bAtcLand && !bGround && Radio < 3500.0 && Plane->GetIlsDeviation(Loc, Gs) && FMath::Abs(Loc) < 2.0)
 	{
-		bAtcLand = true;
-		Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), CallsignText, *WindText, *AppIdent),
-			FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), Callsign, *WindSpoken, *Digits(AppIdent)));
+		bTowerHandoff = true;
+		Transmit(AppIcao + TEXT(" APPROACH"), FString::Printf(TEXT("%s, contact tower."), CallsignText), FString::Printf(TEXT("%s, contact tower."), Callsign));
 	}
-	if (bAtcLand && !bAtcVacate && bGround && St.GroundSpeedKts < 40.0)
+	if (bLanded && !bAtcVacate && bGround && St.GroundSpeedKts < 40.0)
 	{
 		bAtcVacate = true;
-		Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, turn off when able, contact ground."), CallsignText),
+		Transmit(AppIcao.IsEmpty() ? TowerStn : AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, turn off when able, contact ground."), CallsignText),
 			FString::Printf(TEXT("%s, turn off when able, contact ground."), Callsign));
 	}
 
@@ -451,6 +684,10 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			Text(L, FLinearColor(0.55f, 0.95f, 1.0f), Box.Min.X + 10 * S, Y, GEngine->GetSmallFont());
 			Y += LineH;
 		}
+	}
+	if (!NextRequest.IsEmpty())
+	{
+		Text(TEXT("C: ") + NextRequest, FLinearColor(0.75f, 0.9f, 1.0f, 0.85f), Canvas->ClipX / 2, Canvas->ClipY - 38 * S, GEngine->GetSmallFont(), true);
 	}
 }
 

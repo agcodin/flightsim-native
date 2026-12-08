@@ -30,9 +30,8 @@ order they should be built in, since later items lean on earlier ones.
 - Jet bridges and taxiway signs (done on 2026-12-07).
 - Red runway end lights, touchdown zone lights and colour-coded centreline lights (done on
   2026-12-07).
-- Stop bars, runway guard lights and lit signs at night (stop bars and steady guard lights done
-  on 2026-12-07; switching stop bars off with the clearance, flashing guard lights and lit signs
-  are still to add).
+- Stop bars, runway guard lights and lit signs at night (stop bars and flashing guard lights
+  done on 2026-12-07; switching stop bars off with the clearance and lit signs are still to add).
 - Ground vehicles such as tugs, fuel trucks, catering trucks and baggage carts parked around stands.
 - Doors that open, and the jet bridge docking to the aircraft at the gate.
 

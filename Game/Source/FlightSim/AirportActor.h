@@ -100,6 +100,15 @@ private:
 		TArray<FSwapLight> Sets[2];
 	};
 	TArray<FDirectional> Directional;
+	/** Runway guard lights, in pairs that flash in turn (a wig-wag) about 50 times a minute each. */
+	struct FGuard
+	{
+		int32 Index;
+		FVector Pos;
+		bool bSecond;
+	};
+	TArray<FGuard> Guards;
+	int32 WigWag = -1;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> LightMaterials;
 	double LightBrightness = 30;

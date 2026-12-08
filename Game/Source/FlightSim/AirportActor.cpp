@@ -406,7 +406,7 @@ void AAirportActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
-	if (!PC || !PC->PlayerCameraManager || (Papis.IsEmpty() && Directional.IsEmpty()))
+	if (!PC || !PC->PlayerCameraManager || (Papis.IsEmpty() && Directional.IsEmpty() && Guards.IsEmpty()))
 	{
 		return;
 	}
@@ -432,6 +432,17 @@ void AAirportActor::Tick(float DeltaSeconds)
 			R.State = State;
 			bSwapped = true;
 		}
+	}
+	const int32 Wig = FMath::FloorToInt32(GetWorld()->GetTimeSeconds() / 0.6) & 1;
+	if (Wig != WigWag && !Guards.IsEmpty())
+	{
+		for (const FGuard& G : Guards)
+		{
+			const bool bOn = G.bSecond == (Wig == 1);
+			Lights[Amber]->UpdateInstanceTransform(G.Index, FTransform(FQuat::Identity, G.Pos, FVector(bOn ? 0.3 : 0.0)), false, false);
+		}
+		WigWag = Wig;
+		bSwapped = true;
 	}
 	if (bSwapped)
 	{
@@ -632,6 +643,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	}
 	Papis.Reset();
 	Directional.Reset();
+	Guards.Reset();
+	WigWag = -1;
 	auto Light = [&](ELight Colour, const FVector& At, double Size)
 	{
 		return Lights[Colour]->AddInstance(FTransform(FQuat::Identity, At, FVector(Size)), /*bWorldSpace=*/false);
@@ -841,7 +854,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 					}
 					for (double Edge : { -1.0, 1.0 })
 					{
-						Light(Amber, World(X + Away * 5.0 + U * Edge * (Span + 3.0), 0.8), 0.3);
+						const FVector At = World(X + Away * 5.0 + U * Edge * (Span + 3.0), 0.8);
+						Guards.Add({ Light(Amber, At, 0.3), At, Edge > 0 });
 					}
 					for (int32 L = 0; L < 4; ++L)
 					{

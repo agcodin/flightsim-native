@@ -193,7 +193,9 @@ altitude once that leg is active, for example
 autopilot if it was off) and the aircraft flies great-circle legs from waypoint to waypoint. It
 steers by L1 guidance, aiming at the point on the leg about two turn radii ahead and correcting the
 heading for wind drift, and starts each turn early enough to roll out on the next leg. The mode line
-shows LNAV with the next waypoint and its distance. After the last waypoint it holds the heading it
+shows LNAV with the next waypoint and its distance. A magenta line under the map gives the next
+waypoint with its distance and time at the present ground speed, then the last waypoint with the
+distance and time left on the whole route. After the last waypoint it holds the heading it
 has, and X still arms the approach. With `-FlightTestAutopilot` and a route, the test flies the route
 after take-off and logs the cross-track error every second. On the route above it holds the first
 leg within 15 m and rolls out of the 81 and 94 degree turns within 36 m and 12 m of the new legs.

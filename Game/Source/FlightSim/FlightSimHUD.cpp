@@ -56,6 +56,39 @@ void AFlightSimHUD::DrawHUD()
 	{
 		DrawMap(Plane);
 	}
+	// The route's progress under the map: the next waypoint, the distance and time to it at the
+	// present ground speed, and the distance left to the last waypoint.
+	if (Plane->GetRoute().IsValidIndex(Plane->GetActiveWaypoint()))
+	{
+		const TArray<FWaypoint>& Wps = Plane->GetRoute();
+		const int32 Next = Plane->GetActiveWaypoint();
+		const FAircraftState& Ac = Plane->FDM->AircraftState;
+		double Brg;
+		const double ToNext = AAircraftPawn::GreatCircle(Ac.Latitude, Ac.Longitude, Wps[Next].Lat, Wps[Next].Lon, Brg) / 1852.0;
+		double Left = ToNext;
+		for (int32 K = Next; K + 1 < Wps.Num(); ++K)
+		{
+			Left += AAircraftPawn::GreatCircle(Wps[K].Lat, Wps[K].Lon, Wps[K + 1].Lat, Wps[K + 1].Lon, Brg) / 1852.0;
+		}
+		auto Time = [&](double Nm)
+		{
+			if (Ac.GroundSpeedKts < 30.0)
+			{
+				return FString(TEXT("-- MIN"));
+			}
+			const int32 Minutes = FMath::Max(1, FMath::RoundToInt32(Nm / Ac.GroundSpeedKts * 60.0));
+			return Minutes < 60 ? FString::Printf(TEXT("%d MIN"), Minutes) : FString::Printf(TEXT("%d:%02d"), Minutes / 60, Minutes % 60);
+		};
+		const FString Line = FString::Printf(TEXT("%s%s  %.1f NM  %s     %s  %.1f NM  %s"),
+			Plane->GetAutopilot().bLnav ? TEXT("LNAV ") : TEXT(""), *Wps[Next].Name, ToNext, *Time(ToNext),
+			*Wps.Last().Name, Left, *Time(Left));
+		const double Y = Plane->IsMapShown() ? (24 + 440 + 6) * S : 24 * S;
+		float W = 0, H = 0;
+		GetTextSize(Line, W, H, GEngine->GetSmallFont(), float(S));
+		Frame(FBox2D(FVector2D(Canvas->ClipX - 24 * S - W - 8 * S, Y - 3 * S), FVector2D(Canvas->ClipX - 24 * S + 4 * S, Y + H + 3 * S)),
+			FLinearColor(0.02f, 0.03f, 0.05f, 0.75f));
+		Text(Line, FLinearColor(1.0f, 0.4f, 1.0f), Canvas->ClipX - 24 * S, Y, GEngine->GetSmallFont(), false, true);
+	}
 	DrawWarnings(Plane);
 	DrawAtc(Plane);
 	// The keys, on H, and as a hint for the first 12 s.

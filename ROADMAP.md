@@ -18,7 +18,7 @@ order they should be built in, since later items lean on earlier ones.
 - A navigation display showing the route, the aircraft's track, nearby airports and navaids, and
   weather radar later on.
 - A simple flight management page on the HUD to see the route, the next waypoint, the distance and
-  the time to go.
+  the time to go (a one-line version under the map done on 2026-12-07).
 
 ## Airports and ground operations
 

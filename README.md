@@ -250,6 +250,16 @@ clearances.
 
 ![Approach and tower on a 3 nm final](docs/screens/atc_cleared_to_land.png)
 
+Every touchdown shows its landing rate at the top for 15 s, which is the sink rate in the last
+frame before the main gear touched. It is green below 360 fpm, amber below 600 and red above, with
+the speed and, on a runway, how far past the threshold and off the centreline the aircraft landed.
+Each take-off and landing is also added to `Game/Saved/FlightLog.csv` with the time, runway,
+position, sink rate and speed. Measured this way the autoland touches down at about 480 fpm, which
+is firm. The flight test's TOUCHDOWN line reads the sink rate one frame after contact, when the gear
+has already slowed it, and so it shows about 290.
+
+![The landing rate after an autoland on 28L](docs/screens/touchdown_rate.png)
+
 | Taxi map and route at SFO's B12 | LNAV turning onto the second leg |
 | --- | --- |
 | ![](docs/screens/ksfo_taxi_map.png) | ![](docs/screens/lnav_route.png) |

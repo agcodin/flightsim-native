@@ -88,5 +88,7 @@ order they should be built in, since later items lean on earlier ones.
 - Joystick, rudder pedal and throttle quadrant setup with custom bindings and curves.
 - More aircraft, starting with the 737, A320 and C172 that the web sim already has.
 - Multiplayer, where two players can see each other at the same airport.
-- A flight log that records each flight's route, times and landing rate.
+- A flight log that records each flight's route, times and landing rate (take-offs and landings
+  with the landing rate done on 2026-12-07 in Game/Saved/FlightLog.csv; routes and block times are
+  still to add).
 - VR support.

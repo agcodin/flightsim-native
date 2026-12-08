@@ -58,6 +58,20 @@ void AFlightSimHUD::DrawHUD()
 	}
 	DrawWarnings(Plane);
 	DrawAtc(Plane);
+	// The landing rate for 15 s after each touchdown, green when gentle, amber when firm, red when hard.
+	const AAircraftPawn::FLanding& Landing = Plane->GetLastLanding();
+	if (Landing.Time >= 0 && GetWorld()->GetTimeSeconds() - Landing.Time < 15.0)
+	{
+		const FVector2D At(Canvas->ClipX / 2, 150 * S);
+		const FLinearColor Col = Landing.Fpm < 360.0 ? Green : Landing.Fpm < 600.0 ? Amber : FLinearColor(1.0f, 0.25f, 0.2f);
+		FString Line = FString::Printf(TEXT("TOUCHDOWN %.0f FPM  %.0f KT"), Landing.Fpm, Landing.Kts);
+		if (Landing.bOnRunway)
+		{
+			Line += FString::Printf(TEXT("  %.0f M PAST THRESHOLD  %.1f M %s"), Landing.Along, FMath::Abs(Landing.Cross), Landing.Cross >= 0 ? TEXT("RIGHT") : TEXT("LEFT"));
+		}
+		Frame(FBox2D(At - FVector2D(300, 6) * S, At + FVector2D(300, 26) * S), Panel);
+		Text(Line, Col, At.X, At.Y, GEngine->GetMediumFont(), true);
+	}
 	if (Plane->IsPaused() || Plane->GetSimRate() != 1.0)
 	{
 		const FString State = Plane->IsPaused() ? TEXT("PAUSED") : FString::Printf(TEXT("SIM RATE %gX"), Plane->GetSimRate());

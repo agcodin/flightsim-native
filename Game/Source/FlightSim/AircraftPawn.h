@@ -168,6 +168,14 @@ public:
 	bool IsPaused() const { return bPaused; }
 	bool IsOnGroundForHud() const { return IsOnGround(); }
 	double GetSimRate() const { return SimRate; }
+	/** The last touchdown, for the HUD: sink rate, speed, where on the runway, and when (game seconds). */
+	struct FLanding
+	{
+		double Fpm = 0, Kts = 0, Along = 0, Cross = 0, Time = -1;
+		FString Runway;
+		bool bOnRunway = false;
+	};
+	const FLanding& GetLastLanding() const { return LastLanding; }
 	/** Whether the HUD draws the moving map (M toggles it). */
 	bool IsMapShown() const { return bShowMap; }
 
@@ -221,6 +229,14 @@ private:
 	double LightBrightness = 400, LightClock = 0;
 	bool bLandingLights = false;
 	bool bShowMap = true;
+	/**
+	 * Notices take-offs and touchdowns (the main gear leaving or meeting the ground after 5 s the
+	 * other way) and appends them to Game/Saved/FlightLog.csv.
+	 */
+	void UpdateFlightLog(float DeltaSeconds);
+	FLanding LastLanding;
+	bool bLogAirborne = false;
+	double LogStateTime = 0, LastSinkFpm = 0;
 	bool bPaused = false;
 	double SimRate = 1.0;
 	/** Runs the aircraft (JSBSim and all of this pawn's updates) at SimRate, or stops it when paused. */

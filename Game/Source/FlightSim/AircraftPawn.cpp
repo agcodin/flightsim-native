@@ -22,6 +22,9 @@
 #include "GeoData.h"
 #include "JSBSimMovementComponent.h"
 #include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
 #include "UnrealClient.h"
 #include "UObject/ConstructorHelpers.h"
@@ -674,6 +677,7 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	UpdateControls(DeltaSeconds);
 	UpdateAnimation(DeltaSeconds);
 	UpdateLights(DeltaSeconds);
+	UpdateFlightLog(DeltaSeconds);
 	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
 }
 
@@ -1092,6 +1096,54 @@ TArray<FWaypoint> AAircraftPawn::ParseRoute(const FString& Text)
 		Out.Add(W);
 	}
 	return Out;
+}
+
+void AAircraftPawn::UpdateFlightLog(float DeltaSeconds)
+{
+	const FAircraftState& S = FDM->AircraftState;
+	const bool bMainsOn = FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel && G.IsBogey && !G.Name.Contains(TEXT("NOSE")); });
+	// The landing rate is the sink rate of the last frame before the wheels touched.
+	const double SinkBefore = LastSinkFpm;
+	LastSinkFpm = -S.AltitudeRateFtps * 60.0;
+	// A change only counts once the old state has lasted 5 s, so bounces and the start don't log.
+	if (bMainsOn == !bLogAirborne)
+	{
+		LogStateTime += DeltaSeconds;
+		return;
+	}
+	const bool bLongEnough = LogStateTime > 5.0;
+	LogStateTime = 0;
+	bLogAirborne = !bMainsOn;
+	if (!bLongEnough)
+	{
+		return;
+	}
+	FString Row;
+	const FString When = FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M:%S"));
+	if (bMainsOn)
+	{
+		LastLanding.Fpm = SinkBefore;
+		LastLanding.Kts = S.CalibratedAirSpeedKts;
+		LastLanding.Time = GetWorld()->GetTimeSeconds();
+		LastLanding.Runway = Approach.bValid ? Approach.Name : FString();
+		const FRunwayPosition P = Approach.bValid ? RunwayPosition() : FRunwayPosition{ 0, 0, 0 };
+		LastLanding.Along = P.Along;
+		LastLanding.Cross = P.Cross;
+		LastLanding.bOnRunway = Approach.bValid && P.Along > -50.0 && P.Along < Approach.LengthM;
+		UE_LOG(LogAircraft, Display, TEXT("Landed%s at %.0f fpm, %.0f kt"), LastLanding.bOnRunway ? *(TEXT(" on ") + LastLanding.Runway) : TEXT(""), LastLanding.Fpm, LastLanding.Kts);
+		Row = FString::Printf(TEXT("%s,landing,%s,%.6f,%.6f,%.0f,%.0f,%.0f,%.1f\n"), *When, LastLanding.bOnRunway ? *LastLanding.Runway : TEXT(""),
+			S.Latitude, S.Longitude, LastLanding.Fpm, LastLanding.Kts, LastLanding.bOnRunway ? P.Along : 0.0, LastLanding.bOnRunway ? P.Cross : 0.0);
+	}
+	else
+	{
+		Row = FString::Printf(TEXT("%s,takeoff,%s,%.6f,%.6f,,%.0f,,\n"), *When, Approach.bValid ? *Approach.Name : TEXT(""), S.Latitude, S.Longitude, S.CalibratedAirSpeedKts);
+	}
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("FlightLog.csv");
+	if (!FPaths::FileExists(Path))
+	{
+		FFileHelper::SaveStringToFile(TEXT("time,event,runway,lat,lon,sink_fpm,ias_kt,past_threshold_m,off_centreline_m\n"), *Path);
+	}
+	FFileHelper::SaveStringToFile(Row, *Path, FFileHelper::EEncodingOptions::AutoDetect, &IFileManager::Get(), FILEWRITE_Append);
 }
 
 void AAircraftPawn::OnTaxiRoute()

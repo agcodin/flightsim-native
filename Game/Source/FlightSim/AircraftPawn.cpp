@@ -1,6 +1,7 @@
 #include "AircraftPawn.h"
 #include "FlightSound.h"
 #include "FlightJoystick.h"
+#include "Cockpit.h"
 
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
@@ -201,8 +202,10 @@ AAircraftPawn::AAircraftPawn()
 	NoseCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("NoseCamera"));
 	NoseCamera->SetupAttachment(Mesh);
 	NoseCamera->SetRelativeLocation(FVector(-420.0, -55.0, 620.0));
-	NoseCamera->SetFieldOfView(70.0f);
+	NoseCamera->SetFieldOfView(80.0f);
 	NoseCamera->SetAutoActivate(false);
+	Cockpit = CreateDefaultSubobject<UCockpitComponent>(TEXT("Cockpit"));
+	Cockpit->SetupAttachment(Mesh);
 
 	// Keep auto-exposure within daylight (EV100 12 to 15). Against a dark backdrop, such as the empty
 	// globe before Cesium's tiles load, it otherwise brightens until the white aircraft burns out.
@@ -218,6 +221,19 @@ AAircraftPawn::AAircraftPawn()
 void AAircraftPawn::BeginPlay()
 {
 	FFlightJoystick::Get().Start();
+	Cockpit->Build(FCockpitSpec::B777());
+	Cockpit->SetVisibility(false, true);
+	if (FParse::Param(FCommandLine::Get(), TEXT("Cockpit")))
+	{
+		OnCameraToggle();   // -Cockpit starts on the flight deck
+	}
+	FParse::Value(FCommandLine::Get(), TEXT("CockpitLook="), CockpitYaw);
+	FParse::Value(FCommandLine::Get(), TEXT("CockpitPitch="), CockpitPitch);
+	float Fov = 0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("CockpitFov="), Fov))
+	{
+		NoseCamera->SetFieldOfView(Fov);
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("SoundTest")))
 	{
 		const FString Path = FPaths::ProjectSavedDir() / TEXT("SoundTest.wav");
@@ -540,6 +556,12 @@ void AAircraftPawn::BuildInput()
 void AAircraftPawn::OnLook(const FInputActionValue& V)
 {
 	const FVector2D D = V.Get<FVector2D>();
+	if (IsCockpitView())
+	{
+		CockpitYaw = FMath::Clamp(CockpitYaw + D.X * 1.5, -160.0, 160.0);
+		CockpitPitch = FMath::Clamp(CockpitPitch + D.Y * 1.5, -70.0, 60.0);
+		return;
+	}
 	LookYaw = FMath::Fmod(LookYaw + D.X * 1.5, 360.0);
 	LookPitch = FMath::Clamp(LookPitch + D.Y * 1.5, -80.0, 60.0);
 }
@@ -554,6 +576,11 @@ void AAircraftPawn::OnMouseLook(const FInputActionValue& V)
 
 void AAircraftPawn::OnZoom(const FInputActionValue& V)
 {
+	if (IsCockpitView())
+	{
+		NoseCamera->SetFieldOfView(FMath::Clamp(NoseCamera->FieldOfView * (1.0f - 0.08f * V.Get<float>()), 35.0f, 100.0f));
+		return;
+	}
 	ChaseArm->TargetArmLength = FMath::Clamp(ChaseArm->TargetArmLength * (1.0f - 0.1f * V.Get<float>()), 2500.0f, 40000.0f);
 }
 
@@ -810,6 +837,14 @@ void AAircraftPawn::OnCameraToggle()
 	const bool bNose = !NoseCamera->IsActive();
 	NoseCamera->SetActive(bNose);
 	ChaseCamera->SetActive(!bNose);
+	// From the flight deck only the flight deck shows; the outside model would cover the windows.
+	Mesh->SetVisibility(!bNose, false);
+	Cockpit->SetVisibility(bNose, true);
+}
+
+bool AAircraftPawn::IsCockpitView() const
+{
+	return NoseCamera && NoseCamera->IsActive();
 }
 
 double AAircraftPawn::ReadProperty(const TCHAR* Name)
@@ -840,6 +875,11 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	UpdateLights(DeltaSeconds);
 	UpdateFlightLog(DeltaSeconds);
 	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
+	if (IsCockpitView())
+	{
+		NoseCamera->SetRelativeRotation(FRotator(CockpitPitch, CockpitYaw, 0.0));
+		Cockpit->Update(this, FMath::Clamp((400.0 - LightBrightness) / (400.0 - 2.5), 0.0, 1.0));
+	}
 }
 
 void AAircraftPawn::UpdateControls(float DeltaSeconds)

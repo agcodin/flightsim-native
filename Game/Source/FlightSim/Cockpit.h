@@ -1,0 +1,62 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/SceneComponent.h"
+#include "Cockpit.generated.h"
+
+class AAircraftPawn;
+class UProceduralMeshComponent;
+class UMaterialInstanceDynamic;
+class UTextureRenderTarget2D;
+
+/**
+ * Where an airliner's flight deck sits in its model, in the model's own frame (metres, x aft from
+ * the nose tip, y right, z up from the ground), and the fuselage's inner shape round it.
+ */
+struct FCockpitSpec
+{
+	FVector Eye = FVector(4.2, -0.55, 6.2);   // the captain's eye; the first officer's is mirrored
+	double Floor = 5.05;
+	double PanelX = 3.45;                     // the main panel's face, at its top
+	double ShellX0 = 0.3, ShellX1 = 6.3;      // the shell's ends: near the nose tip and the aft bulkhead
+	/** The fuselage by station: x, crown z, keel z and half width, read linearly. */
+	TArray<FVector4> Sections;
+	/** Side sticks instead of yokes (Airbus). */
+	bool bSidesticks = false;
+
+	static FCockpitSpec B777();
+};
+
+/**
+ * A 3D flight deck built in code: the shell with its windows, the main panel with six screens
+ * (two primary flight displays, two navigation displays, the engine display and the lower display),
+ * the glareshield with the mode control panel, the overhead panel, pedestal, seats, yokes and rudder
+ * pedals. The screens are render targets the HUD draws its instruments into, and the yokes, pedals,
+ * thrust levers, flap and speedbrake levers and gear handle move with the controls.
+ */
+UCLASS()
+class FLIGHTSIM_API UCockpitComponent : public USceneComponent
+{
+	GENERATED_BODY()
+
+public:
+	UCockpitComponent();
+	/** Builds the flight deck. Call once, after the component is registered. */
+	void Build(const FCockpitSpec& Spec);
+	/** Moves the controls and redraws the screens. Call each frame while the cockpit is seen. */
+	void Update(const AAircraftPawn* Plane, double Night);
+	bool IsBuilt() const { return Shell != nullptr; }
+
+private:
+	enum EPart { YokeL, WheelL, YokeR, WheelR, Throttle1, Throttle2, Speedbrake, Flaps, Gear, PedalLL, PedalLR, PedalRL, PedalRR, NumParts };
+
+	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Parts;
+	UPROPERTY() TArray<TObjectPtr<UTextureRenderTarget2D>> Screens;
+	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> ScreenMaterials;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Structure;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Legends;
+	/** Where each part's pivot sits, relative to this component. */
+	TArray<FVector> PartPivot;
+	int32 NextScreen = 0;
+};

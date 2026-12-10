@@ -90,6 +90,10 @@ public:
 	// For the flight display.
 	double GetThrottle() const { return Throttle; }
 	double GetFlapLeverDeg() const { return FlapDetentsDeg[FlapDetent]; }
+	/** The flap lever's detent, 0 (up) to 1 (the last one). */
+	double GetFlapLeverFraction() const { return FlapDetentsDeg.Num() > 1 ? double(FlapDetent) / (FlapDetentsDeg.Num() - 1) : 0.0; }
+	/** True in the cockpit (nose camera) view. */
+	bool IsCockpitView() const;
 	bool AreReversersDeployed() const { return bReverse; }
 	/** Autobrake setting: 0 off, 1 to 4, 5 MAX (Y cycles it), and whether it is braking now. */
 	int32 GetAutobrake() const { return Autobrake; }
@@ -188,6 +192,11 @@ public:
 
 	UPROPERTY(VisibleAnywhere, Category = "Camera")
 	TObjectPtr<UCameraComponent> NoseCamera;
+
+	/** The 3D flight deck round the nose camera, shown (and the outside model hidden) in that view. */
+	UPROPERTY(VisibleAnywhere, Category = "Camera")
+	TObjectPtr<class UCockpitComponent> Cockpit;
+	double CockpitYaw = 0, CockpitPitch = -12;
 
 	/**
 	 * Outside lights as glowing spheres (M_AirportLight): red and green nav lights on the wingtips

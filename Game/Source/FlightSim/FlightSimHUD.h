@@ -11,6 +11,9 @@ class AAircraftPawn;
  * altitude tapes, vertical speed, heading tape, autopilot modes and ILS deviation) and an engine and configuration panel in the lower
  * right, drawn straight onto the canvas from the player's aircraft.
  */
+/** The cockpit's screens, drawn into textures by AFlightSimHUD::DrawDisplay. */
+enum class ECockpitDisplay : uint8 { Pfd, Nd, Eicas, Lower, Mcp, Count };
+
 UCLASS()
 class FLIGHTSIM_API AFlightSimHUD : public AHUD
 {
@@ -18,8 +21,16 @@ class FLIGHTSIM_API AFlightSimHUD : public AHUD
 
 public:
 	virtual void DrawHUD() override;
+	/**
+	 * Draws one of the cockpit's screens onto Target (a render target's canvas of Size pixels) with
+	 * the same instruments the HUD shows: the primary flight display, the navigation display (the
+	 * moving map), the engine display, the lower display (route and radio) or the mode control panel.
+	 */
+	void DrawDisplay(ECockpitDisplay Which, class UCanvas* Target, const FVector2D& Size);
 
 private:
+	/** Attitude (in Att), the speed, altitude and heading tapes round it, the ILS scales and the autopilot modes above. */
+	void DrawPfd(const AAircraftPawn* Plane, const FBox2D& Att);
 	void DrawAttitude(const AAircraftPawn* Plane, const FBox2D& Box);
 	void DrawSpeedTape(double Kts, const FBox2D& Box);
 	void DrawAltitudeTape(double Feet, double FeetPerMin, const FBox2D& Box);
@@ -34,7 +45,7 @@ private:
 	 * buildings and stands from OpenStreetMap, and the route. It shows 1 km around the aircraft on
 	 * the ground and 15 nm in the air.
 	 */
-	void DrawMap(const AAircraftPawn* Plane);
+	void DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed = nullptr);
 	/**
 	 * Cockpit warnings in red at the top (pull up, stall, sink rate, too low gear, overspeed, bank
 	 * angle) and the radio altitude callouts on the way down, spoken with macOS's text to speech

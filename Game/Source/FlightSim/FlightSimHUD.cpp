@@ -35,34 +35,32 @@ void AFlightSimHUD::DrawHUD()
 	S = Canvas->ClipY / 1080.0;
 	const FAircraftState& St = Plane->FDM->AircraftState;
 
+	// In the cockpit the instruments are on the cockpit's own screens; the warnings, radio and the
+	// rest still show.
+	const bool bFlat = !Plane->IsCockpitView();
 	// Attitude window with the tapes either side and the heading tape below it.
 	const FVector2D C(330.0 * S, Canvas->ClipY - 330.0 * S);
 	const FBox2D Att(C - FVector2D(170, 150) * S, C + FVector2D(170, 150) * S);
-	DrawAttitude(Plane, Att);
-	DrawSpeedTape(St.CalibratedAirSpeedKts, FBox2D(FVector2D(Att.Min.X - 100 * S, Att.Min.Y), FVector2D(Att.Min.X - 12 * S, Att.Max.Y)));
-	// JSBSim's altitude is above the WGS84 ellipsoid; the geoid turns it into height above sea level.
-	DrawAltitudeTape(St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.AltitudeRateFtps * 60.0,
-		FBox2D(FVector2D(Att.Max.X + 12 * S, Att.Min.Y), FVector2D(Att.Max.X + 112 * S, Att.Max.Y)));
-	DrawHeadingTape(FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0),
-		FBox2D(FVector2D(Att.Min.X, Att.Max.Y + 42 * S), FVector2D(Att.Max.X, Att.Max.Y + 88 * S)));
-	DrawEnginePanel(Plane, FVector2D(Canvas->ClipX - 330 * S, Canvas->ClipY - 370 * S));
-	DrawIls(Plane, Att);
+	if (bFlat)
+	{
+		DrawPfd(Plane, Att);
+		DrawEnginePanel(Plane, FVector2D(Canvas->ClipX - 330 * S, Canvas->ClipY - 370 * S));
+	}
 	double WindFrom, WindKts;
 	Plane->GetWind(WindFrom, WindKts);
-	if (WindKts >= 0.5)
+	if (bFlat && WindKts >= 0.5)
 	{
 		// The wind at the aircraft, below the speed tape: from (degrees true) and knots.
 		Text(FString::Printf(TEXT("WIND %03.0f/%.0f"), FMath::Fmod(WindFrom + 360.0, 360.0), WindKts), White,
 			Att.Min.X - 100 * S, Att.Max.Y + 50 * S, GEngine->GetSmallFont());
 	}
-	DrawAutopilot(Plane, Att);
-	if (Plane->IsMapShown())
+	if (Plane->IsMapShown() && (bFlat || Plane->IsBigMap()))
 	{
 		DrawMap(Plane);
 	}
 	// The route's progress under the map: the next waypoint, the distance and time to it at the
 	// present ground speed, and the distance left to the last waypoint.
-	if (Plane->GetRoute().IsValidIndex(Plane->GetActiveWaypoint()))
+	if (bFlat && Plane->GetRoute().IsValidIndex(Plane->GetActiveWaypoint()))
 	{
 		const TArray<FWaypoint>& Wps = Plane->GetRoute();
 		const int32 Next = Plane->GetActiveWaypoint();
@@ -157,6 +155,118 @@ void AFlightSimHUD::DrawHUD()
 		{
 			Text(Credits, FLinearColor(1, 1, 1, 0.7f), Canvas->ClipX / 2, Canvas->ClipY - 22 * S, GEngine->GetSmallFont(), true);
 		}
+	}
+}
+
+void AFlightSimHUD::DrawPfd(const AAircraftPawn* Plane, const FBox2D& Att)
+{
+	const FAircraftState& St = Plane->FDM->AircraftState;
+	DrawAttitude(Plane, Att);
+	DrawSpeedTape(St.CalibratedAirSpeedKts, FBox2D(FVector2D(Att.Min.X - 100 * S, Att.Min.Y), FVector2D(Att.Min.X - 12 * S, Att.Max.Y)));
+	// JSBSim's altitude is above the WGS84 ellipsoid; the geoid turns it into height above sea level.
+	DrawAltitudeTape(St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.AltitudeRateFtps * 60.0,
+		FBox2D(FVector2D(Att.Max.X + 12 * S, Att.Min.Y), FVector2D(Att.Max.X + 112 * S, Att.Max.Y)));
+	DrawHeadingTape(FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0),
+		FBox2D(FVector2D(Att.Min.X, Att.Max.Y + 42 * S), FVector2D(Att.Max.X, Att.Max.Y + 88 * S)));
+	DrawIls(Plane, Att);
+	DrawAutopilot(Plane, Att);
+}
+
+void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FVector2D& Size)
+{
+	const AAircraftPawn* Plane = Cast<AAircraftPawn>(GetOwningPawn());
+	if (!Target || !Plane || !Plane->FDM)
+	{
+		return;
+	}
+	// Draw with the HUD's own instruments, on the screen's canvas instead of the viewport's.
+	TGuardValue<TObjectPtr<UCanvas>> UseCanvas(Canvas, Target);
+	Target->SetClip(Size.X, Size.Y);
+	DrawRect(FLinearColor::Black, 0, 0, Size.X, Size.Y);
+	const TGuardValue<double> UseScale(S, Size.Y / (Which == ECockpitDisplay::Mcp ? 100.0 : Which == ECockpitDisplay::Pfd ? 560.0 : 600.0));
+	UFont* Small = GEngine->GetSmallFont();
+	UFont* Medium = GEngine->GetMediumFont();
+	switch (Which)
+	{
+	case ECockpitDisplay::Pfd:
+		DrawPfd(Plane, FBox2D(FVector2D(107, 118) * S, FVector2D(447, 418) * S));
+		break;
+	case ECockpitDisplay::Nd:
+	{
+		const FBox2D Whole(FVector2D(0, 0), Size);
+		DrawMap(Plane, &Whole);
+		break;
+	}
+	case ECockpitDisplay::Eicas:
+	{
+		DrawEnginePanel(Plane, FVector2D(150, 40) * S);
+		// The warning or caution of the moment, as the engine display's alert list.
+		if (!LastWarning.IsEmpty())
+		{
+			Text(LastWarning, FLinearColor(1.0f, 0.25f, 0.2f), 300 * S, 420 * S, Medium, true);
+		}
+		break;
+	}
+	case ECockpitDisplay::Lower:
+	{
+		// The route, as the flight management page, and the radio, as the datalink page.
+		double Y = 30 * S;
+		Text(TEXT("ROUTE"), Amber, 30 * S, Y, Small);
+		Y += 26 * S;
+		const TArray<FWaypoint>& Wps = Plane->GetRoute();
+		for (int32 K = FMath::Max(0, Plane->GetActiveWaypoint()); K < Wps.Num() && Y < 300 * S; ++K)
+		{
+			Text(Wps[K].Name, K == Plane->GetActiveWaypoint() ? Magenta : White, 40 * S, Y, Small);
+			Y += 22 * S;
+		}
+		if (Wps.IsEmpty())
+		{
+			Text(TEXT("NO ROUTE"), White, 40 * S, Y, Small);
+		}
+		Y = 320 * S;
+		Text(TEXT("RADIO"), Amber, 30 * S, Y, Small);
+		Y += 26 * S;
+		for (const FString& Line : GetRadioLog(10))
+		{
+			Text(Line.Left(52), FLinearColor(0.75f, 0.9f, 1.0f), 30 * S, Y, Small);
+			Y += 22 * S;
+		}
+		break;
+	}
+	case ECockpitDisplay::Mcp:
+	{
+		// The mode control panel's windows and the lit mode buttons, 1000 by 100 units.
+		const FAutopilot& AP = Plane->GetAutopilot();
+		DrawRect(FLinearColor(0.12f, 0.13f, 0.14f), 0, 0, Size.X, Size.Y);
+		auto Window = [&](double X, const TCHAR* Label, const FString& Value)
+		{
+			Text(Label, White, (X + 60) * S, 8 * S, Small, true);
+			Frame(FBox2D(FVector2D(X, 34) * S, FVector2D(X + 120, 78) * S), FLinearColor(0.01f, 0.01f, 0.01f));
+			Text(Value, FLinearColor(1.0f, 0.85f, 0.6f), (X + 60) * S, 40 * S, Medium, true);
+		};
+		auto Button = [&](double X, const TCHAR* Label, bool bOn)
+		{
+			Frame(FBox2D(FVector2D(X, 30) * S, FVector2D(X + 70, 82) * S), FLinearColor(0.05f, 0.05f, 0.055f));
+			Text(Label, White, (X + 35) * S, 40 * S, Small, true);
+			if (bOn)
+			{
+				DrawRect(Green, (X + 15) * S, 64 * S, 40 * S, 6 * S);
+			}
+		};
+		Button(10, TEXT("A/T"), AP.bAutoThrottle);
+		Window(90, TEXT("IAS"), FString::Printf(TEXT("%.0f"), AP.SpeedKts));
+		Button(220, TEXT("LNAV"), AP.bOn && AP.bLnav);
+		Button(295, TEXT("VNAV"), AP.bOn && AP.bVnav);
+		Window(375, TEXT("HEADING"), FString::Printf(TEXT("%03.0f"), FMath::Fmod(AP.HeadingDeg + 360.0, 360.0)));
+		Window(505, TEXT("ALTITUDE"), FString::Printf(TEXT("%.0f"), AP.AltitudeFt));
+		Button(635, TEXT("APP"), AP.bOn && AP.bApproach);
+		Button(710, TEXT("A/P"), AP.bOn);
+		Button(785, TEXT("LOC"), AP.bOn && AP.bApproach && !AP.bGlideslope);
+		Button(860, TEXT("G/S"), AP.bOn && AP.bGlideslope);
+		break;
+	}
+	default:
+		break;
 	}
 }
 
@@ -832,7 +942,7 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	LastWarning = Warning;
 }
 
-void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
+void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 {
 	const FAircraftState& St = Plane->FDM->AircraftState;
 	// The range from the aircraft to the top edge: automatic, or picked with O. Airport detail
@@ -844,9 +954,9 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane)
 	const double RangeM = Ranges[RangeIx];
 	const bool bGround = RangeM <= 3000.0;
 	// The big map (from the Map panel) fills most of the screen's height in the middle.
-	const bool bBig = Plane->IsBigMap();
-	const double Size = bBig ? Canvas->ClipY - 200 * S : 440 * S;
-	const FBox2D Box = bBig ? FBox2D(FVector2D(Canvas->ClipX / 2 - Size / 2, 24 * S), FVector2D(Canvas->ClipX / 2 + Size / 2, 24 * S + Size))
+	const bool bBig = !Fixed && Plane->IsBigMap();
+	const double Size = Fixed ? Fixed->GetSize().Y : bBig ? Canvas->ClipY - 200 * S : 440 * S;
+	const FBox2D Box = Fixed ? *Fixed : bBig ? FBox2D(FVector2D(Canvas->ClipX / 2 - Size / 2, 24 * S), FVector2D(Canvas->ClipX / 2 + Size / 2, 24 * S + Size))
 		: FBox2D(FVector2D(Canvas->ClipX - Size - 24 * S, 24 * S), FVector2D(Canvas->ClipX - 24 * S, 24 * S + Size));
 	Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.82f));
 	// The aircraft sits a quarter of the way up, so most of the map is ahead of it.

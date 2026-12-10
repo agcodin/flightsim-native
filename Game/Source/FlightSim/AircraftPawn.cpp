@@ -890,12 +890,13 @@ void AAircraftPawn::ApplyType()
 	}
 	for (int32 K = 0; K < LandingLights.Num(); ++K)
 	{
-		LandingLights[K]->SetRelativeLocation(At(FVector(T.LandingLight.X, (K == 0 ? -1 : 1) * FMath::Abs(T.LandingLight.Y), T.LandingLight.Z)));
+		const double Y = T.bOneLandingLight ? T.LandingLight.Y : (K == 0 ? -1 : 1) * FMath::Abs(T.LandingLight.Y);
+		LandingLights[K]->SetRelativeLocation(At(FVector(T.LandingLight.X, Y, T.LandingLight.Z)));
 	}
 	Windows->ClearInstances();
-	for (double X = T.WindowX0; X < T.WindowX1; X += T.WindowPitch)
+	for (double X = T.WindowX0; X < T.WindowX1 + 0.01; X += T.WindowPitch)
 	{
-		if (T.WindowGaps.ContainsByPredicate([X](double G) { return FMath::Abs(X - G) < 0.8; }))
+		if (T.WindowGaps.ContainsByPredicate([&T, X](double G) { return FMath::Abs(X - G) < T.WindowGapHalf; }))
 		{
 			continue;
 		}
@@ -905,6 +906,8 @@ void AAircraftPawn::ApplyType()
 		}
 	}
 	NoseCamera->SetRelativeLocation(At(T.Cockpit.Eye));
+	// A light aircraft's panel sits lower in the view, so its pilot looks further down at it.
+	CockpitPitch = T.Cockpit.bLight ? -20.0 : -12.0;
 	Cockpit->Build(T.Cockpit);
 }
 
@@ -913,8 +916,23 @@ void AAircraftPawn::OnCameraToggle()
 	const bool bNose = !NoseCamera->IsActive();
 	NoseCamera->SetActive(bNose);
 	ChaseCamera->SetActive(!bNose);
-	// From the flight deck only the flight deck shows; the outside model would cover the windows.
-	Mesh->SetVisibility(!bNose, false);
+	// From an airliner's flight deck only the flight deck shows; the outside model would cover the
+	// windows. A light aircraft keeps it, since its skin faces out (so it vanishes from inside) and
+	// the cowling, propeller, wings and struts are what its pilot sees.
+	Mesh->SetVisibility(!bNose || GetType().Cockpit.bLight, false);
+	if (GetType().Cockpit.bLight)
+	{
+		// Its own cabin (panel, seats, lining and glass) gives way to the built cockpit.
+		static UMaterialInterface* Hidden = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Hidden.M_Hidden"));
+		for (const TCHAR* Slot : { TEXT("Interior"), TEXT("Panel"), TEXT("Seat"), TEXT("Glass") })
+		{
+			const int32 K = Mesh->GetMaterialIndex(FName(Slot));
+			if (K != INDEX_NONE)
+			{
+				Mesh->SetMaterial(K, bNose ? Hidden : nullptr);
+			}
+		}
+	}
 	Cockpit->SetVisibility(bNose, true);
 }
 
@@ -1222,7 +1240,7 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 	}
 	Throttle = FMath::Min(1.0, TestTime / 3.0);
 	const bool bRotate = S.CalibratedAirSpeedKts > GetType().RotateKts;
-	const double TargetPitch = bRotate ? FMath::Min(10.0, (S.CalibratedAirSpeedKts - 155.0) * 0.5 + 2.0) : 0.0;
+	const double TargetPitch = bRotate ? FMath::Min(10.0, (S.CalibratedAirSpeedKts - GetType().RotateKts) * 0.5 + 2.0) : 0.0;
 	Elevator = bRotate ? FMath::Clamp(-0.12 * (TargetPitch - Pitch) + 0.15 * PitchRate, -1.0, 1.0) : 0.0;
 	Aileron = FMath::Clamp(-0.05 * Roll - 0.1 * RollRate, -1.0, 1.0);
 	// Hold the runway heading with the rudder, as a pilot keeps the centreline.

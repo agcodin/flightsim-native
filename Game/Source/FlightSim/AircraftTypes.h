@@ -29,9 +29,11 @@ struct FAircraftType
 	/** Nav left, right, tail, strobe left, right, tail, beacon top, bottom (the pawn's EExtLight order). */
 	TArray<FVector> Lights;
 	FVector LandingLight;            // right side; the left is mirrored
+	bool bOneLandingLight = false;   // a single light at LandingLight (both spots there)
 	/** Lit cabin windows at night: first and last x, pitch, y of the window plane, z, width, height. */
 	double WindowX0 = 0, WindowX1 = -1, WindowPitch = 0.5, WindowY = 0, WindowZ = 0, WindowW = 0.25, WindowH = 0.35;
 	TArray<double> WindowGaps;       // door x positions to leave out
+	double WindowGapHalf = 0.8;      // how far either side of a gap no window goes
 	FCockpitSpec Cockpit;
 
 	/** The type for an -Aircraft= value (case ignored), or the 777. */

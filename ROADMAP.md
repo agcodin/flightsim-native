@@ -94,7 +94,7 @@ order they should be built in, since later items lean on earlier ones.
 
 ## Simulation and usability
 
-- A choice of aircraft in the start menu. The menu itself (airport, runway, gate or final, time,
+- A choice of aircraft in the start menu (done on 2026-12-10). The menu itself (airport, runway, gate or final, time,
   weather, route and traffic) was done on 2026-12-07.
 - Save and load a flight (pause and simulation rate up to 4x were done on 2026-12-07).
 - Replay of the last few minutes from any camera.
@@ -102,7 +102,9 @@ order they should be built in, since later items lean on earlier ones.
   2026-12-09 through IOKit on macOS, with a Controls panel).
 - In-flight panels for ATC, navigation, the autopilot, the aircraft, location, the map and options
   (done on 2026-12-08), next a weather panel that changes the weather without reloading.
-- More aircraft, starting with the 737, A320 and C172 that the web sim already has.
+- More aircraft, starting with the 737, A320 and C172 that the web sim already has (done on
+  2026-12-10 with our own models and cockpits; the A320's autopilot needs tuning, and traffic and
+  parked aircraft are still all 777s).
 - Multiplayer, where two players can see each other at the same airport.
 - A flight log that records each flight's route, times and landing rate (take-offs and landings
   with the landing rate done on 2026-12-07 in Game/Saved/FlightLog.csv; routes and block times are

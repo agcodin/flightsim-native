@@ -7,13 +7,15 @@ Google Photorealistic 3D Tiles when the project has a Cesium ion token. It is th
 successor to the browser sim in `~/flightsim`, which stays as it is.
 
 Every aircraft model here is built from published dimensions by our own Blender scripts, so no
-third-party 3D model licence applies. The first is the Boeing 777-300ER.
+third-party 3D model licence applies. There are four: the Boeing 777-300ER, the Boeing 737-800, the
+Airbus A320-200 and the Cessna 172S.
 
 ## Layout
 
 - `Aircraft/kit.py`: Blender helpers (lofts, revolves, airfoils, PBR materials, a bone per moving part, FBX/GLB export)
 - `Aircraft/render.py`: orthographic and close-up preview renders for checking a model against drawings
-- `Aircraft/B777_300ER/build.py`: the 777-300ER, all numbers in one parameter block
+- `Aircraft/B777_300ER/build.py`: the 777-300ER, all numbers in one parameter block, and likewise
+  `Aircraft/B737_800`, `Aircraft/A320_200` and `Aircraft/C172S`
 - `docs/777-300ER-geometry.md`: the published dimensions the model uses, with sources
 - `FDM/`: JSBSim aircraft, engine and system files (the 777 flight model is adapted from JSBSim's 787-8, LGPL-2.1)
 - `ThirdParty/jsbsim/`: JSBSim source, built as a native library for its Unreal plugin
@@ -617,6 +619,51 @@ to 100 degrees. At night the switch legends light and a dim flood light comes on
 
 ![The 777 flight deck on runway 28L at SFO](docs/screens/cockpit_777.png)
 
+## Other aircraft
+
+`-Aircraft=777`, `737`, `A320` or `C172` (or the row of choices at the top of the start menu) picks
+the aircraft. `FAircraftType` (`AircraftTypes.*`) holds each one's mesh, JSBSim model, where the
+JSBSim frame sits in the mesh, flap detents, rotate and approach speeds, light and cabin window
+positions, and its cockpit. The pawn applies it in BeginPlay before JSBSim loads. Each model is
+built like the 777, by its own script from published drawings:
+
+```bash
+blender -b --factory-startup -P Aircraft/B737_800/build.py
+blender -b --factory-startup -P Aircraft/A320_200/build.py
+blender -b --factory-startup -P Aircraft/C172S/build.py
+```
+
+and imported with `import_aircraft.py` to `/Game/Aircraft/B737_800`, `A320_200` and `C172S`. The
+geometry and its sources are in `docs/737-800-geometry.md`, `docs/A320-200-geometry.md` and
+`docs/C172S-geometry.md`. The flight models are JSBSim's own 737, A320 and c172p (GPL, from its
+`aircraft` folder) with small changes marked in the files. The 737 outputs its flap angle in
+degrees, and the 737's and A320's nose gear moved to the 3D models' wheelbases. The A320's and the
+C172's nose gear also sits level with the mains, as the models do.
+
+- **737-800.** Flaps 1, 2, 5, 10, 15, 25, 30 and 40, CFM56-7B engines, rotate at 145 kt and
+  approach at 145 kt. The flight deck is the 777's layout fitted to the narrower nose.
+- **A320-200.** Flaps as CONF 1+F, 2, 3 and FULL (10, 15, 20 and 40 degrees), side sticks
+  instead of yokes, rotate at 145 kt and approach at 140 kt.
+- **C172S.** A light-aircraft cabin with a primary flight display in front of the left seat and a
+  multi-function display in the middle, push-pull yokes, throttle and mixture knobs and a flap
+  switch. The outside model stays visible from inside with its own cabin parts hidden, so the
+  cowling, propeller, wing and struts show. The HUD gauge reads engine rpm as a share of 2,700, and
+  the synth plays a flat-four engine instead of fans. Flaps 10, 20 and 30, rotate at 55 kt and
+  approach at 65 kt.
+
+Test runs take off with all three and fly a 5 nm ILS approach on the autopilot. The 737 and the
+C172 hold the glideslope. The A320's autopilot pitches down to about -7 degrees in the first 10 s of
+the approach and dives before it recovers, so its gains need tuning for that model. All of them bank
+a little right just after lift-off, the 737 most (about 15 degrees hands off).
+
+| 737-800 from the chase camera | A320 flight deck |
+| --- | --- |
+| ![](docs/screens/b737_chase.png) | ![](docs/screens/a320_cockpit.png) |
+
+| C172S on 28L | C172S cabin |
+| --- | --- |
+| ![](docs/screens/c172_chase.png) | ![](docs/screens/c172_cockpit.png) |
+
 ## Panels
 
 `SFlightPanels` (`FlightPanels.*`) puts a column of buttons down the left edge in flight. Each
@@ -732,6 +779,7 @@ The Google tiles also need adding to your ion account from its Asset Depot (asse
 - Cesium for Unreal: Apache-2.0.
 - Unreal Engine: Epic's EULA.
 - Aircraft models and textures: made here.
+- The 737, A320 and c172p flight models: JSBSim's aircraft files, GPL, with the changes marked.
 - Airports and navaids: OurAirports, public domain.
 - Sound: synthesized in code, no recordings.
 - Geoid: EGM96 from the US National Geospatial-Intelligence Agency, public domain, read from the

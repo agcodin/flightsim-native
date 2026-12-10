@@ -8,6 +8,7 @@
 #include "GeoData.h"
 
 #include "AircraftPawn.h"
+#include "AircraftTypes.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -1376,7 +1377,7 @@ void AFlightSimHUD::DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D&
 	UFont* Small = GEngine->GetSmallFont();
 	UFont* Medium = GEngine->GetMediumFont();
 	// N1 bars, one per engine.
-	Text(TEXT("N1"), White, O.X + 150 * S, O.Y + 10 * S, Small, true);
+	Text(Plane->GetType().bPiston ? TEXT("RPM %") : TEXT("N1"), White, O.X + 150 * S, O.Y + 10 * S, Small, true);
 	for (int32 i = 0; i < FMath::Min(2, FDM->EngineStates.Num()); ++i)
 	{
 		const double N1 = Plane->GetEngineN1(i);

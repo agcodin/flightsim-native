@@ -18,6 +18,7 @@ struct FCockpitSpec
 	FVector Eye = FVector(4.2, -0.55, 6.2);   // the captain's eye; the first officer's is mirrored
 	double Floor = 5.05;
 	double PanelX = 3.45;                     // the main panel's face, at its top
+	double PanelHalfW = 1.25;
 	double ShellX0 = 0.3, ShellX1 = 6.3;      // the shell's ends: near the nose tip and the aft bulkhead
 	/** The fuselage by station: x, crown z, keel z and half width, read linearly. */
 	TArray<FVector4> Sections;
@@ -31,6 +32,8 @@ struct FCockpitSpec
 	bool bCentrePost = true;
 
 	static FCockpitSpec B777();
+	/** An airliner's deck from its eye point and fuselage table (x, crown, keel, half width rows). */
+	static FCockpitSpec FromTable(const FVector& Eye, double Floor, double PanelX, double PanelHalfW, double ShellX1, const double (*Table)[4], int32 Rows);
 };
 
 /**

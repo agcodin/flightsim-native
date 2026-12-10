@@ -276,3 +276,18 @@ lib.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
 lib.recompile_material(mat)
 unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
 unreal.log(f'MATERIAL {PATH}/{NAME} saved')
+
+# /Game/Materials/M_Hidden: draws nothing. The light aircraft's own cabin parts (panel, seats,
+# lining, glass) take it in the cockpit view, where the code-built cockpit stands in for them.
+PATH, NAME = '/Game/Materials', 'M_Hidden'
+if unreal.EditorAssetLibrary.does_asset_exist(f'{PATH}/{NAME}'):
+    unreal.EditorAssetLibrary.delete_asset(f'{PATH}/{NAME}')
+mat = tools.create_asset(NAME, PATH, unreal.Material, unreal.MaterialFactoryNew())
+mat.set_editor_property('blend_mode', unreal.BlendMode.BLEND_MASKED)
+mat.set_editor_property('used_with_skeletal_mesh', True)
+zero = node(unreal.MaterialExpressionConstant, -300, 0, r=0.0)
+if not lib.connect_material_property(zero, '', unreal.MaterialProperty.MP_OPACITY_MASK):
+    raise RuntimeError('could not connect the opacity mask')
+lib.recompile_material(mat)
+unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
+unreal.log(f'MATERIAL {PATH}/{NAME} saved')

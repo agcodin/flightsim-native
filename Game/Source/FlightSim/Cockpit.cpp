@@ -22,6 +22,21 @@ FCockpitSpec FCockpitSpec::B777()
 	return S;
 }
 
+FCockpitSpec FCockpitSpec::FromTable(const FVector& Eye, double Floor, double PanelX, double PanelHalfW, double ShellX1, const double (*Table)[4], int32 Rows)
+{
+	FCockpitSpec S;
+	S.Eye = Eye;
+	S.Floor = Floor;
+	S.PanelX = PanelX;
+	S.PanelHalfW = PanelHalfW;
+	S.ShellX1 = ShellX1;
+	for (int32 R = 0; R < Rows; ++R)
+	{
+		S.Sections.Add(FVector4(Table[R][0], Table[R][1], Table[R][2], Table[R][3]));
+	}
+	return S;
+}
+
 namespace
 {
 /** Model metres (x aft, y right, z up) to the component's centimetres (x forward). */
@@ -260,7 +275,7 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		// the panel, a throttle knob and a red mixture knob under the screens, a flap switch, two
 		// seats and rudder pedals.
 		const double PanelTopZ = Spec.Eye.Z - 0.2, PanelBottomZ = Spec.Floor + 0.3, Px = Spec.PanelX;
-		const double HalfW = 0.56;
+		const double HalfW = Spec.PanelHalfW;
 		const FVector Face(1, 0, 0), Right(0, 1, 0), Up(0, 0, 1);
 		Body.Quad(FVector(Px, -HalfW, PanelBottomZ), FVector(Px, HalfW, PanelBottomZ), FVector(Px, HalfW, PanelTopZ), FVector(Px, -HalfW, PanelTopZ), Face, PanelGrey);
 		// The glareshield: a hood over the panel's top.
@@ -342,7 +357,9 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 			const double F = (Z - PanelBottomZ) / (PanelTopZ - PanelBottomZ);
 			return FVector(FMath::Lerp(PanelBottomX, PanelTopX, F), Y, Z) + PanelNormal * Out;
 		};
-		Body.Quad(OnPanel(-1.25, PanelBottomZ, 0), OnPanel(1.25, PanelBottomZ, 0), OnPanel(1.25, PanelTopZ, 0), OnPanel(-1.25, PanelTopZ, 0), PanelNormal, PanelGrey);
+		const double Pw = Spec.PanelHalfW;
+		double Gw = Pw + 0.35;
+		Body.Quad(OnPanel(-Pw, PanelBottomZ, 0), OnPanel(Pw, PanelBottomZ, 0), OnPanel(Pw, PanelTopZ, 0), OnPanel(-Pw, PanelTopZ, 0), PanelNormal, PanelGrey);
 		// The screens: primary flight and navigation displays for each pilot either side of the engine
 		// display, and the lower display under it.
 		struct FScreen { double Y, Z; ECockpitDisplay Which; };
@@ -362,7 +379,11 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		// Standby instruments and switch rows round the lower display and along the panel's outer ends.
 		for (const double Side : { -1.0, 1.0 })
 		{
-			Body.Buttons(Lit, OnPanel(Side < 0 ? -1.2 : 0.68, PanelTopZ - 0.25, 0.003), Right, PanelUp, PanelNormal, 9, 4, 0.055, Side < 0 ? 11 : 12);
+			const int32 OuterCols = FMath::Min(9, int32((Pw - 0.7) / 0.055));
+			if (OuterCols >= 2)
+			{
+				Body.Buttons(Lit, OnPanel(Side < 0 ? -Pw + 0.05 : 0.68, PanelTopZ - 0.25, 0.003), Right, PanelUp, PanelNormal, OuterCols, 4, 0.055, Side < 0 ? 11 : 12);
+			}
 			Body.Buttons(Lit, OnPanel(Side < 0 ? -0.62 : 0.14, RowZ - 0.4, 0.003), Right, PanelUp, PanelNormal, 7, 2, 0.068, Side < 0 ? 13 : 14);
 		}
 		// Gear lever slot, right of the lower display.
@@ -373,9 +394,20 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		// Glareshield over the panel, with the mode control panel in the middle and the EFIS panels
 		// either side.
 		const double GlareZ = PanelTopZ + 0.08, LipX = PanelTopX + 0.02;
-		Body.Quad(FVector(2.6, -1.6, GlareZ), FVector(LipX, -1.6, GlareZ), FVector(LipX, 1.6, GlareZ), FVector(2.6, 1.6, GlareZ), FVector(0, 0, 1), Glare);
-		Body.Quad(FVector(LipX, -1.6, PanelTopZ), FVector(LipX, 1.6, PanelTopZ), FVector(LipX, 1.6, GlareZ), FVector(LipX, -1.6, GlareZ), FVector(1, 0, 0), Glare);
-		Body.Quad(FVector(PanelTopX, -1.6, PanelTopZ), FVector(LipX, -1.6, PanelTopZ), FVector(LipX, 1.6, PanelTopZ), FVector(PanelTopX, 1.6, PanelTopZ), FVector(0, 0, -1), Glare);
+		// The glareshield follows the fuselage's inside, narrowing towards the nose.
+		auto InsideHalfW = [&](double X, double Z)
+		{
+			double W, Top, Bottom;
+			Section(X, W, Top, Bottom);
+			const double Mid = (Top + Bottom) / 2, H = (Top - Bottom) / 2;
+			return W * FMath::Sqrt(FMath::Max(0.0, 1.0 - FMath::Square((Z - Mid) / H))) - 0.02;
+		};
+		const double GlareX0 = Spec.PanelX - 0.85;
+		const double Gw0 = FMath::Min(Gw, InsideHalfW(GlareX0, GlareZ));
+		Gw = FMath::Min(Gw, InsideHalfW(LipX, GlareZ));
+		Body.Quad(FVector(GlareX0, -Gw0, GlareZ), FVector(LipX, -Gw, GlareZ), FVector(LipX, Gw, GlareZ), FVector(GlareX0, Gw0, GlareZ), FVector(0, 0, 1), Glare);
+		Body.Quad(FVector(LipX, -Gw, PanelTopZ), FVector(LipX, Gw, PanelTopZ), FVector(LipX, Gw, GlareZ), FVector(LipX, -Gw, GlareZ), FVector(1, 0, 0), Glare);
+		Body.Quad(FVector(PanelTopX, -Gw, PanelTopZ), FVector(LipX, -Gw, PanelTopZ), FVector(LipX, Gw, PanelTopZ), FVector(PanelTopX, Gw, PanelTopZ), FVector(0, 0, -1), Glare);
 		const double McpX = LipX + 0.05;
 		Body.Box(FVector(LipX, -0.42, PanelTopZ + 0.005), FVector(McpX, 0.42, GlareZ + 0.015), PanelGrey);
 		ScreenDecks[int32(ECockpitDisplay::Mcp)].Quad(FVector(McpX + 0.002, -0.40, GlareZ - 0.005), FVector(McpX + 0.002, 0.40, GlareZ - 0.005),
@@ -388,7 +420,17 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 
 		// Overhead panel, sloping up towards the back.
 		{
-			const FVector F0(Spec.PanelX + 0.15, -0.55, Spec.Eye.Z + 0.98), F1(Spec.PanelX + 1.35, -0.55, Spec.Eye.Z + 1.28);
+			// Kept 12 cm under the ceiling, for the narrower fuselages.
+			auto Ceiling = [&](double X) { double W, Top, Bottom; Section(X, W, Top, Bottom); return Top - 0.12; };
+			// It starts where the ceiling clears the pilots' heads by 45 cm, which in the narrower
+			// fuselages is further back than in the 777.
+			double X0 = Spec.PanelX + 0.15;
+			while (X0 < Spec.Eye.X + 0.3 && Ceiling(X0) < Spec.Eye.Z + 0.45)
+			{
+				X0 += 0.05;
+			}
+			const double X1 = X0 + 1.2;
+			const FVector F0(X0, -0.55, FMath::Min(Spec.Eye.Z + 0.98, Ceiling(X0))), F1(X1, -0.55, FMath::Min(Spec.Eye.Z + 1.28, Ceiling(X1)));
 			const FVector Along = (F1 - F0).GetSafeNormal();
 			const FVector Down = FVector::CrossProduct(Along, FVector(0, 1, 0)).GetSafeNormal() * -1.0;
 			const FVector Face = Down.Z < 0 ? Down : -Down;
@@ -422,8 +464,10 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 			{
 				Body.Box(FVector(Sx + 0.1, Y + Arm - 0.03, Spec.Floor + 0.58), FVector(Sx + 0.45, Y + Arm + 0.03, Spec.Floor + 0.64), SeatCol);
 			}
-			Body.Box(FVector(Spec.PanelX + 0.15, Side * 1.0, Spec.Floor), FVector(Sx + 0.8, Side * 1.6, Spec.Floor + 0.42), PanelGrey);
-			Body.Buttons(Lit, FVector(Spec.PanelX + 0.25, Side < 0 ? -1.45 : 1.02, Spec.Floor + 0.42), FVector(0, 1, 0), FVector(1, 0, 0), FVector(0, 0, 1), 6, 8, 0.07, Side < 0 ? 51 : 52);
+			Body.Box(FVector(Spec.PanelX + 0.15, Side * Spec.PanelHalfW * 0.8, Spec.Floor), FVector(Sx + 0.8, Side * Spec.PanelHalfW * 1.28, Spec.Floor + 0.42), PanelGrey);
+			const int32 ConsoleCols = FMath::Min(6, int32(Spec.PanelHalfW * 0.46 / 0.07));
+			const double ConsoleY = Side < 0 ? -Spec.PanelHalfW * 0.82 - ConsoleCols * 0.07 : Spec.PanelHalfW * 0.82;
+			Body.Buttons(Lit, FVector(Spec.PanelX + 0.25, ConsoleY, Spec.Floor + 0.42), FVector(0, 1, 0), FVector(1, 0, 0), FVector(0, 0, 1), ConsoleCols, 8, 0.07, Side < 0 ? 51 : 52);
 		}
 
 		for (const double Side : { -1.0, 1.0 })

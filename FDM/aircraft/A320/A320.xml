@@ -65,10 +65,11 @@
 
     <ground_reactions>
         <contact type="BOGEY" name="NOSE_LG">
+            <!-- FlightSim: at the 3D model's 12.64 m wheelbase and level with the mains (was 196.1, -138.2). -->
             <location unit="IN">
-                <x> 196.1 </x>
+                <x> 191.1 </x>
                 <y> 0 </y>
-                <z> -138.2 </z>
+                <z> -142 </z>
             </location>
             <static_friction> 0.5 </static_friction>
             <dynamic_friction> 0.8 </dynamic_friction>

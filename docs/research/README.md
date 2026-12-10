@@ -88,14 +88,14 @@ Known gaps in the cockpits:
 - Runways have stop bars and guard lights at every holding position, PAPIs, approach lights by
   runway size (ALSF-2, MALSR or strobes), distance remaining signs, windsocks and a beacon.
   Taxiway lights inside a runway strip alternate green and yellow.
-- Runways 30 m wide and 1,500 m long get localizer arrays and glideslope masts.
+- Runways 1,800 m or longer get localizer arrays and glideslope masts, with ILS critical area
+  holding positions where taxiways enter their critical areas.
 - Trees and buildings from the city scenery are kept off runway strips, taxiways and aprons.
 
 ## What to build next, in order
 
 Items 1 to 7 were built on 2026-12-10, along with the lettering and round knobs from item 8. Still
-to do are the ILS critical area hold markings from item 6, the G1000's own screen layout and the
-777 eye position check.
+to do are the G1000's own screen layout and the 777 eye position check.
 
 1. Give each stand a code letter from its size or OSM tags, and use it everywhere. It sets which
    aircraft can park there, how many jet bridges it gets (one for C, two for E and F) and where the

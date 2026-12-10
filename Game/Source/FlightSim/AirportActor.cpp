@@ -1424,14 +1424,19 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 
-	// ILS antennas for each end of the runways that get approach lights: the localizer array across
+	// ILS antennas for each end of runways 1,800 m or longer: the localizer array across
 	// the centreline 300 m past the far end, and the glideslope mast 300 m in from the threshold and
 	// 120 m to the side, on whichever side is clear of taxiways.
 	int32 NumIls = 0;
+	TArray<TArray<FVector2D>> CriticalAreas;   // the ILS critical areas, as corners in order
+	auto Rectangle = [](const FVector2D& From, const FVector2D& Along, double Length, const FVector2D& Side, double Side0, double Side1)
+	{
+		return TArray<FVector2D>{ From + Side * Side0, From + Along * Length + Side * Side0, From + Along * Length + Side * Side1, From + Side * Side1 };
+	};
 	for (int32 Ri = 0; Ri < Airport.Runways.Num(); ++Ri)
 	{
 		const FRunway& R = Airport.Runways[Ri];
-		if (R.WidthM < 30 || R.LengthM < 1500)
+		if (R.WidthM < 30 || R.LengthM < 1800)
 		{
 			continue;
 		}
@@ -1454,6 +1459,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				Light(Red, World(Loc + Left * 20.0, 2.9), 0.15);
 				Light(Red, World(Loc - Left * 20.0, 2.9), 0.15);
 				++NumIls;
+				// Its critical area: 120 m wide, from the array 600 m back towards the runway.
+				CriticalAreas.Add(Rectangle(Loc, -U, 600.0, Left, -60.0, 60.0));
 			}
 			// Glideslope: a 16 m mast in red and white bands with its hut.
 			for (const double Side : { 1.0, -1.0 })
@@ -1469,11 +1476,96 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				}
 				AddBox(Roofs, Gs + U * 4.0, U, 2.5, 3.0, 0.0, 2.6, Hut);
 				Light(Red, World(Gs, 16.4), 0.2);
+				// Its critical area: 250 m out towards the approach, from 10 m outboard of the mast
+				// to the runway's edge.
+				CriticalAreas.Add(Rectangle(Gs, -U, 250.0, Left * -Side, -10.0, 120.0));
 				break;
 			}
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("%s: %d localizer arrays"), *Icao, NumIls);
+	// ILS critical area holding positions: where a taxiway enters a critical area, a yellow ladder
+	// across it (two lines with rungs between) and a red ILS sign on the pilot's left.
+	int32 NumIlsHolds = 0;
+	auto Cross = [](const FVector2D& A, const FVector2D& B, const FVector2D& C, const FVector2D& D, double& T)
+	{
+		const FVector2D R = B - A, S = D - C;
+		const double Den = FVector2D::CrossProduct(R, S);
+		if (FMath::Abs(Den) < 1e-9)
+		{
+			return false;
+		}
+		T = FVector2D::CrossProduct(C - A, S) / Den;
+		const double V = FVector2D::CrossProduct(C - A, R) / Den;
+		return T >= 0.0 && T <= 1.0 && V >= 0.0 && V <= 1.0;
+	};
+	auto InArea = [](const TArray<FVector2D>& Poly, const FVector2D& P)
+	{
+		bool bIn = false;
+		for (int32 I = 0, J = Poly.Num() - 1; I < Poly.Num(); J = I++)
+		{
+			if ((Poly[I].Y > P.Y) != (Poly[J].Y > P.Y) && P.X < Poly[J].X + (P.Y - Poly[J].Y) * (Poly[I].X - Poly[J].X) / (Poly[I].Y - Poly[J].Y))
+			{
+				bIn = !bIn;
+			}
+		}
+		return bIn;
+	};
+	auto OnRunway = [&](const FVector2D& P)
+	{
+		for (int32 Ri = 0; Ri < RunwayAxes.Num(); ++Ri)
+		{
+			const FVector2D A = RunwayAxes[Ri].Key, Ax = RunwayAxes[Ri].Value - A;
+			const double T = FVector2D::DotProduct(P - A, Ax) / Ax.SizeSquared();
+			if (T > -0.02 && T < 1.02 && FMath::Abs(FVector2D::CrossProduct(Ax.GetSafeNormal(), P - A)) < Airport.Runways[Ri].WidthM / 2 + 80.0)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	for (const TArray<FVector2D>& Area : CriticalAreas)
+	{
+		for (const FNamedWay& Way : NamedWays)
+		{
+			for (int32 K = 0; K + 1 < Way.P.Num(); ++K)
+			{
+				for (int32 E = 0; E < Area.Num(); ++E)
+				{
+					double T;
+					if (!Cross(Way.P[K], Way.P[K + 1], Area[E], Area[(E + 1) % Area.Num()], T))
+					{
+						continue;
+					}
+					const FVector2D X = FMath::Lerp(Way.P[K], Way.P[K + 1], T);
+					// Facing into the area; holds next to a runway are covered by its holding position.
+					FVector2D D = (Way.P[K + 1] - Way.P[K]).GetSafeNormal();
+					if (!InArea(Area, X + D * 2.0))
+					{
+						D = -D;
+					}
+					if (OnRunway(X))
+					{
+						continue;
+					}
+					const FVector2D Across(-D.Y, D.X);
+					const double Span = Way.HW * 1.1;
+					for (const double Off : { -2.4, -1.2 })
+					{
+						Lines.Band(X + D * Off - Across * Span, X + D * Off + Across * Span, 0.15, -0.04, Yellow);
+					}
+					for (double S = -Span; S <= Span + 0.01; S += 1.5)
+					{
+						Lines.Band(X + D * -2.4 + Across * S, X + D * -1.2 + Across * S, 0.15, -0.04, Yellow);
+					}
+					FSignSpot Spot{ X - D * 2.0 + Across * (Way.HW + 9.0), -D, {} };
+					Spot.Panels.Add({ TEXT("ILS"), FSignPanel::Mandatory });
+					SignSpots.Add(MoveTemp(Spot));
+					++NumIlsHolds;
+				}
+			}
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("%s: %d localizer arrays, %d ILS critical area holding positions"), *Icao, NumIls, NumIlsHolds);
 
 	// The airport beacon on the control tower: white and green flashes in turn, one every 2.5 s,
 	// as a beacon turning at 12 rpm shows them.

@@ -564,13 +564,18 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   110 m to the side. It blows downwind and hangs lower in light wind, from the `-Wind=` setting, and
   has a light on top. The beacon flashes white and green in turn on top of the tower, or on the
   tallest building if the tower isn't mapped (as at SFO).
-- **ILS antennas.** Each end of those runways gets a localizer array (16 masts on a frame 40 m wide,
-  300 m past the far end, with red lights on its ends) and a red and white glideslope mast with its
-  hut, 300 m in from the threshold and 120 m to whichever side is clear of taxiways.
+- **ILS antennas.** Each end of runways 1,800 m or longer gets a localizer array (16 masts on a
+  frame 40 m wide, 300 m past the far end, with red lights on its ends) and a red and white
+  glideslope mast with its hut, 300 m in from the threshold and 120 m to whichever side is clear of
+  taxiways. Where a taxiway enters one of their critical areas (120 m wide and 600 m long in front
+  of the localizer, 250 m by 130 m in front of the glideslope), it gets the yellow ladder marking
+  across it and a red ILS sign on the left. SFO gets six.
 
 | A distance remaining sign beside 28L | The 28L glideslope mast, with a windsock beyond |
 | --- | --- |
 | ![](docs/screens/ksfo_distance_sign.png) | ![](docs/screens/ksfo_glideslope_windsock.png) |
+
+![An ILS critical area holding position near the 28L glideslope](docs/screens/ksfo_ils_hold.png)
 
 ![Short of SFO's 28L at 21:00](docs/screens/ksfo_28L_night_lights.png)
 

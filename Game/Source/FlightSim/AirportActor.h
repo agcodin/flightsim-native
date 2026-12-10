@@ -121,7 +121,7 @@ private:
 	/** One stop bar: its red lights, where it is (metres east and north of the airport) and the runway it guards. */
 	struct FStopBar
 	{
-		TArray<int32> Indices;
+		TArray<int32> Indices, PoolIndices;
 		TArray<FVector> Pos;
 		FVector2D Local;
 		int32 Runway;
@@ -144,5 +144,10 @@ private:
 	/** M_Building: vertex colours, and windows lit at night on the walls. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BuildingMaterial;
+	/** The sign boards (M_SignLit) and legends (M_SignText), glowing at night. */
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> SignMaterial;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> SignTextMaterial;
 	double LightBrightness = 30;
 };

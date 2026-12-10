@@ -28,3 +28,6 @@ __pycache__/
 # Cesium for Unreal 2.32.0 (5.6 GB, unpacked from its GitHub release, see README)
 Game/Plugins/CesiumForUnreal/
 Game/cesium-request-cache.sqlite*
+
+# Overture building tiles (172 MB for 10 airports), copied from ~/flightsim/public/data/buildings or made by its tools/overture_buildings.py
+Game/Data/Buildings/

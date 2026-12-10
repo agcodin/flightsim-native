@@ -1,0 +1,569 @@
+#include "CityScenery.h"
+
+#include "CesiumGeoreference.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "ProceduralMeshComponent.h"
+#include "Async/Async.h"
+#include "Dom/JsonObject.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
+#include "UObject/ConstructorHelpers.h"
+#include "GeoData.h"
+#include "MeshBuild.h"
+#include "OpenTerrainServer.h"
+
+using namespace FlightMesh;
+
+/** Buildings and greenery for one tile, read on a worker thread. */
+struct FCityParsed
+{
+	TArray<FPavement> Buildings;
+	TArray<TArray<FVector2D>> Woods, Parks;
+	TArray<FVector2D> Trees;
+};
+
+namespace
+{
+	/** One building ready to extrude: its outline in metres from the tile's centre and the ground under it. */
+	struct FCityBuilding
+	{
+		FPavement B;
+		TArray<FVector2D> P;
+		double Ground;
+	};
+	struct FCityTree
+	{
+		FVector Pos;   // tile-local mesh space, centimetres
+		float Size;    // metres
+		bool bConifer;
+	};
+
+	/** Even-odd test of a point against a closed outline. */
+	bool Inside(const TArray<FVector2D>& Poly, const FVector2D& Q)
+	{
+		bool bIn = false;
+		for (int32 I = 0, J = Poly.Num() - 1; I < Poly.Num(); J = I++)
+		{
+			const FVector2D& A = Poly[I];
+			const FVector2D& B = Poly[J];
+			if ((A.Y > Q.Y) != (B.Y > Q.Y) && Q.X < (B.X - A.X) * (Q.Y - A.Y) / (B.Y - A.Y) + A.X)
+			{
+				bIn = !bIn;
+			}
+		}
+		return bIn;
+	}
+
+	double Area(const TArray<FVector2D>& P)
+	{
+		double A = 0;
+		for (int32 K = 0; K < P.Num(); ++K)
+		{
+			A += FVector2D::CrossProduct(P[K], P[(K + 1) % P.Num()]) / 2;
+		}
+		return FMath::Abs(A);
+	}
+
+	/**
+	 * A wall colour for a building, steady for its id: plaster, stucco, sand, brick and concrete
+	 * for most, more glass and steel the taller it is. Alpha asks M_Building for windows (fewer on
+	 * houses, more on towers).
+	 */
+	FLinearColor WallColour(const FPavement& B)
+	{
+		static const FLinearColor Light[] = {
+			FLinearColor(0.46f, 0.44f, 0.40f), FLinearColor(0.38f, 0.32f, 0.24f), FLinearColor(0.42f, 0.37f, 0.29f),
+			FLinearColor(0.33f, 0.33f, 0.32f), FLinearColor(0.40f, 0.34f, 0.30f), FLinearColor(0.30f, 0.27f, 0.22f) };
+		static const FLinearColor Solid[] = {
+			FLinearColor(0.24f, 0.11f, 0.07f), FLinearColor(0.20f, 0.19f, 0.18f), FLinearColor(0.28f, 0.26f, 0.23f) };
+		static const FLinearColor Tall[] = {
+			FLinearColor(0.07f, 0.10f, 0.14f), FLinearColor(0.12f, 0.13f, 0.14f), FLinearColor(0.20f, 0.21f, 0.22f), FLinearColor(0.30f, 0.29f, 0.26f) };
+		const uint32 H = GetTypeHash(B.OsmId) * 2654435761u;
+		FLinearColor C;
+		if (B.HeightM > 35.0)
+		{
+			C = Tall[H % UE_ARRAY_COUNT(Tall)];
+			C.A = 0.52f;
+		}
+		else if (B.bHouse || (H >> 8) % 3 != 0)
+		{
+			C = Light[H % UE_ARRAY_COUNT(Light)];
+			C.A = B.bHouse ? 0.66f : 0.6f;
+		}
+		else
+		{
+			C = Solid[H % UE_ARRAY_COUNT(Solid)];
+			C.A = 0.6f;
+		}
+		return C * (0.9f + 0.2f * ((H >> 16) % 100) / 100.0f);
+	}
+}
+
+ACityScenery::ACityScenery()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeMesh(TEXT("/Engine/BasicShapes/Cone.Cone"));
+	Sphere = SphereMesh.Object;
+	Cone = ConeMesh.Object;
+}
+
+void ACityScenery::Init(TSharedPtr<FOpenTerrainServer> InTerrain)
+{
+	Terrain = InTerrain;
+	if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Building.M_Building")))
+	{
+		BuildingMaterial = UMaterialInstanceDynamic::Create(M, this);
+	}
+	if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Foliage.M_Foliage")))
+	{
+		LeafMaterial = UMaterialInstanceDynamic::Create(M, this);
+		LeafMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.045f, 0.075f, 0.025f));
+		NeedleMaterial = UMaterialInstanceDynamic::Create(M, this);
+		NeedleMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.022f, 0.045f, 0.025f));
+	}
+	SetLightBrightness(400);
+	ReadIndex();
+}
+
+void ACityScenery::SetLightBrightness(double Brightness)
+{
+	Night = FMath::Clamp((400.0 - Brightness) / (400.0 - 2.5), 0.0, 1.0);
+	if (BuildingMaterial)
+	{
+		BuildingMaterial->SetScalarParameterValue(TEXT("Night"), float(Night));
+	}
+}
+
+void ACityScenery::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	const double Now = GetWorld()->GetRealTimeSeconds();
+	if (Now < NextCheck)
+	{
+		return;
+	}
+	NextCheck = Now + 1.0;
+	const TSharedPtr<FOpenTerrainServer> T = Terrain.Pin();
+	const ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (!T || !Geo || !Pawn)
+	{
+		return;
+	}
+	const FVector Llh = Geo->TransformUnrealPositionToLongitudeLatitudeHeight(Pawn->GetActorLocation());
+	const double Lat = Llh.Y, Lon = Llh.X;
+	constexpr double TileDeg = 1.0 / FOpenTerrainServer::CityTilesPerDegree;
+	auto Centre = [&](int32 LatI, int32 LonI) { return FVector2D((LonI + 0.5) * TileDeg, (LatI + 0.5) * TileDeg); };
+
+	for (auto It = Tiles.CreateIterator(); It; ++It)
+	{
+		const FVector2D C = Centre(It.Value().LatI, It.Value().LonI);
+		if (Geo::DistanceM(Lat, Lon, C.Y, C.X) > DropRadiusM)
+		{
+			Drop(It.Value());
+			It.RemoveCurrent();
+		}
+	}
+	if (Llh.Z - T->GroundHeightNow(Lat, Lon) > MaxAltitudeM)
+	{
+		return;
+	}
+	const double SpanLat = LoadRadiusM / 111000.0;
+	const double SpanLon = LoadRadiusM / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(Lat))));
+	TArray<TPair<double, FIntPoint>> Wanted;
+	for (int32 LatI = FMath::FloorToInt32((Lat - SpanLat) / TileDeg); LatI <= FMath::FloorToInt32((Lat + SpanLat) / TileDeg); ++LatI)
+	{
+		for (int32 LonI = FMath::FloorToInt32((Lon - SpanLon) / TileDeg); LonI <= FMath::FloorToInt32((Lon + SpanLon) / TileDeg); ++LonI)
+		{
+			const FVector2D C = Centre(LatI, LonI);
+			const double D = Geo::DistanceM(Lat, Lon, C.Y, C.X);
+			if (D <= LoadRadiusM && !Tiles.Contains(Key(LatI, LonI)))
+			{
+				Wanted.Add({ D, FIntPoint(LatI, LonI) });
+			}
+		}
+	}
+	Wanted.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; });
+	// At most two tiles waiting on Overpass for their buildings, and three being read from disk.
+	for (const auto& W : Wanted)
+	{
+		const bool bDisk = Prebuilt.Contains(Key(W.Value.X, W.Value.Y));
+		if ((bDisk ? PendingDisk : Pending) < (bDisk ? 3 : 2))
+		{
+			Load(W.Value.X, W.Value.Y);
+		}
+	}
+}
+
+void ACityScenery::ReadIndex()
+{
+	FString Json;
+	TSharedPtr<FJsonObject> Root;
+	const TSharedPtr<FJsonObject>* TileMap;
+	if (!FFileHelper::LoadFileToString(Json, *(FPaths::ProjectDir() / TEXT("Data/Buildings/index.json")))
+		|| !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root
+		|| !Root->TryGetObjectField(TEXT("tiles"), TileMap))
+	{
+		UE_LOG(LogTemp, Log, TEXT("CITY no prebuilt building tiles in Data/Buildings; OpenStreetMap only"));
+		return;
+	}
+	Root->TryGetStringArrayField(TEXT("classes"), Classes);
+	for (const auto& Pair : (*TileMap)->Values)
+	{
+		FString I, J;
+		if (FString(Pair.Key).Split(TEXT(","), &I, &J))
+		{
+			Prebuilt.Add(Key(FCString::Atoi(*I), FCString::Atoi(*J)));
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("CITY %d prebuilt building tiles"), Prebuilt.Num());
+}
+
+void ACityScenery::Load(int32 LatI, int32 LonI)
+{
+	const TSharedPtr<FOpenTerrainServer> T = Terrain.Pin();
+	if (!T)
+	{
+		return;
+	}
+	const int64 K = Key(LatI, LonI);
+	FTile& Tile = Tiles.Add(K);
+	Tile.LatI = LatI;
+	Tile.LonI = LonI;
+	++(Prebuilt.Contains(K) ? PendingDisk : Pending);
+	TWeakObjectPtr<ACityScenery> Weak(this);
+	constexpr double TileDeg = 1.0 / FOpenTerrainServer::CityTilesPerDegree;
+	const double S = LatI * TileDeg, W = LonI * TileDeg;
+	auto FromOverpass = [Weak, K, S, W, TileDeg](FString&& Json, bool bBuildings)
+	{
+		ACityScenery* Self = Weak.Get();
+		if (!Self)
+		{
+			return;
+		}
+		if (bBuildings)
+		{
+			--Self->Pending;   // only the request that brings the buildings holds up the next tile
+		}
+		if (Json.IsEmpty() || !Self->Tiles.Contains(K))
+		{
+			return;
+		}
+		Async(EAsyncExecution::ThreadPool, [Weak, K, S, W, TileDeg, Json = MoveTemp(Json), bBuildings]
+		{
+			TSharedRef<FCityParsed> P = MakeShared<FCityParsed>();
+			if (bBuildings)
+			{
+				for (FPavement& B : FAirport::ParseOverpass(Json, 10.0))
+				{
+					// Outlines crossing the tile's edge come in both tiles' answers; the one holding the first corner keeps it.
+					const FVector2D& C = B.LonLat[0];
+					if (B.Kind == FPavement::EKind::Building && C.Y >= S && C.Y < S + TileDeg && C.X >= W && C.X < W + TileDeg)
+					{
+						P->Buildings.Add(MoveTemp(B));
+					}
+				}
+			}
+			FAirport::ParseGreenery(Json, P->Woods, P->Parks, P->Trees);
+			AsyncTask(ENamedThreads::GameThread, [Weak, K, P]
+			{
+				if (ACityScenery* Self = Weak.Get())
+				{
+					Self->Place(K, P);
+				}
+			});
+		});
+	};
+	if (!Prebuilt.Contains(K))
+	{
+		T->RequestCityTile(LatI, LonI, false, [FromOverpass](FString&& Json) { FromOverpass(MoveTemp(Json), true); });
+		return;
+	}
+	// The Overture tile at once, then OpenStreetMap's woods, parks and trees when Overpass answers.
+	T->RequestCityTile(LatI, LonI, true, [FromOverpass](FString&& Json) { FromOverpass(MoveTemp(Json), false); });
+	const FString File = FPaths::ProjectDir() / FString::Printf(TEXT("Data/Buildings/%d_%d.bin"), LatI, LonI);
+	TArray<FString> Names = Classes;
+	Async(EAsyncExecution::ThreadPool, [Weak, K, File, Names, LatI, LonI, TileDeg]
+	{
+		// Per building: uint8 class, uint8 floors, uint16 height (dm), uint16 min height (dm),
+		// uint16 seed, uint16 point count, then int16 east and north per point in quarter metres
+		// from the tile's centre (see ~/flightsim/tools/overture_buildings.py).
+		TArray<uint8> Bytes;
+		FFileHelper::LoadFileToArray(Bytes, *File);
+		TSharedRef<FCityParsed> P = MakeShared<FCityParsed>();
+		const double TLat = (LatI + 0.5) * TileDeg, TLon = (LonI + 0.5) * TileDeg;
+		const double MLat = 110540.0 * 4.0, MLon = 111320.0 * FMath::Cos(FMath::DegreesToRadians(TLat)) * 4.0;
+		auto U16 = [&](int32 O) { return uint16(Bytes[O] | (Bytes[O + 1] << 8)); };
+		for (int32 O = 0; O + 10 <= Bytes.Num();)
+		{
+			const FString& Class = Names.IsValidIndex(Bytes[O]) ? Names[Bytes[O]] : FString(TEXT("yes"));
+			const int32 Floors = Bytes[O + 1];
+			const double H = U16(O + 2) / 10.0, MinH = U16(O + 4) / 10.0;
+			const int32 Seed = U16(O + 6), Count = U16(O + 8);
+			O += 10;
+			if (O + Count * 4 > Bytes.Num())
+			{
+				break;
+			}
+			FPavement B;
+			B.Kind = FPavement::EKind::Building;
+			B.OsmId = Seed;
+			B.bHouse = Class == TEXT("house") || Class == TEXT("detached") || Class == TEXT("semidetached_house") || Class == TEXT("residential")
+				|| Class == TEXT("terrace") || Class == TEXT("garage") || Class == TEXT("garages") || Class == TEXT("shed");
+			B.HeightM = H > 2.0 ? H : Floors > 0 ? Floors * 3.2 + 1.0 : B.bHouse ? 7.0 : 9.0;
+			B.MinHeightM = FMath::Clamp(MinH, 0.0, B.HeightM - 1.0);
+			for (int32 K2 = 0; K2 < Count; ++K2, O += 4)
+			{
+				const int16 X = int16(U16(O)), Y = int16(U16(O + 2));
+				B.LonLat.Add(FVector2D(TLon + X / MLon, TLat + Y / MLat));
+			}
+			if (Class != TEXT("roof") && Class != TEXT("carport"))
+			{
+				P->Buildings.Add(MoveTemp(B));
+			}
+		}
+		AsyncTask(ENamedThreads::GameThread, [Weak, K, P]
+		{
+			if (ACityScenery* Self = Weak.Get())
+			{
+				--Self->PendingDisk;
+				Self->Place(K, P);
+			}
+		});
+	});
+}
+
+void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
+{
+	const FTile* Tile = Tiles.Find(TileKey);
+	const TSharedPtr<FOpenTerrainServer> T = Terrain.Pin();
+	if (!Tile || !T)
+	{
+		return;
+	}
+	constexpr double TileDeg = 1.0 / FOpenTerrainServer::CityTilesPerDegree;
+	const double S = Tile->LatI * TileDeg, W = Tile->LonI * TileDeg, N = S + TileDeg, E = W + TileDeg;
+	TWeakObjectPtr<ACityScenery> Weak(this);
+	T->RequestTerrain(S, W, N, E, [Weak, TileKey, P, S, W, N, E]
+	{
+		ACityScenery* Self = Weak.Get();
+		const TSharedPtr<FOpenTerrainServer> T = Self ? Self->Terrain.Pin() : nullptr;
+		const ACesiumGeoreference* Geo = Self ? ACesiumGeoreference::GetDefaultGeoreference(Self->GetWorld()) : nullptr;
+		if (!T || !Geo || !Self->Tiles.Contains(TileKey))
+		{
+			return;
+		}
+		const double Start = FPlatformTime::Seconds();
+		const double Lat0 = (S + N) / 2, Lon0 = (W + E) / 2;
+		const double H0 = T->GroundHeightNow(Lat0, Lon0);
+		// The airports draw the buildings inside their fences themselves: leave out any building
+		// whose middle is inside one of theirs.
+		struct FDrawn { FBox2D Box; TArray<FVector2D> P; };
+		TArray<FDrawn> Drawn;
+		TSet<int64> DrawnIds;
+		const FBox2D TileBox(Geo::ToLocal(Lat0, Lon0, S, W) - FVector2D(100), Geo::ToLocal(Lat0, Lon0, N, E) + FVector2D(100));
+		for (const FAirport* A : FAirportDatabase::Get().Near(Lat0, Lon0, 20000))
+		{
+			for (const FPavement& Pv : A->Pavements)
+			{
+				if (Pv.Kind != FPavement::EKind::Building)
+				{
+					continue;
+				}
+				DrawnIds.Add(Pv.OsmId);
+				FDrawn D{ FBox2D(ForceInit), {} };
+				for (const FVector2D& LL : Pv.LonLat)
+				{
+					D.P.Add(Geo::ToLocal(Lat0, Lon0, LL.Y, LL.X));
+					D.Box += D.P.Last();
+				}
+				if (D.Box.Intersect(TileBox))
+				{
+					Drawn.Add(MoveTemp(D));
+				}
+			}
+		}
+		TArray<FCityBuilding> Buildings;
+		for (FPavement& B : P->Buildings)
+		{
+			if (B.OsmId > 0xFFFF && DrawnIds.Contains(B.OsmId))
+			{
+				continue;
+			}
+			FCityBuilding Out;
+			Out.Ground = TNumericLimits<double>::Max();
+			FVector2D Mid(0, 0);
+			const int32 Step = FMath::Max(1, B.LonLat.Num() / 8);
+			for (int32 K = 0; K < B.LonLat.Num(); ++K)
+			{
+				const FVector2D& LL = B.LonLat[K];
+				Out.P.Add(Geo::ToLocal(Lat0, Lon0, LL.Y, LL.X));
+				Mid += Out.P.Last() / B.LonLat.Num();
+				if (K % Step == 0)
+				{
+					Out.Ground = FMath::Min(Out.Ground, T->GroundHeightNow(LL.Y, LL.X));
+				}
+			}
+			if (Drawn.ContainsByPredicate([&](const FDrawn& D) { return D.Box.IsInside(Mid) && Inside(D.P, Mid); }))
+			{
+				continue;
+			}
+			Out.B = MoveTemp(B);
+			Buildings.Add(MoveTemp(Out));
+		}
+		// Trees: about one per 110 m² of wood and per 600 m² of park, and every mapped tree,
+		// placed the same way each time the tile loads.
+		FRandomStream Rand(int32(TileKey ^ (TileKey >> 32)));
+		TArray<FCityTree> Trees;
+		auto Plant = [&](double Lat, double Lon, double Size, bool bConifer)
+		{
+			if (Lat < S || Lat >= N || Lon < W || Lon >= E || Trees.Num() >= 15000)
+			{
+				return;
+			}
+			const FVector2D L = Geo::ToLocal(Lat0, Lon0, Lat, Lon);
+			const double Drop = L.SizeSquared() / (2.0 * Geo::EarthRadiusM);
+			const double Z = T->GroundHeightNow(Lat, Lon) - H0 - Drop;
+			Trees.Add({ FVector(L.X * 100.0, -L.Y * 100.0, Z * 100.0), float(Size), bConifer });
+		};
+		auto Scatter = [&](const TArray<TArray<FVector2D>>& Areas, double PerTree, double ConiferShare)
+		{
+			for (const TArray<FVector2D>& LL : Areas)
+			{
+				TArray<FVector2D> Poly;
+				FBox2D Box(ForceInit);
+				for (const FVector2D& C : LL)
+				{
+					Poly.Add(Geo::ToLocal(Lat0, Lon0, C.Y, C.X));
+					Box += Poly.Last();
+				}
+				const int32 Count = FMath::Min(4000, FMath::RoundToInt32(Area(Poly) / PerTree));
+				for (int32 K = 0, Tries = 0; K < Count && Tries < Count * 4; ++Tries)
+				{
+					const FVector2D Q(Rand.FRandRange(Box.Min.X, Box.Max.X), Rand.FRandRange(Box.Min.Y, Box.Max.Y));
+					if (Inside(Poly, Q))
+					{
+						const FVector2D LonLat = Geo::FromLocal(Lat0, Lon0, Q);
+						Plant(LonLat.Y, LonLat.X, Rand.FRandRange(6.0f, 12.0f), Rand.FRand() < ConiferShare);
+						++K;
+					}
+				}
+			}
+		};
+		Scatter(P->Woods, 110.0, 0.45);
+		Scatter(P->Parks, 600.0, 0.2);
+		for (const FVector2D& LL : P->Trees)
+		{
+			Plant(LL.Y, LL.X, Rand.FRandRange(5.0f, 9.0f), Rand.FRand() < 0.1f);
+		}
+		const FVector Origin = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(Lon0, Lat0, H0));
+		const FTransform Frame(Geo->ComputeEastSouthUpToUnrealTransformation(Origin));
+		const double PrepMs = (FPlatformTime::Seconds() - Start) * 1000.0;
+
+		Async(EAsyncExecution::ThreadPool, [Weak, TileKey, Buildings = MoveTemp(Buildings), Trees = MoveTemp(Trees), Frame, H0, PrepMs]() mutable
+		{
+			// Mesh space is east-south-up from the tile's centre in centimetres, bent down with the Earth.
+			TSharedRef<FMeshBuilder> Built = MakeShared<FMeshBuilder>();
+			double Ground = 0;
+			auto Local = [&Ground, H0](const FVector2D& Metres, double Dz)
+			{
+				const double Drop = Metres.SizeSquared() / (2.0 * Geo::EarthRadiusM);
+				return FVector(Metres.X * 100.0, -Metres.Y * 100.0, (Ground - H0 - Drop + Dz) * 100.0);
+			};
+			FPavedBuilder Roofs{ *Built, Local, FVector::UpVector };
+			int32 Count = 0;
+			for (FCityBuilding& B : Buildings)
+			{
+				Ground = B.Ground;
+				const FLinearColor Wall = WallColour(B.B);
+				Count += AddBuilding(Roofs, MoveTemp(B.P), B.B, &Wall);
+			}
+			AsyncTask(ENamedThreads::GameThread, [Weak, TileKey, Built, Trees = MoveTemp(Trees), Frame, Count, PrepMs]
+			{
+				ACityScenery* Self = Weak.Get();
+				FTile* Tile = Self ? Self->Tiles.Find(TileKey) : nullptr;
+				if (!Tile)
+				{
+					return;
+				}
+				const double Start = FPlatformTime::Seconds();
+				if (!Tile->Root)
+				{
+					USceneComponent* Root = NewObject<USceneComponent>(Self);
+					Root->SetupAttachment(Self->RootComponent);
+					Root->SetMobility(EComponentMobility::Movable);
+					Root->RegisterComponent();
+					Root->SetWorldTransform(Frame);
+					Tile->Root = Root;
+					Self->Owned.Add(Root);
+				}
+				auto Keep = [&](UActorComponent* C) { Tile->Parts.Add(C); Self->Owned.Add(C); };
+				if (Built->I.Num())
+				{
+					UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(Self);
+					Mesh->SetupAttachment(Tile->Root);
+					Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+					Mesh->RegisterComponent();
+					Mesh->CreateMeshSection_LinearColor(0, Built->V, Built->I, Built->N, {}, Built->C, {}, false);
+					Mesh->SetMaterial(0, Self->BuildingMaterial);
+					Keep(Mesh);
+				}
+				for (const bool bConifer : { false, true })
+				{
+					TArray<FTransform> Xf;
+					for (const FCityTree& Tr : Trees)
+					{
+						if (Tr.bConifer == bConifer)
+						{
+							// The engine's sphere and cone are 1 m across with the pivot in the middle.
+							const FVector Scale = bConifer ? FVector(Tr.Size * 0.55, Tr.Size * 0.55, Tr.Size * 1.4) : FVector(Tr.Size, Tr.Size, Tr.Size * 0.9);
+							Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, Scale.Z * 50.0 + (bConifer ? 50.0 : 120.0)), Scale));
+						}
+					}
+					UStaticMesh* Shape = bConifer ? Self->Cone : Self->Sphere;
+					if (Xf.IsEmpty() || !Shape)
+					{
+						continue;
+					}
+					UInstancedStaticMeshComponent* Ism = NewObject<UInstancedStaticMeshComponent>(Self);
+					Ism->SetupAttachment(Tile->Root);
+					Ism->SetStaticMesh(Shape);
+					Ism->SetMaterial(0, bConifer ? Self->NeedleMaterial : Self->LeafMaterial);
+					Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+					Ism->SetCastShadow(false);
+					Ism->SetCullDistances(0, 700000);
+					Ism->RegisterComponent();
+					Ism->AddInstances(Xf, false, false);
+					Keep(Ism);
+				}
+				UE_LOG(LogTemp, Log, TEXT("CITY tile %d,%d: %d buildings, %d trees, %d triangles (%.0f ms on the game thread)"),
+					Tile->LatI, Tile->LonI, Count, Trees.Num(), Built->I.Num() / 3, PrepMs + (FPlatformTime::Seconds() - Start) * 1000.0);
+			});
+		});
+	});
+}
+
+void ACityScenery::Drop(FTile& T)
+{
+	for (UActorComponent* C : T.Parts)
+	{
+		if (C)
+		{
+			Owned.Remove(C);
+			C->DestroyComponent();
+		}
+	}
+	if (T.Root)
+	{
+		Owned.Remove(T.Root);
+		T.Root->DestroyComponent();
+	}
+}

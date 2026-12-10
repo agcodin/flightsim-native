@@ -43,6 +43,8 @@ struct FPavement
 	double WidthM = 0;               // taxiways only
 	double HeightM = 0, MinHeightM = 0;  // buildings only: roof and underside above the ground
 	EUse Use = EUse::Other;          // buildings only
+	bool bHouse = false;             // buildings only: a house or other small home (building=house, detached, ...)
+	int64 OsmId = 0;                 // the way's id, or minus the relation's
 	FString Ref;                     // taxiways only: the name painted on its signs, e.g. "A" or "K1"
 	TArray<FVector2D> LonLat;        // X longitude, Y latitude; areas are closed (last point = first)
 	bool IsArea() const { return Kind != EKind::Taxiway; }
@@ -90,6 +92,11 @@ struct FAirport
 	double DefaultTaxiwayWidthM() const;
 	/** Pavements and buildings from an Overpass JSON answer. Any thread; touches nothing else. */
 	static TArray<FPavement> ParseOverpass(const FString& Json, double DefaultWidthM);
+	/**
+	 * Woods and parks (closed outlines, X longitude, Y latitude) and single mapped trees from an
+	 * Overpass answer. Any thread.
+	 */
+	static void ParseGreenery(const FString& Json, TArray<TArray<FVector2D>>& Woods, TArray<TArray<FVector2D>>& Parks, TArray<FVector2D>& Trees);
 	/** Stands and their gates from the same answer. Any thread. */
 	static TArray<FStand> ParseStands(const FString& Json);
 };

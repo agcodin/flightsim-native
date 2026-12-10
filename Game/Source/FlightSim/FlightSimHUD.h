@@ -45,6 +45,7 @@ private:
 	FString Callout;
 	double CalloutUntil = 0, NextWarningSpeech = 0;
 	FString LastWarning;
+	bool bAfterTakeoff = false;   // set on the ground, so a start in the air on final is not after take-off
 
 	/**
 	 * Air traffic control as text along the bottom, spoken too: pushback and taxi clearances from

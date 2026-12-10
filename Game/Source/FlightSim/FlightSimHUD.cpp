@@ -719,8 +719,9 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	const double Gear = Plane->FDM->Gears.Num() ? Plane->FDM->Gears[0].NormalizedPosition : 1.0;
 
 	// Radio altitude callouts, each once on the way down through it.
-	static const int32 Calls[] = { 2500, 1000, 500, 100, 50, 40, 30, 20, 10 };
-	static const TCHAR* Words[] = { TEXT("twenty five hundred"), TEXT("one thousand"), TEXT("five hundred"), TEXT("one hundred"),
+	// "Minimums" at 200 ft, a CAT I decision height.
+	static const int32 Calls[] = { 2500, 1000, 500, 200, 100, 50, 40, 30, 20, 10 };
+	static const TCHAR* Words[] = { TEXT("twenty five hundred"), TEXT("one thousand"), TEXT("five hundred"), TEXT("minimums"), TEXT("one hundred"),
 		TEXT("fifty"), TEXT("forty"), TEXT("thirty"), TEXT("twenty"), TEXT("ten") };
 	if (LastRadioFt >= 0 && SinkFpm > 100.0)
 	{
@@ -744,6 +745,17 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 		Say(TEXT("retard, retard"));
 	}
 	LastRadioFt = Radio;
+	// Mode 3 watches from lift-off to 1,500 ft for height lost after take-off.
+	if (!bAirborne)
+	{
+		bAfterTakeoff = true;
+	}
+	else if (Radio > 1500.0)
+	{
+		bAfterTakeoff = false;
+	}
+	double LocDots = 0, GsDots = 0;
+	const bool bIls = Plane->GetIlsDeviation(LocDots, GsDots);
 
 	// The warnings, the most urgent first. The sink rate envelope is roughly GPWS mode 1: 1,500 fpm
 	// at 50 ft rising to 5,000 fpm at 2,450 ft, and pull up 30% beyond it.
@@ -770,9 +782,17 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	{
 		Warning = TEXT("SINK RATE");
 	}
+	else if (bAirborne && bAfterTakeoff && Radio > 30.0 && SinkFpm > 300.0)
+	{
+		Warning = TEXT("DON'T SINK");
+	}
 	else if (bAirborne && Radio < 500.0 && SinkFpm > 0.0 && Gear < 0.99 && Ias < 190.0)
 	{
 		Warning = TEXT("TOO LOW GEAR");
+	}
+	else if (bAirborne && !bAfterTakeoff && Radio < 245.0 && SinkFpm > 0.0 && Gear >= 0.99 && Plane->GetFlapLeverDeg() < 20.0)
+	{
+		Warning = TEXT("TOO LOW FLAPS");
 	}
 	else if (Ias > Vmax + 2.0)
 	{
@@ -782,12 +802,18 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	{
 		Warning = TEXT("BANK ANGLE");
 	}
+	else if (bAirborne && bIls && Radio > 30.0 && Radio < 1000.0 && Gear >= 0.99 && GsDots < -1.3)
+	{
+		Warning = TEXT("GLIDESLOPE");   // well below the glideslope: a caution, in amber
+	}
+	Plane->SetWarningTones(Warning == TEXT("STALL"), Warning == TEXT("OVERSPEED"));
 	const FVector2D At(Canvas->ClipX / 2, 92 * S);
 	if (!Warning.IsEmpty())
 	{
 		// Flashing red box; the words are spoken again every 2.5 s while it lasts.
 		const bool bOn = FMath::Fmod(Now, 0.8) < 0.55;
-		Frame(FBox2D(At - FVector2D(120, 8) * S, At + FVector2D(120, 30) * S), bOn ? FLinearColor(0.75f, 0.05f, 0.03f, 0.85f) : Panel);
+		const FLinearColor Lit = Warning == TEXT("GLIDESLOPE") ? FLinearColor(0.8f, 0.45f, 0.02f, 0.85f) : FLinearColor(0.75f, 0.05f, 0.03f, 0.85f);
+		Frame(FBox2D(At - FVector2D(120, 8) * S, At + FVector2D(120, 30) * S), bOn ? Lit : Panel);
 		Text(Warning, White, At.X, At.Y, GEngine->GetMediumFont(), true);
 		if (Warning != LastWarning || Now >= NextWarningSpeech)
 		{

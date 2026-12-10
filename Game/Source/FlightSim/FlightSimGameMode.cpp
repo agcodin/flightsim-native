@@ -30,6 +30,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
 #include "OpenTerrainServer.h"
+#include "CityScenery.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFlightSimWorld, Log, All);
@@ -387,6 +388,14 @@ void AFlightSimGameMode::SetUpWorld()
 	SetUpTimeOfDay(Start.Lon);
 	SetUpWeather(StartH);
 	SpawnAirport(*Airport);
+	// The city around the airports (-NoCity leaves it out). Cesium ion's terrain isn't the one its
+	// heights come from, so only in the open world.
+	if (bOpenWorld && !FParse::Param(FCommandLine::Get(), TEXT("NoCity")))
+	{
+		ACityScenery* City = World->SpawnActor<ACityScenery>();
+		City->Init(Terrain);
+		City->SetLightBrightness(LightBrightness);
+	}
 
 	// Line the aircraft up 70 m in from the runway end, so all of it is on the pavement, or with
 	// -Approach=N on a 3 degree glide path N nautical miles out, its main gear (37 m behind the

@@ -515,6 +515,8 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 		if (bBuilding)
 		{
 			Template.Kind = FPavement::EKind::Building;
+			Template.bHouse = Building == TEXT("house") || Building == TEXT("detached") || Building == TEXT("semidetached_house")
+				|| Building == TEXT("terrace") || Building == TEXT("bungalow") || Building == TEXT("garage") || Building == TEXT("shed");
 			Template.Use = Aeroway == TEXT("terminal") || Building == TEXT("terminal") || Building == TEXT("transportation") ? FPavement::EUse::Terminal
 				: Aeroway == TEXT("hangar") || Building == TEXT("hangar") ? FPavement::EUse::Hangar
 				: Aeroway == TEXT("control_tower") || Building == TEXT("control_tower") || Str((*Tags), TEXT("man_made")) == TEXT("tower") ? FPavement::EUse::Tower
@@ -536,6 +538,8 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 		{
 			Template.Kind = FPavement::EKind::Apron;
 		}
+		const int64 Id = int64(E->GetNumberField(TEXT("id")));
+		Template.OsmId = Str(E, TEXT("type")) == TEXT("relation") ? -Id : Id;
 		if (Str(E, TEXT("type")) == TEXT("relation"))
 		{
 			// Multipolygon aprons and buildings: the outer rings, each on its own. A ring is often
@@ -646,6 +650,58 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 		Out.Add(MoveTemp(P));
 	}
 	return Out;
+}
+
+void FAirport::ParseGreenery(const FString& Json, TArray<TArray<FVector2D>>& Woods, TArray<TArray<FVector2D>>& Parks, TArray<FVector2D>& Trees)
+{
+	TSharedPtr<FJsonObject> Root;
+	const TArray<TSharedPtr<FJsonValue>>* Elements;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root || !Root->TryGetArrayField(TEXT("elements"), Elements))
+	{
+		return;
+	}
+	for (const TSharedPtr<FJsonValue>& V : *Elements)
+	{
+		const TSharedPtr<FJsonObject> E = V->AsObject();
+		const TSharedPtr<FJsonObject>* Tags;
+		if (!E || !E->TryGetObjectField(TEXT("tags"), Tags))
+		{
+			continue;
+		}
+		FString Natural, Landuse, Leisure, Type;
+		(*Tags)->TryGetStringField(TEXT("natural"), Natural);
+		(*Tags)->TryGetStringField(TEXT("landuse"), Landuse);
+		(*Tags)->TryGetStringField(TEXT("leisure"), Leisure);
+		E->TryGetStringField(TEXT("type"), Type);
+		if (Type == TEXT("node"))
+		{
+			if (Natural == TEXT("tree"))
+			{
+				Trees.Add(FVector2D(E->GetNumberField(TEXT("lon")), E->GetNumberField(TEXT("lat"))));
+			}
+			continue;
+		}
+		const bool bWood = Natural == TEXT("wood") || Landuse == TEXT("forest");
+		const bool bPark = Leisure == TEXT("park") || Leisure == TEXT("garden");
+		const TArray<TSharedPtr<FJsonValue>>* Geometry;
+		if ((!bWood && !bPark) || Type != TEXT("way") || !E->TryGetArrayField(TEXT("geometry"), Geometry))
+		{
+			continue;
+		}
+		TArray<FVector2D> P;
+		for (const TSharedPtr<FJsonValue>& G : *Geometry)
+		{
+			const TSharedPtr<FJsonObject> O = G->AsObject();
+			if (O && O->HasField(TEXT("lat")))
+			{
+				P.Add(FVector2D(O->GetNumberField(TEXT("lon")), O->GetNumberField(TEXT("lat"))));
+			}
+		}
+		if (P.Num() >= 4 && P[0].Equals(P.Last(), 1e-9))
+		{
+			(bWood ? Woods : Parks).Add(MoveTemp(P));
+		}
+	}
 }
 
 TArray<FRunway*> FAirportDatabase::RunwaysIn(double South, double West, double North, double East, double MarginM)

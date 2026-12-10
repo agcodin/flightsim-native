@@ -15,6 +15,8 @@ struct FFlightSoundState
 	float GearMoving = 0.0f;        // 0 to 1, how fast the gear is travelling
 	float FlapsMoving = 0.0f;
 	float Volume = 1.0f;            // 0 when paused
+	bool bShaker = false;           // the stick shaker, with the stall warning
+	bool bClacker = false;          // the overspeed clacker, above Vmo
 };
 
 /**
@@ -23,7 +25,8 @@ struct FFlightSoundState
  * full thrust), the buzz-saw tones of the fan tips above 85% N1, the compressor whine, and the jet's
  * roar, louder with the reversers out; wind noise that rises with airspeed; the rumble of the
  * wheels on the runway; the hydraulic motors of the gear and flaps while they move; and a thump at
- * touchdown that is stronger the harder the landing. Plain C++ so a test can render it to a file.
+ * touchdown that is stronger the harder the landing. The stick shaker rattles with the stall warning
+ * and the clacker clicks above the maximum operating speed. Plain C++ so a test can render it to a file.
  */
 class FLIGHTSIM_API FFlightSynth
 {
@@ -43,6 +46,8 @@ private:
 	double FanPhase[2] = { 0, 0 }, ShaftPhase[2] = { 0, 0 }, WhinePhase[2] = { 0, 0 }, MotorPhase = 0, ThumpPhase = 0;
 	float RoarLp[2] = { 0, 0 }, RoarLp2[2] = { 0, 0 }, WindLp = 0, WindHp = 0, RumbleLp = 0, RumbleLp2 = 0, BumpLp = 0;
 	float ThumpAmp = 0;
+	double ShakerPhase = 0, ClackPhase = 0;
+	float ShakerLp = 0, ClackEnv = 0, ClackTone = 0;
 };
 
 /** Plays FFlightSynth through the audio mixer, in 2D (it is the sound inside the aircraft). */

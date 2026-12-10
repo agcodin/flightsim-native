@@ -171,6 +171,8 @@ public:
 	 * or once past the threshold.
 	 */
 	bool GetIlsDeviation(double& LocalizerDots, double& GlideslopeDots) const;
+	/** The HUD's warnings turn the stick shaker and the overspeed clacker on and off. */
+	void SetWarningTones(bool bShaker, bool bClacker) const { bShakerTone = bShaker; bClackerTone = bClacker; }
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Aircraft")
 	TObjectPtr<UAircraftMeshComponent> Mesh;
@@ -331,6 +333,7 @@ private:
 	bool bAutobrakeActive = false, bLandingArmed = false, bSpeedbrakeArmed = true, bSpoilersDeployed = false, bBigMap = false;
 	double AutobrakeHold = 0, LastGroundSpeed = -1, DecelFiltered = 0, MainsOnTime = 0;
 	float Volume = 1.0f;
+	mutable bool bShakerTone = false, bClackerTone = false;
 	FString RouteText;
 	/** Autobrake and ground spoilers: at touchdown with the thrust levers at idle. */
 	void UpdateAutobrake(float DeltaSeconds);

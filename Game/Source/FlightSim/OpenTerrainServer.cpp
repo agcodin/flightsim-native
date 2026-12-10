@@ -763,64 +763,6 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 
 void FOpenTerrainServer::GetOsmPart(FAirport* A, int32 Part, TFunction<void(FString&&)> Done)
 {
-	const FString File = OsmCachePath(*A, Part);
-	if (IFileManager::Get().FileExists(*File))
-	{
-		Async(EAsyncExecution::ThreadPool, [File, Done = MoveTemp(Done)]() mutable
-		{
-			FString Json;
-			FFileHelper::LoadFileToString(Json, *File);
-			AsyncTask(ENamedThreads::GameThread, [Json = MoveTemp(Json), Done = MoveTemp(Done)]() mutable { Done(MoveTemp(Json)); });
-		});
-		return;
-	}
-	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
-	OsmQueue.Add([Weak, A, Part, Done = MoveTemp(Done)]() mutable
-	{
-		if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
-		{
-			Self->FetchOsm(A, Part, 0, 0, MoveTemp(Done));
-		}
-	});
-	NextOsm();
-}
-
-void FOpenTerrainServer::NextOsm()
-{
-	// Overpass allows a client only a couple of queries at once, so they go one at a time.
-	if (!bOsmBusy && !OsmQueue.IsEmpty())
-	{
-		bOsmBusy = true;
-		TFunction<void()> Job = MoveTemp(OsmQueue[0]);
-		OsmQueue.RemoveAt(0);
-		Job();
-	}
-}
-
-void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Part, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done)
-{
-	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors) && Round < 3)
-	{
-		// Busy servers answer 502 or 504 for a while; go round the mirrors again after a pause.
-		TWeakPtr<FOpenTerrainServer> Weak = AsShared();
-		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, A, Part, Round, Done = MoveTemp(Done)](float) mutable
-		{
-			if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
-			{
-				Self->FetchOsm(A, Part, 0, Round + 1, MoveTemp(Done));
-			}
-			return false;
-		}), 5.0f * (Round + 1));
-		return;
-	}
-	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors))
-	{
-		UE_LOG(LogOpenTerrain, Warning, TEXT("No Overpass mirror answered for %s; it gets %s"), *A->Icao, Part == 0 ? TEXT("runways only") : TEXT("no stands"));
-		bOsmBusy = false;
-		Done(FString());
-		NextOsm();
-		return;
-	}
 	const double MLat = 1500 / 111000.0;
 	const double MLon = 1500 / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(A->Lat))));
 	const FString Box = FString::Printf(TEXT("%.6f,%.6f,%.6f,%.6f"),
@@ -837,7 +779,75 @@ void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Part, int32 Mirror, int32 R
 			"(.paved;.built;);out geom;"), *Box, *Box, *Box, *Box)
 		: FString::Printf(TEXT("[out:json][timeout:60];"
 			"(node[\"aeroway\"~\"^(gate|parking_position)$\"](%s);way[\"aeroway\"=\"parking_position\"](%s););out geom;"), *Box, *Box);
+	GetOsm(OsmCachePath(*A, Part), Query, A->Icao + (Part == 0 ? TEXT(" pavements") : TEXT(" stands")), 0, MoveTemp(Done));
+}
 
+void FOpenTerrainServer::GetOsm(const FString& File, const FString& Query, const FString& Label, int32 Priority, TFunction<void(FString&&)> Done)
+{
+	if (IFileManager::Get().FileExists(*File))
+	{
+		Async(EAsyncExecution::ThreadPool, [File, Done = MoveTemp(Done)]() mutable
+		{
+			FString Json;
+			FFileHelper::LoadFileToString(Json, *File);
+			AsyncTask(ENamedThreads::GameThread, [Json = MoveTemp(Json), Done = MoveTemp(Done)]() mutable { Done(MoveTemp(Json)); });
+		});
+		return;
+	}
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	TFunction<void()> Job = [Weak, File, Query, Label, Done = MoveTemp(Done)]() mutable
+	{
+		if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+		{
+			Self->FetchOsm(File, Query, Label, 0, 0, MoveTemp(Done));
+		}
+	};
+	// Airports go ahead of the city scenery, which only fills in around them, and buildings ahead of trees.
+	int32 At = 0;
+	while (At < OsmQueue.Num() && OsmQueue[At].Key <= Priority)
+	{
+		++At;
+	}
+	OsmQueue.Insert(TPair<int32, TFunction<void()>>(Priority, MoveTemp(Job)), At);
+	NextOsm();
+}
+
+void FOpenTerrainServer::NextOsm()
+{
+	// Overpass allows a client only a couple of queries at once, so they go one at a time.
+	if (!bOsmBusy && !OsmQueue.IsEmpty())
+	{
+		bOsmBusy = true;
+		TFunction<void()> Job = MoveTemp(OsmQueue[0].Value);
+		OsmQueue.RemoveAt(0);
+		Job();
+	}
+}
+
+void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, const FString& Label, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done)
+{
+	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors) && Round < 3)
+	{
+		// Busy servers answer 502 or 504 for a while; go round the mirrors again after a pause.
+		TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, File, Query, Label, Round, Done = MoveTemp(Done)](float) mutable
+		{
+			if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+			{
+				Self->FetchOsm(File, Query, Label, 0, Round + 1, MoveTemp(Done));
+			}
+			return false;
+		}), 5.0f * (Round + 1));
+		return;
+	}
+	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors))
+	{
+		UE_LOG(LogOpenTerrain, Warning, TEXT("No Overpass mirror answered for %s"), *Label);
+		bOsmBusy = false;
+		Done(FString());
+		NextOsm();
+		return;
+	}
 	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Http = FHttpModule::Get().CreateRequest();
 	Http->SetURL(FString(OverpassMirrors[Mirror]) + TEXT("?data=") + FGenericPlatformHttp::UrlEncode(Query));
 	Http->SetVerb(TEXT("GET"));
@@ -846,7 +856,7 @@ void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Part, int32 Mirror, int32 R
 	Http->SetTimeout(90);
 	Http->SetActivityTimeout(90);
 	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
-	Http->OnProcessRequestComplete().BindLambda([Weak, A, Part, Mirror, Round, Done = MoveTemp(Done)](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk) mutable
+	Http->OnProcessRequestComplete().BindLambda([Weak, File, Query, Label, Mirror, Round, Done = MoveTemp(Done)](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk) mutable
 	{
 		const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
 		if (!Self)
@@ -855,12 +865,11 @@ void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Part, int32 Mirror, int32 R
 		}
 		if (!bOk || !Resp || Resp->GetResponseCode() != 200 || !Resp->GetContentAsString().Contains(TEXT("\"elements\"")))
 		{
-			UE_LOG(LogOpenTerrain, Log, TEXT("Overpass mirror %d failed for %s (%d); trying the next"), Mirror, *A->Icao, Resp ? Resp->GetResponseCode() : 0);
-			Self->FetchOsm(A, Part, Mirror + 1, Round, MoveTemp(Done));
+			UE_LOG(LogOpenTerrain, Log, TEXT("Overpass mirror %d failed for %s (%d); trying the next"), Mirror, *Label, Resp ? Resp->GetResponseCode() : 0);
+			Self->FetchOsm(File, Query, Label, Mirror + 1, Round, MoveTemp(Done));
 			return;
 		}
 		FString Json = Resp->GetContentAsString();
-		const FString File = Self->OsmCachePath(*A, Part);
 		Async(EAsyncExecution::ThreadPool, [File, Json]
 		{
 			FFileHelper::SaveStringToFile(Json, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
@@ -870,6 +879,45 @@ void FOpenTerrainServer::FetchOsm(FAirport* A, int32 Part, int32 Mirror, int32 R
 		Self->NextOsm();
 	});
 	Http->ProcessRequest();
+}
+
+void FOpenTerrainServer::RequestCityTile(int32 LatI, int32 LonI, bool bGreeneryOnly, TFunction<void(FString&&)> Done)
+{
+	const double S = LatI / double(CityTilesPerDegree), W = LonI / double(CityTilesPerDegree);
+	const double N = S + 1.0 / CityTilesPerDegree, E = W + 1.0 / CityTilesPerDegree;
+	const FString Box = FString::Printf(TEXT("%.6f,%.6f,%.6f,%.6f"), S, W, N, E);
+	const FString Green = FString::Printf(TEXT("way[\"natural\"=\"wood\"](%s);way[\"landuse\"=\"forest\"](%s);way[\"leisure\"~\"^(park|garden)$\"](%s);"
+		"node[\"natural\"=\"tree\"](%s);"), *Box, *Box, *Box, *Box);
+	const FString Built = bGreeneryOnly ? FString()
+		: FString::Printf(TEXT("way[\"building\"](%s);relation[\"building\"][\"type\"=\"multipolygon\"](%s);"), *Box, *Box);
+	const FString Query = TEXT("[out:json][timeout:120];(") + Built + Green + TEXT(");out geom qt;");
+	const FString File = FPaths::ProjectSavedDir() / TEXT("OsmCache") / TEXT("City")
+		/ FString::Printf(TEXT("%s%d_%d.json"), bGreeneryOnly ? TEXT("green_") : TEXT(""), LatI, LonI);
+	GetOsm(File, Query, FString::Printf(TEXT("city tile %d,%d"), LatI, LonI), bGreeneryOnly ? 2 : 1, MoveTemp(Done));
+}
+
+void FOpenTerrainServer::RequestTerrain(double South, double West, double North, double East, TFunction<void()> Done)
+{
+	const TArray<uint64> Keys = TerrariumKeys(12, South, West, North, East);
+	TArray<uint64> Missing;
+	for (uint64 K : Keys)
+	{
+		if (!Tiles.Contains(K))
+		{
+			Missing.Add(K);
+		}
+	}
+	if (Missing.IsEmpty())
+	{
+		Done();
+		return;
+	}
+	TSharedRef<int32> Left = MakeShared<int32>(Missing.Num());
+	TSharedRef<TFunction<void()>> Finish = MakeShared<TFunction<void()>>(MoveTemp(Done));
+	for (uint64 K : Missing)
+	{
+		Request(K, [Left, Finish] { if (--*Left == 0) (*Finish)(); });
+	}
 }
 
 void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands)

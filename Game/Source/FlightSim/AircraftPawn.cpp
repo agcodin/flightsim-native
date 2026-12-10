@@ -1356,6 +1356,8 @@ void AAircraftPawn::UpdateSound(float DeltaSeconds)
 		LastFlapDeg = Flap;
 	}
 	Out.Volume = DeltaSeconds > 0.0f ? Volume : 0.0f;
+	Out.bShaker = bShakerTone;
+	Out.bClacker = bClackerTone;
 	Sound->Update(Out);
 }
 

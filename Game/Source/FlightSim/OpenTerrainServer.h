@@ -60,6 +60,17 @@ public:
 
 	int32 TilesServed() const { return Served; }
 
+	/** City scenery tiles are 0.025 degree of latitude and longitude (2.8 km north to south), as the Overture tiles are. */
+	static constexpr int32 CityTilesPerDegree = 40;
+	/**
+	 * The buildings, woods, parks and trees in one city tile (south-west corner at LatI/40, LonI/40
+	 * degrees), or only the woods, parks and trees, as Overpass JSON, cached under
+	 * Saved/OsmCache/City; empty if Overpass never answered. Done runs on the game thread.
+	 */
+	void RequestCityTile(int32 LatI, int32 LonI, bool bGreeneryOnly, TFunction<void(FString&&)> Done);
+	/** Fetches the zoom 12 terrain over a box, so GroundHeightNow is exact there, then calls Done on the game thread. */
+	void RequestTerrain(double South, double West, double North, double East, TFunction<void()> Done);
+
 	using FHeights = TArray<float>;                  // 256 x 256 metres above sea level
 	using FTileMap = TMap<uint64, TSharedPtr<const FHeights>>;
 
@@ -86,11 +97,16 @@ private:
 
 	/** Part 0 (pavements and buildings) or 1 (stands) of an airport's OpenStreetMap JSON, from the cache or Overpass; empty if none. Done runs on the game thread. */
 	void GetOsmPart(FAirport* Airport, int32 Part, TFunction<void(FString&&)> Done);
+	/**
+	 * An Overpass answer from the cache file, else from Overpass (then cached). Queries wait their
+	 * turn by Priority: 0 airports, 1 city buildings, 2 woods and trees.
+	 */
+	void GetOsm(const FString& File, const FString& Query, const FString& Label, int32 Priority, TFunction<void(FString&&)> Done);
 	void NextOsm();
-	void FetchOsm(FAirport* Airport, int32 Part, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done);
+	void FetchOsm(const FString& File, const FString& Query, const FString& Label, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done);
 	void FinishOsm(FAirport* Airport, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands);
 	FString OsmCachePath(const FAirport& Airport, int32 Part) const;
 	TMap<FAirport*, TArray<TFunction<void()>>> OsmWaiting;
-	TArray<TFunction<void()>> OsmQueue;   // Overpass queries waiting their turn
+	TArray<TPair<int32, TFunction<void()>>> OsmQueue;   // Overpass queries waiting their turn, with their priority
 	bool bOsmBusy = false;
 };

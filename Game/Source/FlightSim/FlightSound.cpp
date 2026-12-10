@@ -124,7 +124,32 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 			ThumpAmp *= ThumpDecay;
 		}
 
-		const float Common = Wind + Rumble + Motor + Thud;
+		// Stick shaker: an eccentric weight on the column at about 22 Hz, felt more than heard, so a
+		// low rattle of filtered noise switched on and off by the weight's turn.
+		float Warn = 0.0f;
+		if (Target.bShaker)
+		{
+			ShakerPhase = FMath::Fmod(ShakerPhase + 22.0 / Rate, 1.0);
+			const float Gate = ShakerPhase < 0.45 ? 1.0f : 0.0f;
+			Warn += 1.6f * Gate * OnePole(ShakerLp, Noise(), 380.0f, Rate) + 0.25f * Gate * float(FMath::Sin(TwoPi * ShakerPhase * 3.0));
+		}
+		// Overspeed clacker: about eight sharp clicks a second.
+		if (Target.bClacker)
+		{
+			ClackPhase += 8.0 / Rate;
+			if (ClackPhase >= 1.0)
+			{
+				ClackPhase -= 1.0;
+				ClackEnv = 1.0f;
+			}
+		}
+		if (ClackEnv > 0.001f)
+		{
+			ClackTone = FMath::Fmod(ClackTone + 1750.0f / Rate, 1.0f);
+			Warn += 0.5f * ClackEnv * (FMath::Sin(2.0f * UE_PI * ClackTone) + 0.6f * Noise());
+			ClackEnv *= FMath::Exp(-1.0f / (0.012f * Rate));
+		}
+		const float Common = Wind + Rumble + Motor + Thud + Warn;
 		const float Gain = 0.55f * Now.Volume;
 		L = FMath::Tanh((L + Common) * Gain);
 		R = FMath::Tanh((R + Common) * Gain);
@@ -178,7 +203,7 @@ bool UFlightSoundComponent::RenderTest(const FString& Path)
 {
 	// Each step holds a state for some seconds: idle, take-off thrust rolling, climb, cruise,
 	// gear down on the approach, and a 400 fpm touchdown with reversers.
-	struct FStep { float Seconds, N1, Ias, Gs; bool bGround; float Gear, Rev; bool bThump; };
+	struct FStep { float Seconds, N1, Ias, Gs; bool bGround; float Gear, Rev; bool bThump; bool bShaker = false, bClacker = false; };
 	const FStep Steps[] = {
 		{ 3, 22, 0, 0, true, 0, 0, false },      // idle at the gate
 		{ 4, 100, 120, 120, true, 0, 0, false }, // take-off roll
@@ -186,6 +211,8 @@ bool UFlightSoundComponent::RenderTest(const FString& Path)
 		{ 3, 85, 300, 0, false, 0, 0, false },   // cruise
 		{ 3, 40, 145, 0, false, 1, 0, false },   // approach, gear going down
 		{ 3, 70, 130, 130, true, 0, 1, true },   // touchdown and reversers
+		{ 2, 60, 120, 0, false, 0, 0, false, true, false },   // stick shaker
+		{ 2, 85, 340, 0, false, 0, 0, false, false, true },   // overspeed clacker
 	};
 	constexpr int32 Rate = 48000;
 	FFlightSynth Synth;
@@ -200,6 +227,8 @@ bool UFlightSoundComponent::RenderTest(const FString& Path)
 		S.bOnGround = St.bGround;
 		S.GearMoving = St.Gear;
 		S.Reverse = St.Rev;
+		S.bShaker = St.bShaker;
+		S.bClacker = St.bClacker;
 		Synth.SetState(S);
 		if (St.bThump)
 		{

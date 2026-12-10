@@ -680,7 +680,9 @@ to 100 degrees. Knobs are round, with a knurled cap on a wider skirt and a white
 main controls carry white lettering (text components on the panel faces), such as LANDING GEAR,
 FLAPS, AUTO BRAKE, MINS and BARO on the EFIS panels, FIRE and CAUTION on the Boeing warning lights,
 WARN and CAUT on the Airbus ones, ENG 1 and ENG 2 on the A320's engine masters, and the Cessna's
-MASTER, AVIONICS, THROTTLE, MIXTURE and flap detents. At night the switch legends and the lettering
+MASTER, AVIONICS, THROTTLE, MIXTURE and flap detents. The Cessna's G1000 screens are 4:3. Each has
+a radio bar along the top and the softkey labels along the bottom, and the MFD has an engine strip
+on its left with rpm, fuel, throttle and flaps. At night the switch legends and the lettering
 light and a dim flood light comes on.
 `-Cockpit` starts in it, `-CockpitLook=` and `-CockpitPitch=` aim it and `-CockpitFov=` zooms it, and
 `-ScreenBrightness=` sets the screens' daytime brightness (250 by default).
@@ -688,6 +690,8 @@ light and a dim flood light comes on.
 ![The 777 flight deck on runway 28L at SFO](docs/screens/cockpit_777.png)
 
 ![The 777's centre panel and pedestal, with round knobs and lettering](docs/screens/cockpit_777_lettering.png)
+
+![The Cessna's G1000 screens, 4:3 with softkey labels and the engine strip](docs/screens/cockpit_c172_g1000.png)
 
 ## Other aircraft
 

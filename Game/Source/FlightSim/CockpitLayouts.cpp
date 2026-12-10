@@ -589,10 +589,10 @@ void BuildG1000Deck(const FCockpitKit& K)
 	const FFace P = FFace::Panel(E(0.50, C, -0.365), 5.0);
 	P.Rect(K.Body, -0.515, -0.235, 0.515, 0.235, 0.0, CessnaGrey);
 	const FFace F { P.P(0, 0, 0.003), P.Right, P.Up, P.Normal };
-	// PFD in front of the pilot, the audio panel, then the MFD just right of the centreline. The
-	// picture stays square (the instruments are drawn for a square screen), inside the 4:3 glass.
-	K.Display(F, -0.26, 0.125, 0.300, 0.196, 0.158, 0.158, 0.01, ECockpitDisplay::Pfd);
-	K.Display(F, 0.10, 0.125, 0.300, 0.196, 0.158, 0.158, 0.01, ECockpitDisplay::Nd);
+	// PFD in front of the pilot, the audio panel, then the MFD just right of the centreline, each
+	// picture filling its 4:3 glass.
+	K.Display(F, -0.26, 0.125, 0.300, 0.196, 0.211, 0.158, 0.01, ECockpitDisplay::Pfd);
+	K.Display(F, 0.10, 0.125, 0.300, 0.196, 0.211, 0.158, 0.01, ECockpitDisplay::Nd);
 	for (const double U : { -0.26, 0.10 })
 	{
 		const FFace Glass { F.P(0, 0, 0.0125), F.Right, F.Up, F.Normal };

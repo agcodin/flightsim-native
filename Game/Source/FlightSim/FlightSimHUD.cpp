@@ -189,15 +189,94 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 	const TGuardValue<double> UseScale(S, Size.Y / (Which == ECockpitDisplay::Mcp ? 100.0 : Which == ECockpitDisplay::Pfd ? 560.0 : 600.0));
 	UFont* Small = GEngine->GetSmallFont();
 	UFont* Medium = GEngine->GetMediumFont();
+	// The G1000's screens are 4:3. The PFD and map keep their square drawing in the middle, under a
+	// bar with the radios and over the softkey labels, and the MFD gets its engine strip on the left.
+	const bool bWide = Size.X > Size.Y * 1.2;
+	const double Bar = bWide ? Size.Y * 0.065 : 0.0;
+	const FLinearColor Cyan(0.3f, 0.85f, 1.0f), Edge(0.35f, 0.35f, 0.4f);
+	auto G1000Bars = [&](TArrayView<const TCHAR* const> Keys)
+	{
+		DrawRect(FLinearColor(0.015f, 0.015f, 0.02f), 0, 0, Size.X, Bar);
+		DrawLine(0, Bar, Size.X, Bar, Edge, 1.0f);
+		const double Ty = Bar * 0.3;
+		Text(TEXT("NAV1"), White, 8 * S, Ty, Small);
+		Text(TEXT("110.30"), Cyan, 60 * S, Ty, Small);
+		Text(TEXT("108.00"), White, 120 * S, Ty, Small);
+		Text(FString::Printf(TEXT("GS %3.0fKT"), Plane->FDM->AircraftState.GroundSpeedKts), Magenta, Size.X / 2, Ty, Small, true);
+		Text(TEXT("118.300"), Green, Size.X - 140 * S, Ty, Small);
+		Text(TEXT("121.800"), White, Size.X - 78 * S, Ty, Small);
+		Text(TEXT("COM1"), White, Size.X - 8 * S, Ty, Small, false, true);
+		DrawRect(FLinearColor(0.015f, 0.015f, 0.02f), 0, Size.Y - Bar, Size.X, Bar);
+		DrawLine(0, Size.Y - Bar, Size.X, Size.Y - Bar, Edge, 1.0f);
+		for (int32 K = 0; K < Keys.Num(); ++K)
+		{
+			const double X = Size.X * (K + 0.5) / Keys.Num();
+			if (K > 0)
+			{
+				DrawLine(Size.X * K / Keys.Num(), Size.Y - Bar, Size.X * K / Keys.Num(), Size.Y, Edge, 1.0f);
+			}
+			Text(Keys[K], White, X, Size.Y - Bar * 0.7, Small, true);
+		}
+	};
 	switch (Which)
 	{
 	case ECockpitDisplay::Pfd:
-		DrawPfd(Plane, FBox2D(FVector2D(107, 118) * S, FVector2D(447, 418) * S));
+	{
+		const double Dx = (Size.X - Size.Y) / 2;
+		DrawPfd(Plane, FBox2D(FVector2D(107 * S + Dx, 118 * S), FVector2D(447 * S + Dx, 418 * S)));
+		if (bWide)
+		{
+			static const TCHAR* const Keys[] = { TEXT(""), TEXT("INSET"), TEXT(""), TEXT("PFD"), TEXT("OBS"), TEXT("CDI"), TEXT("DME"), TEXT("XPDR"), TEXT("IDENT"), TEXT("TMR/REF"), TEXT("NRST"), TEXT("ALERTS") };
+			G1000Bars(Keys);
+		}
 		break;
+	}
 	case ECockpitDisplay::Nd:
 	{
-		const FBox2D Whole(FVector2D(0, 0), Size);
-		DrawMap(Plane, &Whole);
+		if (!bWide)
+		{
+			const FBox2D Whole(FVector2D(0, 0), Size);
+			DrawMap(Plane, &Whole);
+			break;
+		}
+		const double Strip = Size.X * 0.2;
+		const FBox2D MapBox(FVector2D(Strip, Bar), FVector2D(Size.X, Size.Y - Bar));
+		DrawMap(Plane, &MapBox);
+		DrawRect(FLinearColor(0.01f, 0.01f, 0.015f), 0, Bar, Strip, Size.Y - 2 * Bar);
+		DrawLine(Strip, Bar, Strip, Size.Y - Bar, Edge, 1.0f);
+		// The engine strip: rpm on a bar with its green arc and red line, then the values we have.
+		double Y = Bar + 12 * S;
+		Text(TEXT("ENGINE"), White, Strip / 2, Y, Small, true);
+		Y += 30 * S;
+		const UJSBSimMovementComponent* FDM = Plane->FDM;
+		const double Rpm = FDM->EngineStates.Num() ? FDM->EngineStates[0].EngineRPM : 0.0;
+		Text(TEXT("RPM"), White, Strip / 2, Y, Small, true);
+		Y += 22 * S;
+		const double Bx = 14 * S, Bw = Strip - 28 * S, Bh = 10 * S;
+		DrawRect(FLinearColor(1, 1, 1, 0.12f), Bx, Y, Bw, Bh);
+		DrawRect(Green * 0.6f, Bx + Bw * 2100.0 / 2800.0, Y + Bh, Bw * 600.0 / 2800.0, 3 * S);
+		DrawRect(FLinearColor(0.9f, 0.1f, 0.1f), Bx + Bw * 2700.0 / 2800.0, Y - 2 * S, 2 * S, Bh + 4 * S);
+		DrawRect(White, Bx + Bw * FMath::Clamp(Rpm / 2800.0, 0.0, 1.0) - S, Y - 3 * S, 3 * S, Bh + 6 * S);
+		Y += Bh + 10 * S;
+		Text(FString::Printf(TEXT("%.0f"), Rpm), White, Strip / 2, Y, Medium, true);
+		Y += 40 * S;
+		auto Row = [&](const TCHAR* Label, const FString& Value)
+		{
+			Text(Label, White, 10 * S, Y, Small);
+			Text(Value, Green, Strip - 10 * S, Y, Small, false, true);
+			Y += 24 * S;
+		};
+		double Fuel[2] = { 0, 0 };
+		for (int32 T = 0; T < FMath::Min(2, FDM->Tanks.Num()); ++T)
+		{
+			Fuel[T] = FDM->Tanks[T].ContentGallons;
+		}
+		Row(TEXT("FUEL L GAL"), FString::Printf(TEXT("%.0f"), Fuel[0]));
+		Row(TEXT("FUEL R GAL"), FString::Printf(TEXT("%.0f"), Fuel[1]));
+		Row(TEXT("THROTTLE"), FString::Printf(TEXT("%.0f%%"), Plane->GetThrottle() * 100.0));
+		Row(TEXT("FLAPS"), FString::Printf(TEXT("%.0f"), FDM->AircraftState.FlapPosition));
+		static const TCHAR* const Keys[] = { TEXT("ENGINE"), TEXT(""), TEXT("MAP"), TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT(""), TEXT("DCLTR"), TEXT("SHW CHRT"), TEXT("CHKLIST") };
+		G1000Bars(Keys);
 		break;
 	}
 	case ECockpitDisplay::Eicas:

@@ -233,7 +233,9 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	for (int32 K = 0; K < int32(ECockpitDisplay::Count); ++K)
 	{
 		const bool bMcp = ECockpitDisplay(K) == ECockpitDisplay::Mcp;
-		UTextureRenderTarget2D* Rt = UKismetRenderingLibrary::CreateRenderTarget2D(this, bMcp ? 1280 : 1024, bMcp ? 128 : 1024, RTF_RGBA8_SRGB, FLinearColor::Black);
+		// The G1000's screens are 4:3.
+		const bool bG1000 = Spec.bLight && (ECockpitDisplay(K) == ECockpitDisplay::Pfd || ECockpitDisplay(K) == ECockpitDisplay::Nd);
+		UTextureRenderTarget2D* Rt = UKismetRenderingLibrary::CreateRenderTarget2D(this, bMcp ? 1280 : 1024, bMcp ? 128 : bG1000 ? 768 : 1024, RTF_RGBA8_SRGB, FLinearColor::Black);
 		Screens.Add(Rt);
 		ScreenDecks[K].To(Shell, 2 + K);
 		if (Display)

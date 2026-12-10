@@ -63,8 +63,9 @@ The four cockpits used to share one generic panel. Each now has its own layout, 
 Known gaps in the cockpits:
 
 - Knobs are now round and the main controls are lettered, but most panels are still plain blocks
-  with rows of buttons, and the displays reuse our HUD drawing. The G1000 screens show a square
-  picture inside their wider glass.
+  with rows of buttons, and the displays reuse our HUD drawing. The G1000 screens are 4:3 with the
+  radio bar, softkey labels and the MFD's engine strip, but the attitude picture in the middle is
+  still our square PFD, and the radio frequencies are fixed.
 - Where the nose narrows faster than the real one, the glareshield gets clipped and the warning lights
   move inboard to stay inside it. The fuselage cross-section is an ellipse, and real flight deck
   sections are boxier, so this mostly affects the A320.
@@ -94,8 +95,8 @@ Known gaps in the cockpits:
 
 ## What to build next, in order
 
-Items 1 to 7 were built on 2026-12-10, along with the lettering and round knobs from item 8. Still
-to do are the G1000's own screen layout and the 777 eye position check.
+Items 1 to 7 were built on 2026-12-10, along with most of item 8 (lettering, round knobs and 4:3
+G1000 screens). The 777 eye position check still needs a photo from the seat.
 
 1. Give each stand a code letter from its size or OSM tags, and use it everywhere. It sets which
    aircraft can park there, how many jet bridges it gets (one for C, two for E and F) and where the

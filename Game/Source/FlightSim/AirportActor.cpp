@@ -73,6 +73,7 @@ namespace
 			T.Add('L', { F, E, D });
 			T.Add('C', { A, F, E, D });
 			T.Add('R', { A, F, E, B, G, FVector4(0.45, 0.5, 1, 0) });
+			T.Add('-', { FVector4(0.15, 0.5, 0.85, 0.5) });
 			return T;
 		}();
 		static const TArray<FVector4> None;
@@ -753,6 +754,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	bool bTowerMapped = false;
 	FVector2D TowerAt = FVector2D::ZeroVector;
 	TArray<FSignSpot> SignSpots;
+	// Runway holding positions, painted once the text helper exists: where the line crosses the
+	// taxiway, the taxiway's direction away from the runway, its half width and the runway's name.
+	struct FHoldPaint { FVector2D X, Back; double HW; FString Name; };
+	TArray<FHoldPaint> HoldPaints;
 	int32 LeadCount = 0;
 	struct FNamedWay { FString Ref; double HW; TArray<FVector2D> P; };
 	TArray<FNamedWay> NamedWays;
@@ -858,6 +863,12 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 						}
 						Spot.Panels.Add({ R.Ends[bEnd1Left ? 1 : 0].Ident + TEXT("-") + R.Ends[bEnd1Left ? 0 : 1].Ident, FSignPanel::Mandatory });
 						SignSpots.Add(MoveTemp(Spot));
+						FVector2D Back = (P[K + 1] - P[K]).GetSafeNormal();
+						if (FVector2D::DotProduct(Back, Away) < 0)
+						{
+							Back = -Back;
+						}
+						HoldPaints.Add({ X, Back, HW, SignSpots.Last().Panels.Last().Text });
 					}
 					const double Span = HW * 1.1;
 					// A red stop bar set in the taxiway 2 m short of the holding line, and a pair
@@ -1093,7 +1104,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// wheel stops (labelled with the type), the red equipment restraint line round the nose, a red
 	// and white hatched box where the bridge's wheels run, and the white head-of-stand road.
 	const FLinearColor StandRed(0.5f, 0.02f, 0.02f), RoadWhite(0.6f, 0.6f, 0.58f);
-	auto PaintText = [&](const FString& Text, const FVector2D& Centre, const FVector2D& Away, double Height, double Pen, const FLinearColor& Col)
+	auto PaintText = [&](const FString& Text, const FVector2D& Centre, const FVector2D& Away, double Height, double Pen, const FLinearColor& Col, double Dz = -0.04)
 	{
 		const FVector2D Across(Away.Y, -Away.X);
 		const double W = Height * 0.55, Gap = W * 0.45, Total = Text.Len() * W + (Text.Len() - 1) * Gap;
@@ -1104,7 +1115,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			{
 				const FVector2D A = Centre + Across * (X0 + S.X * W) + Away * ((S.Y - 0.5) * Height);
 				const FVector2D B = Centre + Across * (X0 + S.Z * W) + Away * ((S.W - 0.5) * Height);
-				Lines.Band(A - (B - A).GetSafeNormal() * Pen / 2, B + (B - A).GetSafeNormal() * Pen / 2, Pen / 2, -0.04, Col);
+				Lines.Band(A - (B - A).GetSafeNormal() * Pen / 2, B + (B - A).GetSafeNormal() * Pen / 2, Pen / 2, Dz, Col);
 			}
 		}
 	};
@@ -1117,6 +1128,24 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			Lines.Band(P[K], P[(K + 1) % 4], HalfLine, -0.04, Col);
 		}
 	};
+	// Before each runway holding position: the enhanced taxiway centreline (dashed yellow lines either
+	// side of it for the last 45 m) and the runway's name painted in white on red across the
+	// taxiway, up to 3 m tall.
+	for (const FHoldPaint& H : HoldPaints)
+	{
+		const FVector2D Side(-H.Back.Y, H.Back.X);
+		for (double D = 3.0; D < 47.0; D += 3.9)
+		{
+			for (const double O : { -0.45, 0.45 })
+			{
+				Lines.Band(H.X + H.Back * D + Side * O, H.X + H.Back * (D + 2.7) + Side * O, 0.075, -0.04, Yellow);
+			}
+		}
+		const double Letter = FMath::Min(3.0, (2.0 * H.HW - 2.4) / (H.Name.Len() * 0.8)), Wide = H.Name.Len() * Letter * 0.8 + 1.2;
+		const FVector2D At = H.X + H.Back * 9.0;
+		Lines.Band(At - H.Back * (Letter / 2 + 0.6), At + H.Back * (Letter / 2 + 0.6), Wide / 2, -0.038, StandRed);
+		PaintText(H.Name, At, -H.Back, Letter, 0.3, RoadWhite, -0.034);
+	}
 	for (int32 K = 0; K < StandInfo.Num(); ++K)
 	{
 		const FStandInfo& S = StandInfo[K];
@@ -1209,13 +1238,22 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			const double CL = FStand::CodeLengthM(S.Code), Half = S.Pitch > 0 ? S.Pitch / 2 : FStand::CodeSpanM(S.Code) / 2 + 6.0;
 			const FVector2D Candidates[] = { S.Nose + F * 6.0 + R * Half, S.Nose - F * (CL + 3.0) + R * Half, S.Nose - F * (CL + 48.0) };
 			const FVector2D* Pick = nullptr;
+			double MastH = 25.0;
 			for (const FVector2D& C : Candidates)
 			{
-				const bool bNearRunway = RunwayAxes.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& Ax) { return SegDist(C, Ax) < 150.0; });
-				if (!InStand(C, 1.0) && !NearAny(C, TaxiSegs, 24.0) && !NearAny(C, BridgeSegs, 7.0) && !bNearRunway
+				// Under the runways' transitional surface: rising 1 in 7 from the edge of the strip,
+				// 140 m from the centreline. A mast that would have to be shorter than 12 m isn't built.
+				double RunwayDist = TNumericLimits<double>::Max();
+				for (const TPair<FVector2D, FVector2D>& Ax : RunwayAxes)
+				{
+					RunwayDist = FMath::Min(RunwayDist, SegDist(C, Ax));
+				}
+				const double Allowed = FMath::Min(25.0, (RunwayDist - 140.0) / 7.0 - 1.0);
+				if (Allowed >= 12.0 && !InStand(C, 1.0) && !NearAny(C, TaxiSegs, 24.0) && !NearAny(C, BridgeSegs, 7.0)
 					&& !Masts.ContainsByPredicate([&](const FVector2D& Mast) { return FVector2D::Distance(Mast, C) < 50.0; }))
 				{
 					Pick = &C;
+					MastH = Allowed;
 					break;
 				}
 			}
@@ -1225,13 +1263,13 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			}
 			const FVector2D At = *Pick;
 			Masts.Add(At);
-			AddBox(Roofs, At, F, 0.7, 0.7, -1.0, 25.0, FLinearColor(0.25f, 0.25f, 0.25f));
-			AddBox(Roofs, At, R, 4.0, 1.2, 25.0, 26.0, FLinearColor(0.2f, 0.2f, 0.2f));
-			Light(White, World(At, 24.8), 0.5);
+			AddBox(Roofs, At, F, 0.7, 0.7, -1.0, MastH, FLinearColor(0.25f, 0.25f, 0.25f));
+			AddBox(Roofs, At, R, 4.0, 1.2, MastH, MastH + 1.0, FLinearColor(0.2f, 0.2f, 0.2f));
+			Light(White, World(At, MastH - 0.2), 0.5);
 			USpotLightComponent* Fl = NewObject<USpotLightComponent>(this);
 			Fl->SetupAttachment(Mesh);
 			Fl->RegisterComponent();
-			Fl->SetRelativeLocation(World(At, 24.5));
+			Fl->SetRelativeLocation(World(At, MastH - 0.5));
 			Fl->SetWorldRotation((-Up).Rotation());
 			Fl->SetIntensityUnits(ELightUnits::Lumens);
 			Fl->SetIntensity(0.0f);

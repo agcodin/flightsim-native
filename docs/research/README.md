@@ -86,12 +86,15 @@ Known gaps in the cockpits:
   trucks on the right side.
 - The player's stand and the AI stands run a turnaround. The bridge docks and retracts, vehicles drive
   in and out, and a tug pushes back.
-- Runways have stop bars and guard lights at every holding position, PAPIs, approach lights by
+- Runways have stop bars, guard lights, enhanced centrelines and painted holding signs at every
+  holding position, PAPIs, approach lights by
   runway size (ALSF-2, MALSR or strobes), distance remaining signs, windsocks and a beacon.
   Taxiway lights inside a runway strip alternate green and yellow.
 - Runways 1,800 m or longer get localizer arrays and glideslope masts, with ILS critical area
   holding positions where taxiways enter their critical areas.
 - Trees and buildings from the city scenery are kept off runway strips, taxiways and aprons.
+- Floodlight masts stay under the runways' 1:7 transitional surface, so masts near a runway are
+  shorter (none under 12 m is built).
 
 ## What to build next, in order
 

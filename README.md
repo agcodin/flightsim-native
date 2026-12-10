@@ -488,7 +488,9 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   runways) from any runway they cross. Each hold-short line has a red stop bar of in-pavement lights
   just before it and a pair of raised amber runway guard lights either side of the taxiway, which
   flash in turn about 50 times a minute. The stop bars switch off with the take-off clearance (see
-  air traffic control) and throw a red glow on the pavement at night. Aprons are triangulated as concrete. Everything sits on one
+  air traffic control) and throw a red glow on the pavement at night. For the last 45 m before each
+  one the centreline has dashed yellow lines either side (the enhanced centreline), and the runway's
+  name is painted across the taxiway in white on red, 9 m before the line. Aprons are triangulated as concrete. Everything sits on one
   surface height per airport, blended from the runways' profiles, a few centimetres below the
   runways so they stay on top. The terrain server flattens the ground under these too, from level
   12 tiles up, so only airports near the camera cost a query. The start waits up to 100 s for the
@@ -575,7 +577,9 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
 | --- | --- |
 | ![](docs/screens/ksfo_distance_sign.png) | ![](docs/screens/ksfo_glideslope_windsock.png) |
 
-![An ILS critical area holding position near the 28L glideslope](docs/screens/ksfo_ils_hold.png)
+| An ILS critical area holding position near the 28L glideslope | The painted holding sign and enhanced centreline before 28L, from above |
+| --- | --- |
+| ![](docs/screens/ksfo_ils_hold.png) | ![](docs/screens/ksfo_hold_paint.png) |
 
 ![Short of SFO's 28L at 21:00](docs/screens/ksfo_28L_night_lights.png)
 
@@ -589,7 +593,9 @@ At night the airport is lit as well as dotted with lights.
 - **Apron floodlights.** A 25 m mast with a lamp head stands at every second gate stand (up to 80
   an airport). It goes at the head of the stand on the line between it and the next, else at the
   tail corner, else behind the tail past the taxilane. A spot is refused if it is inside any stand's
-  box, within 24 m of a taxiway, 7 m of a jet bridge, 150 m of a runway or 50 m of another mast.
+  box, within 24 m of a taxiway, 7 m of a jet bridge or 50 m of another mast. Near a runway the mast
+  is cut down to stay under the 1:7 transitional surface that rises from 140 m off the centreline,
+  and a spot that would need a mast under 12 m is refused.
   Each has a real spotlight, warm white and shadowless, that lights a pool of apron about 90 m
   across.
 - **Glow on the ground.** Every runway edge, centreline, approach and taxiway light has a soft

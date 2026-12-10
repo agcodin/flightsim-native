@@ -160,6 +160,15 @@ struct FFace
 	}
 };
 
+/** Panel lettering: white text on a face, Height metres tall, centred on At. */
+struct FCockpitLabel
+{
+	FVector At, Normal, Up;
+	FString Text;
+	double Height;
+	FColor Colour;
+};
+
 /** What a layout builds into: the static decks, the screens, and the moving parts by pivot. */
 struct FCockpitKit
 {
@@ -170,6 +179,8 @@ struct FCockpitKit
 	TFunction<FDeck*(int32 Part, const FVector& Pivot)> Pivot;
 	/** The fuselage's inside at station X: half width, ceiling and floor of the lining. */
 	TFunction<void(double X, double& HalfW, double& Top, double& Bottom)> Section;
+	/** The panel lettering, made into text by the cockpit component. */
+	TArray<FCockpitLabel>* Labels = nullptr;
 	/** A point given from the captain's eye: x forward, y right, z up, metres. */
 	FVector E(double X, double Y, double Z) const { return FVector(Spec.Eye.X - X, Spec.Eye.Y + Y, Spec.Eye.Z + Z); }
 	/** A display: its case on Body and its picture on the screen deck for Which. */
@@ -191,10 +202,42 @@ struct FCockpitKit
 	{
 		F.Rect(Lit, U - W / 2, V - H / 2, U + W / 2, V + H / 2, Out, Col);
 	}
-	/** A round knob (a short square post, which reads as round at a glance) Out off the face. */
-	void Dial(const FFace& F, double U, double V, double R, const FLinearColor& Col = FLinearColor(0.045f, 0.045f, 0.05f)) const
+	/** Lettering on the face at (U, V), Out off it, Height metres tall. */
+	void Label(const FFace& F, double U, double V, const TCHAR* Text, double Height = 0.008, double Out = 0.001, const FColor& Col = FColor(230, 230, 220)) const
 	{
-		F.Block(Body, U - R, V - R, U + R, V + R, R * 1.2, Col);
+		if (Labels)
+		{
+			Labels->Add({ F.P(U, V, Out), F.Normal, F.Up, Text, Height, Col });
+		}
+	}
+	/**
+	 * A round knob Out off the face: a fluted cap of radius R on a wider skirt, with a white
+	 * index line on its top unless bIndex is false (for a round instrument case). Twelve sides, so
+	 * it reads as round from the seat.
+	 */
+	void Dial(const FFace& F, double U, double V, double R, const FLinearColor& Col = FLinearColor(0.045f, 0.045f, 0.05f), bool bIndex = true) const
+	{
+		constexpr int32 Sides = 12;
+		auto Ring = [&](double Radius, double Z0, double Z1, const FLinearColor& C)
+		{
+			for (int32 K = 0; K < Sides; ++K)
+			{
+				const double A0 = 2 * PI * K / Sides, A1 = 2 * PI * (K + 1) / Sides, Am = (A0 + A1) / 2;
+				const FVector P0 = F.P(U + Radius * FMath::Cos(A0), V + Radius * FMath::Sin(A0)), P1 = F.P(U + Radius * FMath::Cos(A1), V + Radius * FMath::Sin(A1));
+				const FVector Side = F.Right * FMath::Cos(Am) + F.Up * FMath::Sin(Am);
+				// Every other facet a little darker, for the knurling.
+				Body.Quad(P0 + F.Normal * Z0, P1 + F.Normal * Z0, P1 + F.Normal * Z1, P0 + F.Normal * Z1, Side, K % 2 ? C : C * 0.7f);
+				Body.Tri(F.P(U, V, Z1), P0 + F.Normal * Z1, P1 + F.Normal * Z1, F.Normal, F.Normal, F.Normal, C * 1.15f);
+			}
+		};
+		Ring(R * 1.25, 0.0, R * 0.3, Col * 0.8f);
+		Ring(R, R * 0.3, R * 1.2, Col);
+		if (!bIndex)
+		{
+			return;
+		}
+		const double W = FMath::Max(R * 0.12, 0.0008);
+		F.Rect(Lit, U - W, V + R * 0.25, U + W, V + R * 0.9, R * 1.2 + 0.0005, FLinearColor(0.75f, 0.75f, 0.7f));
 	}
 };
 }

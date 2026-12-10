@@ -106,6 +106,9 @@ void Efis(const FCockpitKit& K, const FFace& G, double U, double W, double H, co
 	const FFace Front { G.P(0, 0, 0.03), G.Right, G.Up, G.Normal };
 	K.Dial(Front, U - W / 4, 0.008, 0.012, Bezel);
 	K.Dial(Front, U + W / 4, 0.008, 0.012, Bezel);
+	const bool bAirbus = K.Spec.Layout == ECockpitLayout::A320;
+	K.Label(Front, U - W / 4, 0.008 + 0.019, bAirbus ? TEXT("BARO") : TEXT("MINS"), 0.0045);
+	K.Label(Front, U + W / 4, 0.008 + 0.019, bAirbus ? TEXT("ND MODE") : TEXT("BARO"), 0.0045);
 	K.Body.Buttons(K.Lit, Front.P(U - W / 2 + 0.005, -H / 2 + 0.002), G.Right, G.Up, G.Normal, int32(W / 0.022), 1, 0.022, int32(U * 100) + 80);
 }
 
@@ -114,6 +117,8 @@ void Warnings(const FCockpitKit& K, const FFace& G, double U, double S)
 {
 	K.Light(G, U, S * 0.6, S, S * 0.9, 0.004, Red);
 	K.Light(G, U, -S * 0.6, S, S * 0.9, 0.004, Amber);
+	K.Label(G, U, S * 0.6, TEXT("WARN"), S * 0.22, 0.0045, FColor(20, 20, 20));
+	K.Label(G, U, -S * 0.6, TEXT("CAUT"), S * 0.22, 0.0045, FColor(20, 20, 20));
 }
 
 /** A lever on the pedestal: a stem from Pivot up Height with a knob, as part P. */
@@ -279,6 +284,7 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 	{
 		Isfd(-0.185, 0.02);
 		K.Dial(Face, -0.185, -0.13, 0.02);   // autobrake
+		K.Label(Face, -0.185, -0.162, TEXT("AUTOBRAKE"), 0.007);
 		GearU = 0.185;
 		GearV = -0.06;
 	}
@@ -294,8 +300,14 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 		K.Dial(Face, 0.31, -0.06, 0.03, Bezel);   // flap position
 		K.Dial(Face, 0.31, -0.16, 0.02);          // autobrake
 		K.Dial(Face, 0.41, -0.06, 0.025, Bezel);  // brake pressure
+		K.Label(Face, 0.31, -0.102, TEXT("FLAPS"), 0.007);
+		K.Label(Face, 0.31, -0.192, TEXT("AUTO BRAKE"), 0.007);
+		K.Label(Face, 0.41, -0.098, TEXT("BRAKE PRESS"), 0.006);
 	}
 	Face.Rect(K.Body, GearU - 0.015, GearV - 0.08, GearU + 0.015, GearV + 0.08, 0.001, Bezel);
+	K.Label(Face, GearU, GearV + 0.092, TEXT("LANDING GEAR"), 0.007);
+	K.Label(Face, GearU + 0.03, GearV + 0.065, TEXT("UP"), 0.007);
+	K.Label(Face, GearU + 0.03, GearV - 0.065, TEXT("DN"), 0.007);
 	{
 		const FVector At = Face.P(GearU, GearV, 0.0);
 		FDeck* G = K.Pivot(UCockpitComponent::Gear, At);
@@ -320,6 +332,8 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 		// Fire warning and master caution side by side, the six-pack annunciator under them on the 737.
 		K.Light(Gc, S * WarnU - 0.022, 0.018, 0.035, 0.03, 0.004, Red);
 		K.Light(Gc, S * WarnU + 0.022, 0.018, 0.035, 0.03, 0.004, Amber);
+		K.Label(Gc, S * WarnU - 0.022, 0.018, TEXT("FIRE"), 0.007, 0.0045, FColor(20, 20, 20));
+		K.Label(Gc, S * WarnU + 0.022, 0.018, TEXT("CAUTION"), 0.0045, 0.0045, FColor(20, 20, 20));
 		if (!b777)
 		{
 			K.Light(Gc, S * WarnU, -0.02, 0.08, 0.03, 0.004, Amber * 0.25f);
@@ -375,6 +389,8 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 			K.Body.Box(E(0.29, C + S * 0.04 - 0.006, -0.70), E(0.25, C + S * 0.04 + 0.006, -0.64), Knob * 0.3f);   // start levers
 		}
 		K.Body.Box(E(0.31, C - 0.15 - 0.02, -0.70), E(0.29, C - 0.15 + 0.02, -0.66), Red * 0.4f);            // parking brake
+		K.Label(FFace::Flat(E(0.27, C - 0.15, -0.699)), 0, 0, TEXT("PARK BRAKE"), 0.008);
+		K.Label(FFace::Flat(E(0.27, C, -0.699)), 0, 0, TEXT("START"), 0.008);
 		Stand(K, E, 0.235, 0.157, 0.265, -0.73, -0.73, Floor, Grey * 0.8f);
 		PanelGrid(K, StandTop(E, 0.235, 0.157, -0.73, -0.73), -0.13, -0.037, 0.13, 0.037, 3, 1, Grey, 611);
 		Stand(K, E, 0.157, -0.333, 0.455, -0.73, -0.695, Floor, Grey * 0.8f);
@@ -395,10 +411,17 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 			// Fuel control switches behind the thrust levers.
 			K.Body.Box(E(0.26, C + S * 0.05 - 0.008, StandZ), E(0.24, C + S * 0.05 + 0.008, StandZ + 0.05), Red * 0.5f);
 		}
+		K.Label(FFace::Flat(E(LeverX - 0.11, C + S * (b777 ? 0.05 : 0.04), StandZ + 0.002)), 0, 0, S < 0 ? TEXT("1") : TEXT("2"), 0.012);
 	}
 	const double SideU = b777 ? 0.20 : 0.15;
 	Lever(K, UCockpitComponent::Speedbrake, E(b777 ? 0.45 : 0.45, C - SideU, StandZ), 0.15, FVector(0.015, 0.025, 0.02), Knob * 0.3f);
 	Lever(K, UCockpitComponent::Flaps, E(LeverX, C + SideU, StandZ), 0.11, FVector(0.03, 0.04, 0.025), Knob);
+	K.Label(FFace::Flat(E(LeverX - 0.08, C + SideU, StandZ + 0.002)), 0, 0, TEXT("FLAPS"), 0.01);
+	K.Label(FFace::Flat(E(0.37, C - SideU, StandZ + 0.002)), 0, 0, TEXT("SPEED BRAKE"), 0.008);
+	if (b777)
+	{
+		K.Label(FFace::Flat(E(0.22, C, StandZ + 0.002)), 0, 0, TEXT("FUEL CONTROL"), 0.008);
+	}
 
 	// Columns, yokes, pedals, tillers and seats for both pilots.
 	for (const double S : { 0.0, 1.0 })
@@ -455,6 +478,9 @@ void BuildAirbusDeck(const FCockpitKit& K)
 		K.Light(Face, -0.215 + 0.02 * L, -0.02, 0.015, 0.012, 0.002, Green);
 	}
 	Face.Rect(K.Body, -0.205, -0.21, -0.175, -0.07, 0.001, Bezel);
+	K.Label(Face, -0.19, -0.05, TEXT("L/G"), 0.009);
+	K.Label(Face, -0.13, -0.105, TEXT("AUTO/BRK"), 0.007);
+	const TCHAR* const Brakes[] = { TEXT("LO"), TEXT("MED"), TEXT("MAX") };
 	{
 		const FVector At = Face.P(-0.19, -0.13, 0.0);
 		FDeck* G = K.Pivot(UCockpitComponent::Gear, At);
@@ -465,6 +491,7 @@ void BuildAirbusDeck(const FCockpitKit& K)
 	{
 		Face.Block(K.Body, -0.145, -0.215 + 0.035 * B, -0.115, -0.185 + 0.035 * B, 0.012, Bezel);
 		K.Light(Face, -0.13, -0.2 + 0.035 * B, 0.022, 0.008, 0.013, Green * 0.6f);
+		K.Label(Face, -0.13, -0.207 + 0.035 * B, Brakes[B], 0.0055, 0.0125);
 	}
 	K.Dial(Face, -0.20, -0.32, 0.03, Bezel);
 	K.Dial(Face, 0.19, -0.13, 0.03, Bezel);
@@ -521,6 +548,15 @@ void BuildAirbusDeck(const FCockpitKit& K)
 	}
 	K.Dial(StandTop(E, -0.06, -0.18, -0.60, -0.60), 0, 0, 0.015, Bezel);                       // engine mode selector
 	K.Dial(StandTop(E, -0.24, -0.36, -0.60, -0.60), -0.10, 0, 0.025, Knob * 0.6f);             // parking brake
+	{
+		const FFace Eng = StandTop(E, -0.06, -0.18, -0.60, -0.60), Park = StandTop(E, -0.24, -0.36, -0.60, -0.60);
+		K.Label(Eng, -0.06, 0.03, TEXT("ENG 1"), 0.007, 0.002);
+		K.Label(Eng, 0.06, 0.03, TEXT("ENG 2"), 0.007, 0.002);
+		K.Label(Eng, 0, -0.03, TEXT("MODE"), 0.006, 0.002);
+		K.Label(Park, -0.10, 0.045, TEXT("PARK BRK"), 0.008, 0.002);
+		K.Label(FFace::Flat(E(-0.06, C + 0.11, -0.598)), 0, 0, TEXT("FLAPS"), 0.009);
+		K.Label(FFace::Flat(E(-0.02, C - 0.11, -0.598)), 0, 0, TEXT("SPEED BRAKE"), 0.007);
+	}
 	Lever(K, UCockpitComponent::Speedbrake, E(0.05, C - 0.11, -0.60), 0.18, FVector(0.02, 0.03, 0.02), Knob * 0.3f);
 	Lever(K, UCockpitComponent::Flaps, E(0.0, C + 0.11, -0.60), 0.15, FVector(0.03, 0.04, 0.025), Knob);
 
@@ -564,6 +600,8 @@ void BuildG1000Deck(const FCockpitKit& K)
 		K.Body.Buttons(K.Lit, Glass.P(U - 0.135, 0.035), F.Right, F.Up, F.Normal, 12, 1, 0.0225, int32(U * 100) + 900);   // softkeys
 		K.Dial(Glass, U - 0.135, 0.19, 0.01, Bezel * 3.0f);
 		K.Dial(Glass, U + 0.135, 0.19, 0.01, Bezel * 3.0f);
+		K.Label(Glass, U - 0.135, 0.17, TEXT("NAV"), 0.005);
+		K.Label(Glass, U + 0.135, 0.17, TEXT("COM"), 0.005);
 	}
 	F.Block(K.Body, -0.109, 0.027, -0.051, 0.223, 0.012, Bezel);   // GMA 1347 audio panel
 	K.Body.Buttons(K.Lit, F.P(-0.105, 0.04, 0.012), F.Right, F.Up, F.Normal, 2, 8, 0.024, 901);
@@ -578,6 +616,10 @@ void BuildG1000Deck(const FCockpitKit& K)
 	{
 		K.Dial(F, -0.49 + 0.016 * N, -0.11, 0.006, Bezel);
 	}
+	K.Label(F, -0.47, 0.08, TEXT("STBY BATT"), 0.006);
+	K.Label(F, -0.472, 0.025, TEXT("MASTER"), 0.005);
+	K.Label(F, -0.472, -0.025, TEXT("AVIONICS"), 0.0045);
+	K.Label(F, -0.466, -0.125, TEXT("DIMMING"), 0.005);
 	// The switch row under the PFD.
 	for (int32 N = 0; N < 9; ++N)
 	{
@@ -587,8 +629,12 @@ void BuildG1000Deck(const FCockpitKit& K)
 	for (int32 N = 0; N < 3; ++N)
 	{
 		const double U = -0.15 + 0.09 * N;
-		K.Dial(F, U, -0.055, 0.04, Bezel);
-		K.Light(F, U, -0.055, 0.06, N == 1 ? 0.03 : 0.06, 0.049, N == 1 ? Cyan * 0.5f : White * 0.2f);
+		K.Dial(F, U, -0.055, 0.04, Bezel, false);
+		K.Light(F, U, N == 1 ? -0.0425 : -0.055, 0.05, N == 1 ? 0.025 : 0.05, 0.049, N == 1 ? Cyan * 0.5f : White * 0.2f);
+		if (N == 1)
+		{
+			K.Light(F, U, -0.0675, 0.05, 0.025, 0.049, Tan * 3.0f);
+		}
 	}
 	F.Block(K.Body, -0.14, -0.135, 0.02, -0.095, 0.01, Bezel);
 	K.Light(F, -0.08, -0.115, 0.07, 0.015, 0.011, Green * 0.5f);
@@ -606,6 +652,11 @@ void BuildG1000Deck(const FCockpitKit& K)
 	F.Block(K.Body, 0.34, 0.18, 0.38, 0.21, 0.006, Bezel);
 	K.Dial(F, 0.26, -0.205, 0.015, Knob * 0.5f);
 	K.Dial(F, 0.32, -0.205, 0.015, Knob * 0.5f);
+	K.Label(F, 0.26, -0.178, TEXT("CABIN HT"), 0.006);
+	K.Label(F, 0.32, -0.178, TEXT("CABIN AIR"), 0.006);
+	K.Label(F, -0.09, -0.222, TEXT("THROTTLE"), 0.007);
+	K.Label(F, 0.01, -0.222, TEXT("MIXTURE"), 0.007);
+	K.Label(F, 0.14, -0.06, TEXT("FLAPS"), 0.008);
 	// Throttle (black, slides in with power), mixture (red), flap switch with its scale.
 	{
 		const FVector At = F.P(-0.09, -0.185, 0.0);
@@ -620,6 +671,8 @@ void BuildG1000Deck(const FCockpitKit& K)
 	for (int32 N = 0; N < 4; ++N)
 	{
 		K.Light(F, 0.115, -0.08 - 0.045 * N, 0.012, 0.003, 0.002, White * 0.5f);
+		const TCHAR* const Marks[] = { TEXT("UP"), TEXT("10"), TEXT("20"), TEXT("FULL") };
+		K.Label(F, 0.093, -0.08 - 0.045 * N, Marks[N], 0.006);
 	}
 	{
 		const FVector At = F.P(0.14, -0.135, 0.0);
@@ -643,6 +696,8 @@ void BuildG1000Deck(const FCockpitKit& K)
 	TrimWheel(K, E(0.55, C - 0.12, -0.80), 0.18, 0.025);
 	K.Body.Box(E(0.50, C - 0.06, Floor), E(0.40, C + 0.06, Floor + 0.02), Bezel);
 	K.Body.Box(E(0.47, C - 0.012, Floor + 0.02), E(0.43, C + 0.012, Floor + 0.06), Red * 0.5f);
+	K.Label(FFace::Flat(E(0.49, C, Floor + 0.021)), 0, 0, TEXT("BOTH"), 0.012);
+	K.Label(FFace::Flat(E(0.415, C, Floor + 0.021)), 0, 0, TEXT("FUEL"), 0.01);
 
 	// Yokes: a shaft from the panel (sliding in and out) and the ram's-horn wheel on its end.
 	for (const double S : { 0.0, 1.0 })

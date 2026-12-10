@@ -71,6 +71,7 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> ScreenMaterials;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Structure;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Legends;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> LabelMaterial;
 	/** Where each part's pivot sits, relative to this component. */
 	TArray<FVector> PartPivot;
 	int32 NextScreen = 0;

@@ -671,11 +671,18 @@ seats, yokes or side sticks, pedals and tillers where the real one has them. The
 its own instruments into, the PFD every frame and the others in turn, so the HUD's flat PFD and
 engine gauges hide in this view. Yokes, rudder pedals, thrust levers, flap and speedbrake levers and
 the gear handle follow the controls. The right mouse button looks round and the wheel zooms from 35
-to 100 degrees. At night the switch legends light and a dim flood light comes on.
+to 100 degrees. Knobs are round, with a knurled cap on a wider skirt and a white index line. The
+main controls carry white lettering (text components on the panel faces), such as LANDING GEAR,
+FLAPS, AUTO BRAKE, MINS and BARO on the EFIS panels, FIRE and CAUTION on the Boeing warning lights,
+WARN and CAUT on the Airbus ones, ENG 1 and ENG 2 on the A320's engine masters, and the Cessna's
+MASTER, AVIONICS, THROTTLE, MIXTURE and flap detents. At night the switch legends and the lettering
+light and a dim flood light comes on.
 `-Cockpit` starts in it, `-CockpitLook=` and `-CockpitPitch=` aim it and `-CockpitFov=` zooms it, and
 `-ScreenBrightness=` sets the screens' daytime brightness (250 by default).
 
 ![The 777 flight deck on runway 28L at SFO](docs/screens/cockpit_777.png)
+
+![The 777's centre panel and pedestal, with round knobs and lettering](docs/screens/cockpit_777_lettering.png)
 
 ## Other aircraft
 

@@ -1,4 +1,5 @@
 #include "Cockpit.h"
+#include "Components/TextRenderComponent.h"
 
 #include "AircraftPawn.h"
 #include "FlightSimHUD.h"
@@ -178,7 +179,8 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	TArray<FDeck> PartDecks;
 	PartDecks.SetNum(NumParts);
 	auto Pivot = [&](EPart P, const FVector& At) { PartPivot[P] = At; PartDecks[P].Origin = At; return &PartDecks[P]; };
-	const FCockpitKit Kit { Spec, Body, Lit, ScreenDecks, [&](int32 P, const FVector& At) { return Pivot(EPart(P), At); }, Section };
+	TArray<FCockpitLabel> LabelList;
+	const FCockpitKit Kit { Spec, Body, Lit, ScreenDecks, [&](int32 P, const FVector& At) { return Pivot(EPart(P), At); }, Section, &LabelList };
 	switch (Spec.Layout)
 	{
 	case ECockpitLayout::B777: BuildBoeingDeck(Kit, true); break;
@@ -203,6 +205,30 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		Shell->SetMaterial(0, Structure);
 		Shell->SetMaterial(1, Legends);
 	}
+	// The panel lettering, lit from inside at night like the legends.
+	UMaterialInterface* TextMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_SignText.M_SignText"));
+	if (TextMat && !LabelList.IsEmpty())
+	{
+		LabelMaterial = UMaterialInstanceDynamic::Create(TextMat, this);
+	}
+	for (const FCockpitLabel& L : LabelList)
+	{
+		UTextRenderComponent* T = NewObject<UTextRenderComponent>(this);
+		T->SetupAttachment(Shell);
+		T->SetRelativeLocationAndRotation(ToUe(L.At), FRotationMatrix::MakeFromXZ(NormalToUe(L.Normal), NormalToUe(L.Up)).Rotator());
+		T->SetHorizontalAlignment(EHTA_Center);
+		T->SetVerticalAlignment(EVRTA_TextCenter);
+		T->SetWorldSize(float(L.Height * 100.0));
+		T->SetTextRenderColor(L.Colour);
+		if (LabelMaterial)
+		{
+			T->SetTextMaterial(LabelMaterial);
+		}
+		T->SetText(FText::FromString(L.Text));
+		T->SetCastShadow(false);
+		T->RegisterComponent();
+	}
+
 	// A render target per kind of screen (both pilots' PFDs show the same one, as do the NDs).
 	for (int32 K = 0; K < int32(ECockpitDisplay::Count); ++K)
 	{
@@ -292,6 +318,10 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	if (Legends)
 	{
 		Legends->SetScalarParameterValue(TEXT("Glow"), float(0.1 + 1.2 * Night));
+		if (LabelMaterial)
+		{
+			LabelMaterial->SetScalarParameterValue(TEXT("Glow"), float(0.15 + 0.8 * Night));
+		}
 	}
 	if (Structure)
 	{

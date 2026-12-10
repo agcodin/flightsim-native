@@ -250,11 +250,11 @@ void AFlightSimGameMode::ShowPanels()
 		PC->SetShowMouseCursor(true);
 		PC->SetInputMode(FInputModeGameAndUI().SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock).SetHideCursorDuringCapture(true));
 	}
-	// -Panel=Nav (ATC, Nav, Autopilot, Aircraft, Location, Map, Options) opens one, for screenshots.
+	// -Panel=Nav (ATC, Nav, Autopilot, Aircraft, Location, Map, Controls, Options) opens one, for screenshots.
 	FString Open;
 	if (FParse::Value(FCommandLine::Get(), TEXT("Panel="), Open))
 	{
-		static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Options") };
+		static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
 		for (int32 K = 0; K < UE_ARRAY_COUNT(Names); ++K)
 		{
 			if (Open.Equals(Names[K], ESearchCase::IgnoreCase))

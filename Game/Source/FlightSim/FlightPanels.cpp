@@ -3,6 +3,7 @@
 #include "AircraftPawn.h"
 #include "FlightSimHUD.h"
 #include "GeoData.h"
+#include "FlightJoystick.h"
 #include "JSBSimMovementComponent.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
@@ -80,9 +81,9 @@ namespace
 		return R;
 	}
 
-	TSharedRef<SWidget> Panel(const FText& Title, TSharedRef<SVerticalBox> Body)
+	TSharedRef<SWidget> Panel(const FText& Title, TSharedRef<SVerticalBox> Body, float Width = 390.0f)
 	{
-		return SNew(SBox).WidthOverride(390.0f)
+		return SNew(SBox).WidthOverride(Width)
 			[
 				SNew(SBorder)
 				.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
@@ -135,7 +136,7 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 	RouteEdit = Now.Route;
 	CruiseEdit = Now.Cruise;
 
-	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Options") };
+	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
 	TSharedRef<SVerticalBox> Bar = SNew(SVerticalBox);
 	for (int32 K = 0; K < int32(EPanel::Count); ++K)
 	{
@@ -173,6 +174,7 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 			+ SWidgetSwitcher::Slot()[MakeAircraft()]
 			+ SWidgetSwitcher::Slot()[MakeLocation()]
 			+ SWidgetSwitcher::Slot()[MakeMap()]
+			+ SWidgetSwitcher::Slot()[MakeControls()]
 			+ SWidgetSwitcher::Slot()[MakeOptions()]
 		]
 	];
@@ -415,6 +417,70 @@ TSharedRef<SWidget> SFlightPanels::MakeMap()
 	Add(B, Label(TAttribute<FText>::CreateLambda([this] { const AAircraftPawn* P = Plane(); return P ? Txt(P->GetTaxiText()) : FText::GetEmpty(); }), 11, FLinearColor(0.4f, 1.0f, 0.5f)));
 	Add(B, Label(LOCTEXT("MapHelp", "The map turns with the aircraft. Runways are white, taxiways yellow with their names, the route magenta, navaids blue and other aircraft cyan."), 10, Dim));
 	return Panel(LOCTEXT("MapTitle", "Map"), B);
+}
+
+TSharedRef<SWidget> SFlightPanels::MakeControls()
+{
+	TSharedRef<SVerticalBox> B = SNew(SVerticalBox);
+	Add(B, Label(TAttribute<FText>::CreateLambda([]
+	{
+		const TArray<FJoyDevice> Devices = FFlightJoystick::Get().Devices();
+		if (Devices.IsEmpty())
+		{
+			return Txt(TEXT("No joystick, throttle or pedals connected. Plug one in and it is bound the usual way, or bind each control below."));
+		}
+		TArray<FString> Names;
+		for (const FJoyDevice& D : Devices)
+		{
+			Names.Add(D.Name);
+		}
+		return Txt(TEXT("Connected: ") + FString::Join(Names, TEXT(", ")));
+	}), 10, Dim), 8);
+	for (int32 K = 0; K < int32(EJoyFn::Count); ++K)
+	{
+		const EJoyFn Fn = EJoyFn(K);
+		auto Binding = [Fn]() -> FJoyAxisBinding& { return FFlightJoystick::Get().Axis(Fn); };
+		Add(B, Row({
+			SNew(SBox).WidthOverride(82.0f)[ Label(Txt(FFlightJoystick::FnName(Fn)), 11, Ink) ],
+			SNew(SBox).WidthOverride(380.0f)[ Label(TAttribute<FText>::CreateLambda([Fn, Binding]
+			{
+				FFlightJoystick& J = FFlightJoystick::Get();
+				if (J.IsLearning(Fn))
+				{
+					return Txt(TEXT("Move it all the way..."));
+				}
+				const FJoyAxisBinding& Bd = Binding();
+				float V = 0;
+				return !Bd.IsBound() ? Txt(TEXT("not bound"))
+					: J.Value(Fn, V) ? Txt(FString::Printf(TEXT("%s %s   %+.2f"), *Bd.Device, FFlightJoystick::AxisName(Bd.Axis), V))
+					: Txt(FString::Printf(TEXT("%s %s (not connected)"), *Bd.Device, FFlightJoystick::AxisName(Bd.Axis)));
+			}), 10, Accent) ] }), 1);
+		Add(B, Row({
+			Btn(LOCTEXT("Bind", "Bind"), [Fn] { FFlightJoystick::Get().Learn(Fn); }, 64.0f),
+			Btn(TAttribute<FText>::CreateLambda([Binding] { return Txt(Binding().bInvert ? TEXT("Inverted") : TEXT("Normal")); }),
+				[Binding] { Binding().bInvert = !Binding().bInvert; FFlightJoystick::Get().Save(); }, 96.0f),
+			Btn(TAttribute<FText>::CreateLambda([Binding] { return Txt(FString::Printf(TEXT("Dead %d%%"), FMath::RoundToInt32(Binding().Deadzone * 100.0f))); }),
+				[Binding] { FJoyAxisBinding& Bd = Binding(); Bd.Deadzone = Bd.Deadzone >= 0.195f ? 0.0f : Bd.Deadzone + 0.05f; FFlightJoystick::Get().Save(); }, 96.0f),
+			Btn(TAttribute<FText>::CreateLambda([Binding] { return Txt(FString::Printf(TEXT("Curve %.1f"), Binding().Curve)); }),
+				[Binding] { FJoyAxisBinding& Bd = Binding(); Bd.Curve = Bd.Curve >= 2.95f ? 1.0f : Bd.Curve + 0.5f; FFlightJoystick::Get().Save(); }, 100.0f),
+			Btn(LOCTEXT("Clear", "Clear"), [Binding] { Binding() = FJoyAxisBinding(); FFlightJoystick::Get().Save(); }, 70.0f) }), 8);
+	}
+	for (int32 K = 0; K < int32(EJoyButtonFn::Count); ++K)
+	{
+		const EJoyButtonFn Fn = EJoyButtonFn(K);
+		Add(B, Row({
+			SNew(SBox).WidthOverride(100.0f)[ Label(Txt(FFlightJoystick::ButtonFnName(Fn)), 11, Ink) ],
+			SNew(SBox).WidthOverride(240.0f)[ Label(TAttribute<FText>::CreateLambda([Fn]
+			{
+				FFlightJoystick& J = FFlightJoystick::Get();
+				const FJoyButtonBinding& Bd = J.Button(Fn);
+				return J.IsLearning(Fn) ? Txt(TEXT("Press it...")) : Bd.IsBound() ? Txt(FString::Printf(TEXT("%s button %d"), *Bd.Device, Bd.Button + 1)) : Txt(TEXT("not bound"));
+			}), 10, Accent) ],
+			Btn(LOCTEXT("BindB", "Bind"), [Fn] { FFlightJoystick::Get().LearnButton(Fn); }, 64.0f),
+			Btn(LOCTEXT("ClearB", "Clear"), [Fn] { FFlightJoystick::Get().Button(Fn) = FJoyButtonBinding(); FFlightJoystick::Get().Save(); }, 70.0f) }), 3);
+	}
+	Add(B, Label(LOCTEXT("ControlsHelp", "Curve above 1 makes the middle of the travel softer for fine corrections. The gamepad's sticks use the pitch, roll and rudder deadzone and curve too. Saved in Saved/Controls.json."), 10, Dim));
+	return Panel(LOCTEXT("ControlsTitle", "Controls"), B, 520.0f);
 }
 
 TSharedRef<SWidget> SFlightPanels::MakeOptions()

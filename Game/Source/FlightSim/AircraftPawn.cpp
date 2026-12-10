@@ -1,5 +1,6 @@
 #include "AircraftPawn.h"
 #include "FlightSound.h"
+#include "FlightJoystick.h"
 
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
@@ -216,6 +217,7 @@ AAircraftPawn::AAircraftPawn()
 
 void AAircraftPawn::BeginPlay()
 {
+	FFlightJoystick::Get().Start();
 	if (FParse::Param(FCommandLine::Get(), TEXT("SoundTest")))
 	{
 		const FString Path = FPaths::ProjectSavedDir() / TEXT("SoundTest.wav");
@@ -681,7 +683,7 @@ void AAircraftPawn::UpdateAutobrake(float DeltaSeconds)
 		return;
 	}
 	// The bogies rock as they settle, so only a climb above 30 ft (as for arming) counts as airborne.
-	const TCHAR* Why = bBrakesHeld ? TEXT("brakes pressed") : (!bReverse && Throttle > 0.1) ? TEXT("thrust levers forward")
+	const TCHAR* Why = bBrakesHeld || bJoyBrakes || FMath::Max(JoyBrakeL, JoyBrakeR) > 0.3 ? TEXT("brakes pressed") : (!bReverse && Throttle > 0.1) ? TEXT("thrust levers forward")
 		: S.AltitudeAGLFt > 30.0 ? TEXT("airborne") : Autobrake == 0 ? TEXT("set to OFF") : nullptr;
 	if (Why)
 	{
@@ -820,6 +822,7 @@ double AAircraftPawn::ReadProperty(const TCHAR* Name)
 void AAircraftPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	FFlightJoystick::Get().Update();   // binds new devices and finishes a Bind from the Controls panel, even when paused
 	UpdateSound(DeltaSeconds);
 	if (DeltaSeconds <= 0.0f)
 	{
@@ -856,15 +859,58 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 		// The pitch and roll keys move the controls while held, and the controls stay where they
 		// are left, like a yoke that holds its position; 5 centres them. Full travel takes about 2 s
 		// on the elevator and 1.3 s on the ailerons. A stick sets them directly.
+		// A flight stick, throttle and pedals (FFlightJoystick): the stick and pedals set the
+		// controls directly unless a key is moving them; the throttle lever only when it moves, so
+		// the thrust keys and the autothrottle still work with one bound.
+		FFlightJoystick& Joy = FFlightJoystick::Get();
+		float JPitch = 0, JRoll = 0, JYaw = 0, JThrottle = 0, JBrakeL = 0, JBrakeR = 0;
+		const bool bJPitch = Joy.Value(EJoyFn::Pitch, JPitch), bJRoll = Joy.Value(EJoyFn::Roll, JRoll), bJYaw = Joy.Value(EJoyFn::Yaw, JYaw);
+		const bool bJThrottle = Joy.Value(EJoyFn::Throttle, JThrottle);
+		Joy.Value(EJoyFn::BrakeLeft, JBrakeL);
+		Joy.Value(EJoyFn::BrakeRight, JBrakeR);
+		JoyBrakeL = JBrakeL;
+		JoyBrakeR = JBrakeR;
+		uint32 Buttons = 0;
+		for (int32 K = 0; K < int32(EJoyButtonFn::Count); ++K)
+		{
+			Buttons |= Joy.IsButtonDown(EJoyButtonFn(K)) ? (1u << K) : 0u;
+		}
+		const uint32 Pressed = Buttons & ~JoyButtonsWere;
+		JoyButtonsWere = Buttons;
+		auto Edge = [Pressed](EJoyButtonFn Fn) { return (Pressed & (1u << int32(Fn))) != 0; };
+		if (Edge(EJoyButtonFn::Gear)) { OnGearToggle(); }
+		if (Edge(EJoyButtonFn::FlapsUp)) { OnFlapsUp(); }
+		if (Edge(EJoyButtonFn::FlapsDown)) { OnFlapsDown(); }
+		if (Edge(EJoyButtonFn::Speedbrake)) { OnSpeedbrakeToggle(); }
+		bJoyBrakes = (Buttons & (1u << int32(EJoyButtonFn::Brakes))) != 0;
+		if (AP.bOn && (Edge(EJoyButtonFn::ApDisconnect) || (bJPitch && FMath::Abs(JPitch) > 0.3f) || (bJRoll && FMath::Abs(JRoll) > 0.3f)))
+		{
+			AP.bOn = false;
+			UE_LOG(LogAircraft, Display, TEXT("Autopilot disconnected by the joystick"));
+		}
+		if (bJThrottle && JoyThrottleWas > -1.0f && FMath::Abs(JThrottle - JoyThrottleWas) > 0.01f)
+		{
+			AP.bAutoThrottle = false;
+			Throttle = JThrottle;
+		}
+		if (bJThrottle && (JoyThrottleWas <= -1.0f || FMath::Abs(JThrottle - JoyThrottleWas) > 0.01f))
+		{
+			JoyThrottleWas = JThrottle;
+		}
+		// The gamepad's sticks go through the pitch, roll and rudder bindings' deadzone and curve too.
+		const FJoyAxisBinding &PB = Joy.Axis(EJoyFn::Pitch), &RB = Joy.Axis(EJoyFn::Roll), &YB = Joy.Axis(EJoyFn::Yaw);
 		if (!AP.bOn)
 		{
 			Elevator = FMath::Clamp(Elevator - PitchInput * 0.5 * DeltaSeconds, -1.0, 1.0);
 			Aileron = FMath::Clamp(Aileron + RollInput * 0.75 * DeltaSeconds, -1.0, 1.0);
 			// The rudder and nosewheel are pedals: they centre themselves when the key is let go.
 			Rudder = FMath::FInterpConstantTo(Rudder, YawInput, DeltaSeconds, 1.5);
-			if (bStickPitch) { Elevator = -StickPitch; }
-			if (bStickRoll) { Aileron = StickRoll; }
-			if (bStickYaw) { Rudder = StickYaw; }
+			if (bStickPitch) { Elevator = -FFlightJoystick::Shape(StickPitch, PB.Deadzone, PB.Curve); }
+			if (bStickRoll) { Aileron = FFlightJoystick::Shape(StickRoll, RB.Deadzone, RB.Curve); }
+			if (bStickYaw) { Rudder = FFlightJoystick::Shape(StickYaw, YB.Deadzone, YB.Curve); }
+			if (bJPitch && PitchInput == 0.0f) { Elevator = JPitch; }
+			if (bJRoll && RollInput == 0.0f) { Aileron = JRoll; }
+			if (bJYaw && YawInput == 0.0f) { Rudder = JYaw; }
 		}
 		bStickPitch = bStickRoll = bStickYaw = false;
 		if (!AP.bAutoThrottle)
@@ -888,8 +934,10 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	C.Steer = Rudder * MaxSteerDeg / 70.0;
 	C.Flap = FlapDetentsDeg[FlapDetent] / FlapDetentsDeg.Last();
 	UpdateAutobrake(DeltaSeconds);
-	const double Brake = bBrakesHeld ? 1.0 : (bAutobrakeActive ? AutobrakeHold : 0.0);
-	C.LeftBrake = C.RightBrake = C.CenterBrake = Brake;
+	const double Brake = bBrakesHeld || bJoyBrakes ? 1.0 : (bAutobrakeActive ? AutobrakeHold : 0.0);
+	C.LeftBrake = FMath::Max(Brake, JoyBrakeL);
+	C.RightBrake = FMath::Max(Brake, JoyBrakeR);
+	C.CenterBrake = Brake;
 	for (FEngineCommand& E : FDM->EngineCommands)
 	{
 		E.Throttle = Throttle;

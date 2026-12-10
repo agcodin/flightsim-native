@@ -416,6 +416,11 @@ private:
 	double CrossRate = 0, LastCross = 0;      // metres a second towards the right of the centreline
 	bool bApFirstTick = false, bNoseDown = false;
 	bool bBrakesHeld = false, bLookHeld = false;
+	/** Joystick toe brakes (0 to 1), its brake button, its buttons last frame and its throttle lever when it last moved (-2 before the first read). */
+	double JoyBrakeL = 0, JoyBrakeR = 0;
+	bool bJoyBrakes = false;
+	uint32 JoyButtonsWere = 0;
+	float JoyThrottleWas = -2.0f;
 	bool bReverse = false, bReverseApplied = false;
 	double Elevator = 0, Aileron = 0, Rudder = 0, Throttle = 0;
 	int32 FlapDetent = 0;

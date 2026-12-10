@@ -566,6 +566,10 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   110 m to the side. It blows downwind and hangs lower in light wind, from the `-Wind=` setting, and
   has a light on top. The beacon flashes white and green in turn on top of the tower, or on the
   tallest building if the tower isn't mapped (as at SFO).
+- **Perimeter fence.** A third small Overpass query per airport fetches its `aeroway=aerodrome`
+  outline, cached in `<ICAO>.boundary.json`. A fence of 2.4 m posts every 3 m, with a top rail and
+  three strands, runs along it, left open where it crosses a runway strip or a taxiway. SFO gets
+  about 5,000 posts.
 - **ILS antennas.** Each end of runways 1,800 m or longer gets a localizer array (16 masts on a
   frame 40 m wide, 300 m past the far end, with red lights on its ends) and a red and white
   glideslope mast with its hut, 300 m in from the threshold and 120 m to whichever side is clear of

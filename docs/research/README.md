@@ -92,6 +92,7 @@ Known gaps in the cockpits:
   Taxiway lights inside a runway strip alternate green and yellow.
 - Runways 1,800 m or longer get localizer arrays and glideslope masts, with ILS critical area
   holding positions where taxiways enter their critical areas.
+- A perimeter fence runs along the aerodrome outline from OpenStreetMap.
 - Trees and buildings from the city scenery are kept off runway strips, taxiways and aprons.
 - Floodlight masts stay under the runways' 1:7 transitional surface, so masts near a runway are
   shorter (none under 12 m is built).

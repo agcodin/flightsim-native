@@ -1462,6 +1462,45 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 
+	// The perimeter fence along the aerodrome's mapped outline: 2.4 m posts every 3 m with a top rail
+	// and three strands, left open where the outline crosses a runway strip or a taxiway (a gate).
+	int32 NumFencePosts = 0;
+	{
+		const FLinearColor FenceGrey(0.32f, 0.33f, 0.33f);
+		for (const TArray<FVector2D>& Ring : Airport.Boundary)
+		{
+			TArray<FVector2D> P;
+			for (const FVector2D& LL : Ring)
+			{
+				P.Add(Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X));
+			}
+			auto Open = [&](const FVector2D& X)
+			{
+				return NearAny(X, TaxiSegs, 25.0) || RunwayAxes.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& Ax) { return SegDist(X, Ax) < 150.0; });
+			};
+			for (int32 K = 0; K + 1 < P.Num() && NumFencePosts < 20000; ++K)
+			{
+				const double Len = FVector2D::Distance(P[K], P[K + 1]);
+				const FVector2D Dir = (P[K + 1] - P[K]) / FMath::Max(Len, 1e-6);
+				const int32 Bays = FMath::Max(1, FMath::RoundToInt32(Len / 3.0));
+				for (int32 B = 0; B < Bays; ++B)
+				{
+					const FVector2D A = P[K] + Dir * (Len * B / Bays), Bp = P[K] + Dir * (Len * (B + 1) / Bays);
+					if (Open(A) || Open(Bp))
+					{
+						continue;
+					}
+					AddBox(Roofs, A, Dir, 0.07, 0.07, -3.0, 2.4, FenceGrey);   // down past the water where it follows a shore
+					++NumFencePosts;
+					for (const double Z : { 0.6, 1.2, 1.8, 2.35 })
+					{
+						FlightGse::AddBeam(Roofs, A, Z, Bp, Z, Z > 2.3 ? 0.05 : 0.02, Z > 2.3 ? 0.05 : 0.02, FenceGrey);
+					}
+				}
+			}
+		}
+	}
+
 	// ILS antennas for each end of runways 1,800 m or longer: the localizer array across
 	// the centreline 300 m past the far end, and the glideslope mast 300 m in from the threshold and
 	// 120 m to the side, on whichever side is clear of taxiways.
@@ -1603,7 +1642,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			}
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("%s: %d localizer arrays, %d ILS critical area holding positions"), *Icao, NumIls, NumIlsHolds);
+	UE_LOG(LogTemp, Log, TEXT("%s: %d localizer arrays, %d ILS critical area holding positions, %d fence posts on %d outlines"), *Icao, NumIls, NumIlsHolds, NumFencePosts, Airport.Boundary.Num());
 
 	// The airport beacon on the control tower: white and green flashes in turn, one every 2.5 s,
 	// as a beacon turning at 12 rpm shows them.

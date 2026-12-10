@@ -718,8 +718,9 @@ namespace
 
 FString FOpenTerrainServer::OsmCachePath(const FAirport& A, int32 Part) const
 {
-	// Part 0, pavements and buildings (v2 added buildings to the query); part 1, stands and gates.
-	return FPaths::ProjectSavedDir() / TEXT("OsmCache") / (A.Icao + (Part == 0 ? TEXT(".v2.json") : TEXT(".stands.json")));
+	// Part 0, pavements and buildings (v2 added buildings to the query); part 1, stands and gates;
+	// part 2, the aerodrome's outline.
+	return FPaths::ProjectSavedDir() / TEXT("OsmCache") / (A.Icao + (Part == 0 ? TEXT(".v2.json") : Part == 1 ? TEXT(".stands.json") : TEXT(".boundary.json")));
 }
 
 void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
@@ -743,17 +744,27 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 		{
 			Self->GetOsmPart(Ap, 1, [Weak, Ap, Main = MoveTemp(Main)](FString&& StandsJson) mutable
 			{
-				const double Width = Ap->DefaultTaxiwayWidthM();
-				Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, Main = MoveTemp(Main), StandsJson = MoveTemp(StandsJson)]
+				const TSharedPtr<FOpenTerrainServer> Self2 = Weak.Pin();
+				if (!Self2)
 				{
-					TArray<FPavement> P = FAirport::ParseOverpass(Main, Width);
-					TArray<FStand> St = FAirport::ParseStands(StandsJson);
-					AsyncTask(ENamedThreads::GameThread, [Weak, Ap, P = MoveTemp(P), St = MoveTemp(St)]() mutable
+					return;
+				}
+				Self2->GetOsmPart(Ap, 2, [Weak, Ap, Main = MoveTemp(Main), StandsJson = MoveTemp(StandsJson)](FString&& BoundaryJson) mutable
+				{
+					const double Width = Ap->DefaultTaxiwayWidthM();
+					Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, Main = MoveTemp(Main), StandsJson = MoveTemp(StandsJson), BoundaryJson = MoveTemp(BoundaryJson)]
 					{
-						if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+						TArray<FPavement> P = FAirport::ParseOverpass(Main, Width);
+						TArray<FStand> St = FAirport::ParseStands(StandsJson);
+						TArray<TArray<FVector2D>> Bd = FAirport::ParseBoundary(BoundaryJson);
+						AsyncTask(ENamedThreads::GameThread, [Weak, Ap, P = MoveTemp(P), St = MoveTemp(St), Bd = MoveTemp(Bd)]() mutable
 						{
-							Self->FinishOsm(Ap, MoveTemp(P), MoveTemp(St));
-						}
+							if (const TSharedPtr<FOpenTerrainServer> Self3 = Weak.Pin())
+							{
+								Ap->Boundary = MoveTemp(Bd);
+								Self3->FinishOsm(Ap, MoveTemp(P), MoveTemp(St));
+							}
+						});
 					});
 				});
 			});
@@ -769,7 +780,10 @@ void FOpenTerrainServer::GetOsmPart(FAirport* A, int32 Part, TFunction<void(FStr
 		A->Bounds.Min.Y - MLat, A->Bounds.Min.X - MLon, A->Bounds.Max.Y + MLat, A->Bounds.Max.X + MLon);
 	// Part 0: pavements in the box, and the buildings inside any aerodrome outline in it.
 	// Part 1: stands (points or lead-in lines) and the gates on the terminals.
-	const FString Query = Part == 0
+	// Part 2: the aerodrome outline itself, for the perimeter fence.
+	const FString Query = Part == 2
+		? FString::Printf(TEXT("[out:json][timeout:60];(way[\"aeroway\"=\"aerodrome\"](%s);relation[\"aeroway\"=\"aerodrome\"](%s););out geom;"), *Box, *Box)
+		: Part == 0
 		? FString::Printf(TEXT("[out:json][timeout:80];"
 			"(way[\"aeroway\"~\"^(taxiway|taxilane|apron)$\"](%s);relation[\"aeroway\"=\"apron\"](%s);)->.paved;"
 			"(way[\"aeroway\"=\"aerodrome\"](%s);relation[\"aeroway\"=\"aerodrome\"](%s);)->.fields;"
@@ -779,7 +793,7 @@ void FOpenTerrainServer::GetOsmPart(FAirport* A, int32 Part, TFunction<void(FStr
 			"(.paved;.built;);out geom;"), *Box, *Box, *Box, *Box)
 		: FString::Printf(TEXT("[out:json][timeout:60];"
 			"(node[\"aeroway\"~\"^(gate|parking_position)$\"](%s);way[\"aeroway\"=\"parking_position\"](%s););out geom;"), *Box, *Box);
-	GetOsm(OsmCachePath(*A, Part), Query, A->Icao + (Part == 0 ? TEXT(" pavements") : TEXT(" stands")), 0, MoveTemp(Done));
+	GetOsm(OsmCachePath(*A, Part), Query, A->Icao + (Part == 0 ? TEXT(" pavements") : Part == 1 ? TEXT(" stands") : TEXT(" boundary")), 0, MoveTemp(Done));
 }
 
 void FOpenTerrainServer::GetOsm(const FString& File, const FString& Query, const FString& Label, int32 Priority, TFunction<void(FString&&)> Done)

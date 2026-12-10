@@ -325,6 +325,59 @@ bool FAirport::FindTaxiRoute(double FromLat, double FromLon, double ToLat, doubl
 	return true;
 }
 
+TArray<TArray<FVector2D>> FAirport::ParseBoundary(const FString& Json)
+{
+	TArray<TArray<FVector2D>> Out;
+	TSharedPtr<FJsonObject> Root;
+	const TArray<TSharedPtr<FJsonValue>>* Elements;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root || !Root->TryGetArrayField(TEXT("elements"), Elements))
+	{
+		return Out;
+	}
+	auto Ring = [&Out](const TArray<TSharedPtr<FJsonValue>>& Geometry)
+	{
+		TArray<FVector2D> R;
+		for (const TSharedPtr<FJsonValue>& G : Geometry)
+		{
+			if (const TSharedPtr<FJsonObject> O = G->AsObject(); O && O->HasField(TEXT("lat")))
+			{
+				R.Add(FVector2D(O->GetNumberField(TEXT("lon")), O->GetNumberField(TEXT("lat"))));
+			}
+		}
+		if (R.Num() >= 2)
+		{
+			Out.Add(MoveTemp(R));
+		}
+	};
+	for (const TSharedPtr<FJsonValue>& V : *Elements)
+	{
+		const TSharedPtr<FJsonObject> E = V->AsObject();
+		if (!E)
+		{
+			continue;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Geometry;
+		if (E->TryGetArrayField(TEXT("geometry"), Geometry))
+		{
+			Ring(*Geometry);
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Members;
+		if (E->TryGetArrayField(TEXT("members"), Members))
+		{
+			for (const TSharedPtr<FJsonValue>& M : *Members)
+			{
+				const TSharedPtr<FJsonObject> Mo = M->AsObject();
+				FString Role;
+				if (Mo && Mo->TryGetStringField(TEXT("role"), Role) && Role == TEXT("outer") && Mo->TryGetArrayField(TEXT("geometry"), Geometry))
+				{
+					Ring(*Geometry);
+				}
+			}
+		}
+	}
+	return Out;
+}
+
 TArray<FStand> FAirport::ParseStands(const FString& Json)
 {
 	TArray<FStand> Out;

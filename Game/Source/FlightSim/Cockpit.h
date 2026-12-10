@@ -13,8 +13,12 @@ class UTextureRenderTarget2D;
  * Where an airliner's flight deck sits in its model, in the model's own frame (metres, x aft from
  * the nose tip, y right, z up from the ground), and the fuselage's inner shape round it.
  */
+/** Which flight deck to build. */
+enum class ECockpitLayout : uint8 { B777, B737, A320, C172G1000 };
+
 struct FCockpitSpec
 {
+	ECockpitLayout Layout = ECockpitLayout::B777;
 	FVector Eye = FVector(4.2, -0.55, 6.2);   // the captain's eye; the first officer's is mirrored
 	double Floor = 5.05;
 	double PanelX = 3.45;                     // the main panel's face, at its top
@@ -56,8 +60,10 @@ public:
 	void Update(const AAircraftPawn* Plane, double Night);
 	bool IsBuilt() const { return Shell != nullptr; }
 
-private:
+	/** The moving parts. The wheels (or side-stick grips) hang off the yokes (or stick bases). */
 	enum EPart { YokeL, WheelL, YokeR, WheelR, Throttle1, Throttle2, Speedbrake, Flaps, Gear, PedalLL, PedalLR, PedalRL, PedalRR, NumParts };
+
+private:
 
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Parts;

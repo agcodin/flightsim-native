@@ -607,9 +607,10 @@ the menu and presses Fly by itself, which is how it was tested.
 V switches to the cockpit, a flight deck built in code (`Cockpit.*`) round the nose camera from the
 same fuselage table the exterior model uses. The shell is inset from the skin, and the windshield and
 side windows are cut from it by direction from each pilot's eye, with the edges found by bisection so
-they come out straight. The 777 deck has the main panel with both pilots' PFD and ND, the engine
-display and the lower display, the glareshield with the mode control panel and EFIS panels, the
-overhead panel, the pedestal, seats and side consoles. The screens are render targets the HUD draws
+they come out straight. Each aircraft has its own flight deck layout (`CockpitLayouts.cpp`), placed
+from the pilot's eye with the sizes and positions in `docs/research/cockpit-boeing.md` and
+`docs/research/cockpit-a320-c172.md`. Each one has the main panel, glareshield, overhead, pedestal,
+seats, yokes or side sticks, pedals and tillers where the real one has them. The screens are render targets the HUD draws
 its own instruments into, the PFD every frame and the others in turn, so the HUD's flat PFD and
 engine gauges hide in this view. Yokes, rudder pedals, thrust levers, flap and speedbrake levers and
 the gear handle follow the controls. The right mouse button looks round and the wheel zooms from 35
@@ -641,12 +642,14 @@ degrees, and the 737's and A320's nose gear moved to the 3D models' wheelbases. 
 C172's nose gear also sits level with the mains, as the models do.
 
 - **737-800.** Flaps 1, 2, 5, 10, 15, 25, 30 and 40, CFM56-7B engines, rotate at 145 kt and
-  approach at 145 kt. The flight deck is the 777's layout fitted to the narrower nose.
+  approach at 145 kt. The flight deck has the stacked upper and lower centre displays, the 737's
+  glareshield and two-panel overhead, and a pedestal with the CDUs, trim wheels and start levers.
 - **A320-200.** Flaps as CONF 1+F, 2, 3 and FULL (10, 15, 20 and 40 degrees), side sticks
-  instead of yokes, rotate at 145 kt and approach at 140 kt.
-- **C172S.** A light-aircraft cabin with a primary flight display in front of the left seat and a
-  multi-function display in the middle, push-pull yokes, throttle and mixture knobs and a flap
-  switch. The outside model stays visible from inside with its own cabin parts hidden, so the
+  instead of yokes, rotate at 145 kt and approach at 140 kt. The flight deck has six displays on
+  three panel blocks, the FCU, and a pedestal with the two MCDUs ahead of the thrust levers.
+- **C172S.** A G1000 cabin with the PFD in front of the left seat, the audio panel, and the MFD
+  right of the centreline, standby instruments and the autopilot under them, push-pull yokes,
+  throttle and mixture knobs, the flap switch, and the trim wheel and fuel selector on the floor. The outside model stays visible from inside with its own cabin parts hidden, so the
   cowling, propeller, wing and struts show. The HUD gauge reads engine rpm as a share of 2,700, and
   the synth plays a flat-four engine instead of fans. Flaps 10, 20 and 30, rotate at 55 kt and
   approach at 65 kt.
@@ -656,9 +659,13 @@ C172 hold the glideslope. The A320's autopilot pitches down to about -7 degrees 
 the approach and dives before it recovers, so its gains need tuning for that model. All of them bank
 a little right just after lift-off, the 737 most (about 15 degrees hands off).
 
-| 737-800 from the chase camera | A320 flight deck |
+| 737-800 from the chase camera | 737-800 pedestal |
 | --- | --- |
-| ![](docs/screens/b737_chase.png) | ![](docs/screens/a320_cockpit.png) |
+| ![](docs/screens/b737_chase.png) | ![](docs/screens/b737_cockpit.png) |
+
+| A320 pedestal and centre panel | |
+| --- | --- |
+| ![](docs/screens/a320_cockpit.png) | |
 
 | C172S on 28L | C172S cabin |
 | --- | --- |

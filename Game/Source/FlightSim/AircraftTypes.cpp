@@ -72,7 +72,8 @@ TArray<FAircraftType> MakeTypes()
 		const double Deck[][4] = { { 0.0, 2.608, 2.608, 0.0 }, { 0.5, 3.197, 2.019, 0.45 }, { 1.0, 3.476, 1.74, 0.64 }, { 1.5, 3.858, 1.543, 0.82 },
 			{ 2.0, 4.179, 1.368, 0.99 }, { 2.5, 4.447, 1.233, 1.14 }, { 3.0, 4.613, 1.151, 1.28 }, { 3.5, 4.737, 1.13, 1.4 }, { 4.0, 4.809, 1.13, 1.5 },
 			{ 4.5, 4.881, 1.13, 1.59 }, { 5.0, 4.923, 1.13, 1.67 }, { 5.5, 4.98, 1.13, 1.728 } };
-		T.Cockpit = FCockpitSpec::FromTable(FVector(2.49, -0.51, 3.74), 2.62, 1.76, 0.8, 4.1, Deck, UE_ARRAY_COUNT(Deck));
+		T.Cockpit = FCockpitSpec::FromTable(FVector(2.49, -0.51, 3.74), 2.61, 1.74, 0.8, 4.1, Deck, UE_ARRAY_COUNT(Deck));
+		T.Cockpit.Layout = ECockpitLayout::B737;
 		Out.Add(T);
 	}
 	{
@@ -109,7 +110,8 @@ TArray<FAircraftType> MakeTypes()
 		const double Deck[][4] = { { 0.0, 3.14, 3.14, 0.0 }, { 0.5, 3.82, 2.46, 0.64 }, { 1.0, 4.1, 2.25, 0.97 }, { 1.5, 4.41, 2.1, 1.19 },
 			{ 2.0, 4.9, 1.98, 1.38 }, { 2.5, 5.21, 1.9, 1.54 }, { 3.0, 5.42, 1.85, 1.67 }, { 3.5, 5.58, 1.82, 1.78 }, { 4.0, 5.71, 1.8, 1.87 },
 			{ 4.5, 5.8, 1.8, 1.93 }, { 5.0, 5.87, 1.8, 1.96 }, { 5.5, 5.92, 1.8, 1.97 } };
-		T.Cockpit = FCockpitSpec::FromTable(FVector(2.41, -0.53, 4.56), 3.45, 1.66, 0.95, 4.2, Deck, UE_ARRAY_COUNT(Deck));
+		T.Cockpit = FCockpitSpec::FromTable(FVector(2.41, -0.53, 4.56), 3.36, 1.63, 0.95, 4.2, Deck, UE_ARRAY_COUNT(Deck));
+		T.Cockpit.Layout = ECockpitLayout::A320;
 		T.Cockpit.bSidesticks = true;
 		Out.Add(T);
 	}
@@ -143,6 +145,7 @@ TArray<FAircraftType> MakeTypes()
 		T.Cockpit = FCockpitSpec::FromTable(FVector(2.327, -0.26, 1.652), 0.58, 1.832, 0.5, 3.6, Cabin, UE_ARRAY_COUNT(Cabin));
 		T.Cockpit.ShellX0 = 1.45;
 		T.Cockpit.bLight = true;
+		T.Cockpit.Layout = ECockpitLayout::C172G1000;
 		T.Cockpit.bCentrePost = false;
 		// One-piece windshield, the door windows and the rear side windows, seen from the left seat.
 		T.Cockpit.Windows = { FVector4(-180, 32, -12, 45), FVector4(38, 148, -40, 14), FVector4(154, 176, -25, 10) };

@@ -1,0 +1,200 @@
+#pragma once
+
+// Mesh building for the code-built cockpits (Cockpit.cpp and CockpitLayouts.cpp), in the aircraft
+// model's frame: metres, x aft from the nose tip, y right, z up.
+
+#include "CoreMinimal.h"
+#include "Cockpit.h"
+#include "FlightSimHUD.h"
+#include "ProceduralMeshComponent.h"
+
+namespace CockpitDeck
+{
+/** Model metres (x aft, y right, z up) to the component's centimetres (x forward). */
+inline FVector ToUe(const FVector& B) { return FVector(-B.X * 100.0, B.Y * 100.0, B.Z * 100.0); }
+inline FVector NormalToUe(const FVector& N) { return FVector(-N.X, N.Y, N.Z).GetSafeNormal(); }
+
+inline const FLinearColor Lining(0.30f, 0.30f, 0.285f), PanelGrey(0.05f, 0.055f, 0.06f), Glare(0.018f, 0.018f, 0.02f),
+	FloorCol(0.035f, 0.035f, 0.04f), SeatCol(0.05f, 0.045f, 0.04f), Bezel(0.012f, 0.012f, 0.014f), Knob(0.6f, 0.6f, 0.6f);
+
+/** One mesh section's triangles, built in model metres relative to Origin (a part's pivot). */
+struct FDeck
+{
+	TArray<FVector> V, N;
+	TArray<int32> I;
+	TArray<FVector2D> UV;
+	TArray<FLinearColor> C;
+	FVector Origin = FVector::ZeroVector;
+
+	void Tri(const FVector& A, const FVector& B, const FVector& Cc, const FVector& Na, const FVector& Nb, const FVector& Nc,
+		const FLinearColor& Col, const FVector2D& Ua = FVector2D::ZeroVector, const FVector2D& Ub = FVector2D::ZeroVector, const FVector2D& Uc = FVector2D::ZeroVector)
+	{
+		const FVector Pa = ToUe(A - Origin), Pb = ToUe(B - Origin), Pc = ToUe(Cc - Origin);
+		const FVector N0 = NormalToUe(Na), N1 = NormalToUe(Nb), N2 = NormalToUe(Nc);
+		const int32 Base = V.Num();
+		V.Append({ Pa, Pb, Pc });
+		N.Append({ N0, N1, N2 });
+		C.Append({ Col, Col, Col });
+		UV.Append({ Ua, Ub, Uc });
+		// In Unreal's left-handed frame a triangle faces the side its (B-A)x(C-A) points away from.
+		if (FVector::DotProduct(FVector::CrossProduct(Pb - Pa, Pc - Pa), N0 + N1 + N2) > 0)
+		{
+			I.Append({ Base, Base + 2, Base + 1 });
+		}
+		else
+		{
+			I.Append({ Base, Base + 1, Base + 2 });
+		}
+	}
+
+	/** A, B, C, D round a quad facing Normal; with UVs (0,0), (1,0), (1,1), (0,1) at A, B, C, D. */
+	void Quad(const FVector& A, const FVector& B, const FVector& Cc, const FVector& D, const FVector& Normal, const FLinearColor& Col)
+	{
+		Tri(A, B, Cc, Normal, Normal, Normal, Col, FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1));
+		Tri(A, Cc, D, Normal, Normal, Normal, Col, FVector2D(0, 0), FVector2D(1, 1), FVector2D(0, 1));
+	}
+
+	void Box(const FVector& P, const FVector& Q, const FLinearColor& Col)
+	{
+		const FVector Lo(FMath::Min(P.X, Q.X), FMath::Min(P.Y, Q.Y), FMath::Min(P.Z, Q.Z));
+		const FVector Hi(FMath::Max(P.X, Q.X), FMath::Max(P.Y, Q.Y), FMath::Max(P.Z, Q.Z));
+		auto Pt = [&](int32 X, int32 Y, int32 Z) { return FVector(X ? Hi.X : Lo.X, Y ? Hi.Y : Lo.Y, Z ? Hi.Z : Lo.Z); };
+		Quad(Pt(0, 0, 0), Pt(0, 1, 0), Pt(0, 1, 1), Pt(0, 0, 1), FVector(-1, 0, 0), Col);
+		Quad(Pt(1, 0, 0), Pt(1, 1, 0), Pt(1, 1, 1), Pt(1, 0, 1), FVector(1, 0, 0), Col);
+		Quad(Pt(0, 0, 0), Pt(1, 0, 0), Pt(1, 0, 1), Pt(0, 0, 1), FVector(0, -1, 0), Col);
+		Quad(Pt(0, 1, 0), Pt(1, 1, 0), Pt(1, 1, 1), Pt(0, 1, 1), FVector(0, 1, 0), Col);
+		Quad(Pt(0, 0, 0), Pt(1, 0, 0), Pt(1, 1, 0), Pt(0, 1, 0), FVector(0, 0, -1), Col);
+		Quad(Pt(0, 0, 1), Pt(1, 0, 1), Pt(1, 1, 1), Pt(0, 1, 1), FVector(0, 0, 1), Col);
+	}
+
+	/**
+	 * A grid of push buttons on a face (Corner, then Cols along Right and Rows along Up, Pitch metres
+	 * apart): dark caps on Body and a lit legend bar on each in Lit, white, amber or green.
+	 */
+	void Buttons(FDeck& Lit, const FVector& Corner, const FVector& Right, const FVector& Up, const FVector& Normal, int32 Cols, int32 Rows, double Pitch, int32 Seed)
+	{
+		FRandomStream Rand(Seed);
+		for (int32 R = 0; R < Rows; ++R)
+		{
+			for (int32 K = 0; K < Cols; ++K)
+			{
+				if (Rand.FRand() < 0.18f)
+				{
+					continue;
+				}
+				const FVector At = Corner + Right * (K + 0.5) * Pitch + Up * (R + 0.5) * Pitch + Normal * 0.004;
+				const double H = Pitch * 0.34;
+				Quad(At - Right * H - Up * H, At + Right * H - Up * H, At + Right * H + Up * H, At - Right * H + Up * H, Normal, Bezel);
+				const float Pick = Rand.FRand();
+				const FLinearColor Legend = Pick < 0.7f ? FLinearColor(0.8f, 0.8f, 0.75f) : Pick < 0.85f ? FLinearColor(0.9f, 0.55f, 0.1f) : FLinearColor(0.2f, 0.8f, 0.4f);
+				const FVector L = At + Normal * 0.002;
+				const double Lw = H * 0.7, Lh = H * 0.18;
+				Lit.Quad(L - Right * Lw - Up * Lh, L + Right * Lw - Up * Lh, L + Right * Lw + Up * Lh, L - Right * Lw + Up * Lh, Normal, Legend);
+			}
+		}
+	}
+
+	void To(UProceduralMeshComponent* Mesh, int32 Section) const
+	{
+		Mesh->CreateMeshSection_LinearColor(Section, V, I, N, UV, C, {}, false);
+	}
+};
+
+/**
+ * A flat face to lay panel items on: Centre, Right (+y on the face) and Up, with Normal towards the
+ * pilots. P(u, v, Out) is the point u right and v up from the centre, Out off the face.
+ */
+struct FFace
+{
+	FVector Centre, Right, Up, Normal;
+	FVector P(double U, double V, double Out = 0.0) const { return Centre + Right * U + Up * V + Normal * Out; }
+	/** A face at Centre facing aft (towards the pilots), its top leaning forward by LeanDeg. */
+	static FFace Panel(const FVector& Centre, double LeanDeg)
+	{
+		const double A = FMath::DegreesToRadians(LeanDeg);
+		FFace F;
+		F.Centre = Centre;
+		F.Right = FVector(0, 1, 0);
+		F.Up = FVector(-FMath::Sin(A), 0, FMath::Cos(A));
+		F.Normal = FVector(FMath::Cos(A), 0, FMath::Sin(A));
+		return F;
+	}
+	/** A face lying flat (a pedestal or console top), Up pointing forward. */
+	static FFace Flat(const FVector& Centre, double TiltDeg = 0.0)
+	{
+		const double A = FMath::DegreesToRadians(TiltDeg);
+		FFace F;
+		F.Centre = Centre;
+		F.Right = FVector(0, 1, 0);
+		F.Up = FVector(-FMath::Cos(A), 0, FMath::Sin(A));
+		F.Normal = FVector(FMath::Sin(A), 0, FMath::Cos(A));
+		return F;
+	}
+	/** A face with the given axes, its normal turned towards Towards (the pilots). */
+	static FFace Axes(const FVector& Centre, const FVector& Right, const FVector& Up, const FVector& Towards)
+	{
+		FFace F;
+		F.Centre = Centre;
+		F.Right = Right.GetSafeNormal();
+		F.Up = Up.GetSafeNormal();
+		F.Normal = FVector::CrossProduct(F.Right, F.Up).GetSafeNormal();
+		if (FVector::DotProduct(F.Normal, Towards - Centre) < 0)
+		{
+			F.Normal = -F.Normal;
+		}
+		return F;
+	}
+	/** A rectangle on the face from (U0, V0) to (U1, V1), Out off it. */
+	void Rect(FDeck& D, double U0, double V0, double U1, double V1, double Out, const FLinearColor& Col) const
+	{
+		D.Quad(P(U0, V1, Out), P(U1, V1, Out), P(U1, V0, Out), P(U0, V0, Out), Normal, Col);
+	}
+	/** A raised block on the face, Depth deep, its sides included. */
+	void Block(FDeck& D, double U0, double V0, double U1, double V1, double Depth, const FLinearColor& Col) const
+	{
+		Rect(D, U0, V0, U1, V1, Depth, Col);
+		D.Quad(P(U0, V0, 0), P(U1, V0, 0), P(U1, V0, Depth), P(U0, V0, Depth), -Up, Col * 0.8f);
+		D.Quad(P(U0, V1, 0), P(U1, V1, 0), P(U1, V1, Depth), P(U0, V1, Depth), Up, Col * 1.1f);
+		D.Quad(P(U0, V0, 0), P(U0, V1, 0), P(U0, V1, Depth), P(U0, V0, Depth), -Right, Col * 0.9f);
+		D.Quad(P(U1, V0, 0), P(U1, V1, 0), P(U1, V1, Depth), P(U1, V0, Depth), Right, Col * 0.9f);
+	}
+};
+
+/** What a layout builds into: the static decks, the screens, and the moving parts by pivot. */
+struct FCockpitKit
+{
+	const FCockpitSpec& Spec;
+	FDeck& Body;
+	FDeck& Lit;
+	TArray<FDeck>& Screens;
+	TFunction<FDeck*(int32 Part, const FVector& Pivot)> Pivot;
+	/** The fuselage's inside at station X: half width, ceiling and floor of the lining. */
+	TFunction<void(double X, double& HalfW, double& Top, double& Bottom)> Section;
+	/** A point given from the captain's eye: x forward, y right, z up, metres. */
+	FVector E(double X, double Y, double Z) const { return FVector(Spec.Eye.X - X, Spec.Eye.Y + Y, Spec.Eye.Z + Z); }
+	/** A display: its case on Body and its picture on the screen deck for Which. */
+	void Display(const FFace& F, double U, double V, double Case, double Picture, ECockpitDisplay Which) const
+	{
+		F.Block(Body, U - Case / 2, V - Case / 2, U + Case / 2, V + Case / 2, 0.012, Bezel);
+		const double H = Picture / 2;
+		Screens[int32(Which)].Quad(F.P(U - H, V + H, 0.0125), F.P(U + H, V + H, 0.0125), F.P(U + H, V - H, 0.0125), F.P(U - H, V - H, 0.0125), F.Normal, FLinearColor::White);
+	}
+	/** A display whose case is CaseW x CaseH with a PicW x PicH picture, offset PicV up in the case. */
+	void Display(const FFace& F, double U, double V, double CaseW, double CaseH, double PicW, double PicH, double PicV, ECockpitDisplay Which) const
+	{
+		F.Block(Body, U - CaseW / 2, V - CaseH / 2, U + CaseW / 2, V + CaseH / 2, 0.012, Bezel);
+		const double W = PicW / 2, H = PicH / 2, C = V + PicV;
+		Screens[int32(Which)].Quad(F.P(U - W, C + H, 0.0125), F.P(U + W, C + H, 0.0125), F.P(U + W, C - H, 0.0125), F.P(U - W, C - H, 0.0125), F.Normal, FLinearColor::White);
+	}
+	/** A lit square (an annunciator or a legend) Out off the face. */
+	void Light(const FFace& F, double U, double V, double W, double H, double Out, const FLinearColor& Col) const
+	{
+		F.Rect(Lit, U - W / 2, V - H / 2, U + W / 2, V + H / 2, Out, Col);
+	}
+	/** A round knob (a short square post, which reads as round at a glance) Out off the face. */
+	void Dial(const FFace& F, double U, double V, double R, const FLinearColor& Col = FLinearColor(0.045f, 0.045f, 0.05f)) const
+	{
+		F.Block(Body, U - R, V - R, U + R, V + R, R * 1.2, Col);
+	}
+};
+}

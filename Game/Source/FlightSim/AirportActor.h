@@ -35,6 +35,17 @@ public:
 	/** Whether a parked airliner stands at this stand (only ever at the departure airport). */
 	static bool IsStandTaken(const FAirport& Airport, const FStand& Stand);
 
+	/**
+	 * Starts or ends the turnaround at a stand (an index into the airport's Stands) for an aircraft
+	 * of this type: the jet bridges swing to its doors and the service vehicles drive in from the
+	 * service road, or the vehicles drive off and the bridges pull back. bQuick does it in a few
+	 * seconds, for an aircraft about to move.
+	 */
+	void ServeStand(int32 StandIndex, const struct FAircraftType& Type, bool bServe, bool bQuick = false);
+
+	/** One service vehicle as its own mesh, for things that move it (the tug at a pushback). */
+	static UProceduralMeshComponent* MakeVehicle(AActor* Owner, USceneComponent* Parent, uint8 Kind, double Lift);
+
 	static FVector RunwayPoint(const FRunway& Rwy, int32 End, double Along, double Across, double Up, const ACesiumGeoreference* Geo);
 
 	UPROPERTY(VisibleAnywhere)
@@ -118,6 +129,26 @@ private:
 		bool bSecond;
 	};
 	TArray<FGuard> Guards;
+	/**
+	 * Lights that flash on their own clock: the approach lights' sequenced flashers (the "rabbit"
+	 * that runs towards the runway twice a second), runway end identifier strobes, and the airport
+	 * beacon's white and green. Each is on for OnTime of every Period seconds, starting Phase of the
+	 * way through it. They live in their own small instanced meshes so flashing them is cheap.
+	 */
+	struct FFlash
+	{
+		int32 Index;
+		FVector Pos;
+		float Size;
+		double Period, Phase, OnTime;
+		bool bGreen;
+		bool bOn = false;
+	};
+	TArray<FFlash> Flashes;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UInstancedStaticMeshComponent> FlashWhite;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UInstancedStaticMeshComponent> FlashGreen;
 	/** One stop bar: its red lights, where it is (metres east and north of the airport) and the runway it guards. */
 	struct FStopBar
 	{
@@ -129,6 +160,55 @@ private:
 	};
 	TArray<FStopBar> StopBars;
 	TArray<FString> RunwayIdents[2];   // per runway: [0] its end 0 ident, [1] end 1
+
+	/** A flat frame round one point of the airport, for things that move: metres east, north and up to actor space. */
+	struct FFlatFrame
+	{
+		FVector2D Ref = FVector2D::ZeroVector;
+		FVector Origin = FVector::ZeroVector, East = FVector::ForwardVector, North = FVector::RightVector, Up = FVector::UpVector;
+		FVector At(const FVector2D& P, double Z) const { return Origin + (East * (P.X - Ref.X) + North * (P.Y - Ref.Y) + Up * Z) * 100.0; }
+	};
+	/** One jet bridge: where its cab rests, where it docks, and how far along it is (0 rest, 1 docked). */
+	struct FBridge
+	{
+		int32 Stand = -1, Door = 0, Section = 0;
+		FVector2D Gate, RestCab, RestDir, DockCab, DockDir;
+		double Floor0 = 4.6, RestFloor = 4.6, DockFloor = 4.6;
+		double T = 0, Target = 0, Rate = 0.05;
+		bool bDirty = true;
+		FFlatFrame Frame;
+	};
+	TArray<FBridge> JetBridges;
+	/** What we know about each stand: its frame, axes and code letter. */
+	struct FStandInfo
+	{
+		FVector2D Nose, Fwd;
+		TCHAR Code = 'C';
+		double Pitch = 0;
+		FFlatFrame Frame;
+		TArray<int32> Bridges;
+		bool bServed = false;
+	};
+	TArray<FStandInfo> StandInfo;
+	/** A service vehicle driving to or from a stand, or parked at it. */
+	struct FMover
+	{
+		TObjectPtr<UProceduralMeshComponent> Mesh;
+		int32 Stand = -1;
+		TArray<FVector2D> Path;
+		TArray<bool> Reverse;   // per segment: driven backwards
+		double S = 0, Delay = 0;
+		bool bLeaving = false, bDone = false;
+		FVector2D SpotFwd;
+	};
+	TArray<FMover> Movers;
+	void BuildBridgeSection(FBridge& Br);
+	void StepTurnarounds(double Dt);
+	int32 PlayerStand = -1;
+	FVector PlayerStart = FVector::ZeroVector;   // the player's position last tick
+	double PlayerMoving = 0;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UProceduralMeshComponent> Bridges;
 	double AirportLat = 0, AirportLon = 0;
 	int32 WigWag = -1;
 	UPROPERTY(Transient)

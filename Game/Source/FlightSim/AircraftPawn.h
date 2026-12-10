@@ -441,6 +441,10 @@ private:
 	double Elevator = 0, Aileron = 0, Rudder = 0, Throttle = 0;
 	int32 FlapDetent = 0;
 	double LookYaw = 0, LookPitch = -8;
+	FVector ShotCamOrigin = FVector::ZeroVector;   // -ShotCam=: where the aircraft started
+	/** The pushback tug, shown while it is connected. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UProceduralMeshComponent> Tug;
 	double FanPhase = 0;
 
 	// -FlightTest: a scripted take-off and climb, logged once a second, that quits after a set time.

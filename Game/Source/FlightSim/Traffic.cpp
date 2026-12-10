@@ -2,6 +2,10 @@
 
 #include "AircraftPawn.h"
 #include "AirportActor.h"
+#include "AircraftTypes.h"
+#include "EngineUtils.h"
+#include "GroundVehicles.h"
+#include "ProceduralMeshComponent.h"
 #include "Animation/AnimSequence.h"
 #include "CesiumGeoreference.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -143,15 +147,31 @@ bool ATrafficActor::SetUp()
 	RwyLength = FVector2D::Distance(Thr, Far);
 	RwyHeight = Best->HeightM[BestEnd];
 	HoldM = Best->WidthM >= 45 ? 76.0 : 60.0;
-	Airliner = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Aircraft/B777_300ER/B777_300ER.B777_300ER"));
-	GearClip = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/Aircraft/B777_300ER/AS_Gear.AS_Gear"));
 	bRadio = !FParse::Param(FCommandLine::Get(), TEXT("NoTrafficRadio"));
 	// -TrafficSeed= repeats a run; otherwise every flight gets different callsigns and gates.
 	int32 Seed = int32(FDateTime::Now().GetTicks() % 1000000);
 	FParse::Value(FCommandLine::Get(), TEXT("TrafficSeed="), Seed);
 	Rng.Initialize(Seed);
 	UE_LOG(LogTraffic, Log, TEXT("Traffic at %s uses runway %s (%.0f m)"), *Icao, *RunwayIdent, RwyLength);
-	return Airliner != nullptr;
+	return true;
+}
+
+AAirportActor* ATrafficActor::FindAirportActor() const
+{
+	for (TActorIterator<AAirportActor> It(GetWorld()); It; ++It)
+	{
+		if (It->Icao.Equals(Icao, ESearchCase::IgnoreCase))
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+const FAircraftType& ATrafficActor::TypeFor(int32 Stand)
+{
+	const TCHAR Code = Airport->Stands.IsValidIndex(Stand) ? Airport->Stands[Stand].Code : 'C';
+	return FAircraftType::ForStand(Code, uint32(Rng.RandRange(0, 9999)));
 }
 
 void ATrafficActor::Radio(const FString& Station, const FString& Text, const FString& Spoken, const FString& Voice)
@@ -168,26 +188,42 @@ TArray<FTrafficCall> ATrafficActor::TakeCalls()
 	return MoveTemp(Calls);
 }
 
-ATrafficActor::FPlane* ATrafficActor::NewPlane()
+ATrafficActor::FPlane* ATrafficActor::NewPlane(const FAircraftType& Type)
 {
 	FPlane& Pl = Planes.AddDefaulted_GetRef();
-	const int32 Airline = Rng.RandRange(0, UE_ARRAY_COUNT(Airlines) - 1);
-	const int32 Number = Rng.RandRange(12, 989);
-	const FString Num = FString::FromInt(Number);
-	Pl.Callsign = FString::Printf(TEXT("%s %s"), Airlines[Airline][0], *Num);
-	Pl.Spoken = FString::Printf(TEXT("%s %s"), Airlines[Airline][1], *FlightRadio::Digits(Num).Replace(TEXT("niner"), TEXT("nine")));
+	Pl.Type = &Type;
+	Pl.Vr = Type.RotateKts * 0.5144;
+	Pl.Vapp = Type.ApproachKts * 0.5144 * 0.95;
+	if (Type.bPiston)
+	{
+		// N-numbers: N, three digits and two letters, said in full.
+		const FString Reg = FString::Printf(TEXT("N%d%c%c"), Rng.RandRange(100, 999), TCHAR('A' + Rng.RandRange(0, 25)), TCHAR('A' + Rng.RandRange(0, 25)));
+		Pl.Callsign = Reg;
+		Pl.Spoken = TEXT("Cessna ") + FlightRadio::Phonetic(Reg.RightChop(1));
+	}
+	else
+	{
+		const int32 Airline = Rng.RandRange(0, UE_ARRAY_COUNT(Airlines) - 1);
+		const FString Num = FString::FromInt(Rng.RandRange(12, 989));
+		Pl.Callsign = FString::Printf(TEXT("%s %s"), Airlines[Airline][0], *Num);
+		Pl.Spoken = FString::Printf(TEXT("%s %s"), Airlines[Airline][1], *FlightRadio::Digits(Num).Replace(TEXT("niner"), TEXT("nine")));
+	}
 	Pl.Voice = PilotVoices[(Serial++) % UE_ARRAY_COUNT(PilotVoices)];
 	USkeletalMeshComponent* M = NewObject<USkeletalMeshComponent>(this);
 	M->SetupAttachment(RootComponent);
-	M->SetSkinnedAssetAndUpdate(Airliner);
+	M->SetSkinnedAssetAndUpdate(LoadObject<USkeletalMesh>(nullptr, *Type.Mesh));
 	M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	M->SetCachedMaxDrawDistance(2500000.0f);
 	M->SetUsingAbsoluteLocation(true);
 	M->SetUsingAbsoluteRotation(true);
 	M->RegisterComponent();
-	if (GearClip)
+	// Retractable gear has a gear clip next to the model; fixed gear has none.
+	const FString ClipPath = FPaths::GetPath(Type.Mesh) + TEXT("/AS_Gear.AS_Gear");
+	Pl.GearClip = Type.bPiston ? nullptr : LoadObject<UAnimSequence>(nullptr, *ClipPath, nullptr, LOAD_NoWarn);
+	if (Pl.GearClip)
 	{
-		M->PlayAnimation(GearClip, false);
+		GearClips.AddUnique(Pl.GearClip);
+		M->PlayAnimation(Pl.GearClip, false);
 		M->SetPlayRate(0.0f);
 		M->SetPosition(0.0f, false);
 	}
@@ -198,14 +234,19 @@ ATrafficActor::FPlane* ATrafficActor::NewPlane()
 
 int32 ATrafficActor::PickFreeStand() const
 {
+	if (ForcedStand >= 0)
+	{
+		return ForcedStand;
+	}
 	FString PlayerGate;
 	FParse::Value(FCommandLine::Get(), TEXT("Gate="), PlayerGate);
 	TArray<int32> Free;
 	for (int32 K = 0; K < Airport->Stands.Num(); ++K)
 	{
 		const FStand& St = Airport->Stands[K];
-		if (!St.bHasGate || AAirportActor::IsStandTaken(*Airport, St) || St.Ref.Equals(PlayerGate, ESearchCase::IgnoreCase)
-			|| Planes.ContainsByPredicate([&](const FPlane& Pl) { return Pl.Stand == K; }))
+		auto Busy = [&](int32 I) { return AAirportActor::IsStandTaken(*Airport, Airport->Stands[I]) || Airport->Stands[I].Ref.Equals(PlayerGate, ESearchCase::IgnoreCase)
+			|| Planes.ContainsByPredicate([&](const FPlane& Pl) { return Pl.Stand == I; }); };
+		if (!St.bHasGate || Busy(K) || St.Overlaps.ContainsByPredicate(Busy))
 		{
 			continue;
 		}
@@ -246,7 +287,8 @@ void ATrafficActor::SpawnDeparture(bool bTaxiing)
 	{
 		return;
 	}
-	FPlane* Pl = NewPlane();
+	// A quarter of the aircraft already taxiing are light aircraft; the rest fit the stand they left.
+	FPlane* Pl = NewPlane(bTaxiing && Rng.FRand() < 0.25f ? FAircraftType::Find(TEXT("C172")) : TypeFor(Stand));
 	if (bTaxiing)
 	{
 		Pl->Path = Out;
@@ -259,9 +301,14 @@ void ATrafficActor::SpawnDeparture(bool bTaxiing)
 	{
 		Pl->Stand = Stand;
 		Pl->Phase = EPhase::AtGate;
-		Pl->Timer = Rng.FRandRange(5.0, 20.0);
+		Pl->Timer = ForcedStand >= 0 ? 70.0 : Rng.FRandRange(75.0, 140.0);
 		Pl->Path.Add(Local(St.Lat, St.Lon));
 		Pl->Heading = St.HeadingDeg;
+		// Boarding is already under way: bridge on, vehicles round it.
+		if (AAirportActor* Ap = FindAirportActor())
+		{
+			Ap->ServeStand(Stand, *Pl->Type, true, true);
+		}
 		UE_LOG(LogTraffic, Log, TEXT("%s at gate %s, departing"), *Pl->Callsign, *St.Ref);
 	}
 	Place(*Pl);
@@ -312,24 +359,32 @@ void ATrafficActor::CallTaxiOut(const FPlane& Pl, const FString& Via)
 
 void ATrafficActor::SpawnArrival()
 {
-	const int32 Stand = PickFreeStand();
-	if (Stand < 0)
+	// Some arrivals are light aircraft doing a touch and go, which need no stand.
+	const bool bTouchAndGo = Rng.FRand() < 0.2f;
+	const int32 Stand = bTouchAndGo ? -1 : PickFreeStand();
+	if (Stand < 0 && !bTouchAndGo)
 	{
 		return;
 	}
-	FPlane* Pl = NewPlane();
+	FPlane* Pl = NewPlane(bTouchAndGo ? FAircraftType::Find(TEXT("C172")) : TypeFor(Stand));
 	Pl->Stand = Stand;
+	Pl->bTouchAndGo = bTouchAndGo;
 	Pl->Phase = EPhase::Final;
 	constexpr double Out = 14800.0;   // 8 nm
 	Pl->Path.Add(Thr - RwyDir * Out);
 	Pl->Path.Add(Thr + RwyDir * RwyLength);
+	if (bTouchAndGo)
+	{
+		Pl->Path.Add(Thr + RwyDir * (RwyLength + 22000.0));
+	}
 	Pl->S = 0;
-	Pl->Speed = 74.0;
+	Pl->Speed = Pl->Vapp * 1.04;
 	Pl->Pitch = 2.5;
 	Pl->Alt = (Out + 350.0) * Glide;
 	Pl->Vs = -Pl->Speed * Glide;
 	Place(*Pl);
-	UE_LOG(LogTraffic, Log, TEXT("%s on an 8 nm final for %s, gate %s"), *Pl->Callsign, *RunwayIdent, *Airport->Stands[Stand].Ref);
+	UE_LOG(LogTraffic, Log, TEXT("%s (%s) on an 8 nm final for %s, %s"), *Pl->Callsign, *Pl->Type->Id, *RunwayIdent,
+		bTouchAndGo ? TEXT("touch and go") : *(TEXT("gate ") + Airport->Stands[Stand].Ref));
 	Radio(Icao + TEXT(" TOWER"), FString::Printf(TEXT("%s, %s tower, runway %s, continue."), *Pl->Callsign, *Icao, *RunwayIdent),
 		FString::Printf(TEXT("%s, runway %s, continue."), *Pl->Spoken, *FlightRadio::Digits(RunwayIdent)));
 }
@@ -460,6 +515,13 @@ void ATrafficActor::Tick(float DeltaSeconds)
 	{
 		bFirst = false;
 		SpawnDeparture(true);
+		// -TrafficGate=B14 also starts a departure boarding at that stand, for testing the turnaround.
+		if (FString Ref; FParse::Value(FCommandLine::Get(), TEXT("TrafficGate="), Ref))
+		{
+			ForcedStand = Airport->Stands.IndexOfByPredicate([&](const FStand& St) { return St.Ref.Equals(Ref, ESearchCase::IgnoreCase); });
+			SpawnDeparture(false);
+			ForcedStand = -1;
+		}
 	}
 	if (Clock >= NextDeparture)
 	{
@@ -499,6 +561,10 @@ void ATrafficActor::Tick(float DeltaSeconds)
 			{
 				Meshes.Remove(Planes[K].Mesh);
 				Planes[K].Mesh->DestroyComponent();
+			}
+			if (Planes[K].Tug)
+			{
+				Planes[K].Tug->DestroyComponent();
 			}
 			Planes.RemoveAt(K);
 		}
@@ -542,6 +608,22 @@ void ATrafficActor::Step(FPlane& Pl, double Dt)
 	switch (Pl.Phase)
 	{
 	case EPhase::AtGate:
+		// The turnaround winds down: vehicles leave and the bridge pulls back, then the tug comes.
+		if (!Pl.bServiceEnded && Pl.Timer < 50.0)
+		{
+			Pl.bServiceEnded = true;
+			if (AAirportActor* Ap = FindAirportActor())
+			{
+				Ap->ServeStand(Pl.Stand, *Pl.Type, false);
+			}
+		}
+		if (!Pl.Tug && Pl.Timer < 14.0 && !Pl.Type->bPiston)
+		{
+			Pl.Tug = AAirportActor::MakeVehicle(this, RootComponent, uint8(FlightGse::EKind::Tug), 0.0);
+			Pl.Tug->SetUsingAbsoluteLocation(true);
+			Pl.Tug->SetUsingAbsoluteRotation(true);
+			Pl.TugAway = 0;
+		}
 		if (Pl.Timer <= 0.0)
 		{
 			const FStand& St = Airport->Stands[Pl.Stand];
@@ -566,6 +648,7 @@ void ATrafficActor::Step(FPlane& Pl, double Dt)
 		}
 		break;
 	case EPhase::StartUp:
+		Pl.TugAway += 3.0 * Dt;
 		if (Pl.Timer <= 0.0)
 		{
 			FString Via;
@@ -620,22 +703,22 @@ void ATrafficActor::Step(FPlane& Pl, double Dt)
 		break;
 	}
 	case EPhase::TakeoffRoll:
-		Pl.Speed += 2.0 * Dt;
+		Pl.Speed += (Pl.Type->bPiston ? 1.3 : 2.0) * Dt;
 		Pl.S += Pl.Speed * Dt;
-		if (Pl.Speed > 78.0)
+		if (Pl.Speed > Pl.Vr * 0.98)
 		{
 			Pl.Pitch = FMath::Min(Pl.Pitch + 2.5 * Dt, 8.5);
 		}
-		if (Pl.Speed > 84.0)
+		if (Pl.Speed > Pl.Vr * 1.06)
 		{
 			Pl.Phase = EPhase::Climb;
 			Pl.Timer = 0;
 		}
 		break;
 	case EPhase::Climb:
-		Pl.Vs = FMath::Min(Pl.Vs + 1.5 * Dt, 11.0);
+		Pl.Vs = FMath::Min(Pl.Vs + 1.5 * Dt, Pl.Type->bPiston ? 3.6 : 11.0);
 		Pl.Alt += Pl.Vs * Dt;
-		Pl.Speed = FMath::Min(Pl.Speed + 0.8 * Dt, 100.0);
+		Pl.Speed = FMath::Min(Pl.Speed + 0.8 * Dt, Pl.Vr * 1.25);
 		Pl.S += Pl.Speed * Dt;
 		Pl.Pitch = FMath::Min(Pl.Pitch + 1.0 * Dt, 10.0);
 		if (-Pl.Timer > 4.0)
@@ -655,7 +738,7 @@ void ATrafficActor::Step(FPlane& Pl, double Dt)
 	case EPhase::Final:
 	{
 		const double Touch = Pl.Path.Cum[1] - RwyLength + 350.0;   // 350 m past the threshold
-		Pl.Speed = FMath::Max(Pl.Speed - 0.3 * Dt, 70.0);
+		Pl.Speed = FMath::Max(Pl.Speed - 0.3 * Dt, Pl.Vapp);
 		Pl.S += Pl.Speed * Dt;
 		const double OnSlope = (Touch - Pl.S) * Glide;
 		if (OnSlope > 9.0)
@@ -673,10 +756,12 @@ void ATrafficActor::Step(FPlane& Pl, double Dt)
 		if (!Pl.bCalled && Touch - Pl.S < 9500.0)
 		{
 			Pl.bCalled = true;
-			Radio(Tower, FString::Printf(TEXT("%s, runway %s, cleared to land."), *Pl.Callsign, *RunwayIdent),
-				FString::Printf(TEXT("%s, runway %s, cleared to land."), *Pl.Spoken, *RwySpoken));
-			Radio(Pl.Callsign, FString::Printf(TEXT("Cleared to land %s, %s."), *RunwayIdent, *Pl.Callsign),
-				FString::Printf(TEXT("Cleared to land %s, %s."), *RwySpoken, *Pl.Spoken), Pl.Voice);
+			const TCHAR* Clearance = Pl.bTouchAndGo ? TEXT("cleared touch and go") : TEXT("cleared to land");
+			const TCHAR* Readback = Pl.bTouchAndGo ? TEXT("Cleared touch and go") : TEXT("Cleared to land");
+			Radio(Tower, FString::Printf(TEXT("%s, runway %s, %s."), *Pl.Callsign, *RunwayIdent, Clearance),
+				FString::Printf(TEXT("%s, runway %s, %s."), *Pl.Spoken, *RwySpoken, Clearance));
+			Radio(Pl.Callsign, FString::Printf(TEXT("%s %s, %s."), Readback, *RunwayIdent, *Pl.Callsign),
+				FString::Printf(TEXT("%s %s, %s."), Readback, *RwySpoken, *Pl.Spoken), Pl.Voice);
 		}
 		if (Pl.Alt <= 0.0)
 		{
@@ -691,6 +776,13 @@ void ATrafficActor::Step(FPlane& Pl, double Dt)
 		Pl.Speed = FMath::Max(Pl.Speed - 2.0 * Dt, 9.0);
 		Pl.S += Pl.Speed * Dt;
 		Pl.Pitch = FMath::Max(Pl.Pitch - 1.5 * Dt, 0.0);
+		if (Pl.bTouchAndGo && Pl.Speed < Pl.Vapp * 0.8)
+		{
+			// Flaps up, full power, and off again.
+			Pl.Phase = EPhase::TakeoffRoll;
+			Pl.bCalled = false;
+			break;
+		}
 		if (Pl.Speed <= 16.0)
 		{
 			const FStand& St = Airport->Stands[Pl.Stand];
@@ -739,14 +831,23 @@ void ATrafficActor::Step(FPlane& Pl, double Dt)
 		if (Taxi(10.0))
 		{
 			Pl.Phase = EPhase::Parked;
-			Pl.Timer = 300.0;
+			Pl.Timer = Rng.FRandRange(150.0, 240.0);
 			Pl.Speed = 0;
+			if (AAirportActor* Ap = FindAirportActor())
+			{
+				Ap->ServeStand(Pl.Stand, *Pl.Type, true);
+			}
 		}
 		break;
 	case EPhase::Parked:
 		if (Pl.Timer <= 0.0)
 		{
-			Pl.Stand = -2;
+			// Turned round: it leaves again as a departure.
+			Pl.Phase = EPhase::AtGate;
+			Pl.Timer = 60.0;
+			Pl.bServiceEnded = false;
+			Pl.bCalled = Pl.bCalled2 = false;
+			UE_LOG(LogTraffic, Log, TEXT("%s turned round at gate %s, departing"), *Pl.Callsign, *Airport->Stands[Pl.Stand].Ref);
 		}
 		break;
 	}
@@ -783,9 +884,29 @@ void ATrafficActor::Place(FPlane& Pl)
 	const FVector Fwd = Flat * FMath::Cos(P) + Up * FMath::Sin(P);
 	const FVector BodyUp = Up * FMath::Cos(P) - Flat * FMath::Sin(P);
 	Pl.Mesh->SetWorldLocationAndRotation(At, FRotationMatrix::MakeFromXZ(Fwd, BodyUp).Rotator());
-	if (GearClip)
+	if (Pl.GearClip)
 	{
-		Pl.Mesh->SetPosition(float(Pl.Gear) * GearClip->GetPlayLength(), false);
+		Pl.Mesh->SetPosition(float(Pl.Gear) * Pl.GearClip->GetPlayLength(), false);
+	}
+	if (Pl.Tug)
+	{
+		if (Pl.TugAway > 40.0 || Pl.Phase > EPhase::StartUp)
+		{
+			Pl.Tug->DestroyComponent();
+			Pl.Tug = nullptr;
+			return;
+		}
+		// Under the nose wheel, facing the aircraft, until it unhooks after the push and drives
+		// forward and off to the right.
+		const FVector2D F = HeadingVector(Pl.Heading), Rt(F.Y, -F.X);
+		const FVector2D Hook = Pl.Pos - F * (Pl.Type->NoseGearX() - 3.3);
+		const double Ahead = FMath::Min(Pl.TugAway, 8.0), Side = FMath::Max(Pl.TugAway - 8.0, 0.0);
+		const FVector2D TugPos = Hook + F * Ahead + Rt * Side;
+		const FVector2D TugDir = Pl.TugAway > 8.0 ? (F * 0.3 + Rt).GetSafeNormal() : -F;
+		const FVector2D TLL = Geo::FromLocal(Airport->Lat, Airport->Lon, TugPos);
+		const FVector TugAt = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(TLL.X, TLL.Y, Airport->SurfaceHeight(TLL.Y, TLL.X)));
+		const FVector TugFwd = East * TugDir.X + North * TugDir.Y;
+		Pl.Tug->SetWorldLocationAndRotation(TugAt, FRotationMatrix::MakeFromXZ(TugFwd, Up).Rotator());
 	}
 }
 

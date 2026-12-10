@@ -19,6 +19,10 @@
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "CesiumGeoreference.h"
+#include "AirportActor.h"
+#include "GroundVehicles.h"
+#include "ProceduralMeshComponent.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
@@ -751,6 +755,16 @@ void AAircraftPawn::OnPushbackToggle()
 		FDM->CommandConsole(TEXT("external_reactions/pushback/magnitude"), TEXT("0"), Out);
 		FDM->Commands.ParkingBrake = 1;
 	}
+	// The tug itself, under the nose wheel and facing the aircraft, while it is connected.
+	if (bPushback && !Tug && Type && !Type->bPiston)
+	{
+		Tug = AAirportActor::MakeVehicle(this, Mesh, uint8(FlightGse::EKind::Tug), 0.0);
+		Tug->SetRelativeLocationAndRotation(FVector(-(Type->NoseGearX() - 3.3) * 100.0, 0.0, 0.0), FRotator(0.0, 180.0, 0.0));
+	}
+	if (Tug)
+	{
+		Tug->SetVisibility(bPushback);
+	}
 	UE_LOG(LogAircraft, Display, TEXT("Pushback tug %s"), bPushback ? TEXT("connected") : TEXT("disconnected, parking brake set"));
 }
 
@@ -878,6 +892,13 @@ void AAircraftPawn::ApplyType()
 	ClipFlapDeg = T.ClipFlapDeg;
 	FanRpmAtFullN1 = T.FanRpmAtFull;
 	ChaseArm->TargetArmLength = float(T.ChaseArmCm);
+	// For screenshots: -ChaseYaw= and -ChasePitch= (degrees) and -ChaseDist= (metres) set the outside view.
+	FParse::Value(FCommandLine::Get(), TEXT("ChaseYaw="), LookYaw);
+	FParse::Value(FCommandLine::Get(), TEXT("ChasePitch="), LookPitch);
+	if (double Dist = 0; FParse::Value(FCommandLine::Get(), TEXT("ChaseDist="), Dist))
+	{
+		ChaseArm->TargetArmLength = float(Dist * 100.0);
+	}
 	auto At = [](const FVector& P) { return FVector(-P.X * 100.0, P.Y * 100.0, P.Z * 100.0); };
 	for (int32 K = 0; K < NumExtLights && K < T.Lights.Num(); ++K)
 	{
@@ -969,6 +990,35 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	UpdateLights(DeltaSeconds);
 	UpdateFlightLog(DeltaSeconds);
 	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
+	// -ShotCam=east,north,up,heading,pitch: for screenshots, the outside camera held still that
+	// many metres from where the aircraft started, looking along that heading and pitch.
+	static FString ShotCam;
+	static const bool bShotCam = FParse::Value(FCommandLine::Get(), TEXT("ShotCam="), ShotCam, false);
+	if (bShotCam)
+	{
+		TArray<FString> V;
+		ShotCam.ParseIntoArray(V, TEXT(","));
+		if (V.Num() == 5)
+		{
+			if (ShotCamOrigin.IsZero())
+			{
+				ShotCamOrigin = GetActorLocation();
+				UE_LOG(LogAircraft, Display, TEXT("ShotCam origin %s"), *ShotCamOrigin.ToString());
+			}
+			const ACesiumGeoreference* Georef = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
+			const FMatrix Enu = Georef->ComputeEastSouthUpToUnrealTransformation(ShotCamOrigin);
+			const FVector East = Enu.TransformVector(FVector::XAxisVector).GetSafeNormal(), North = -Enu.TransformVector(FVector::YAxisVector).GetSafeNormal();
+			const FVector Up = Enu.TransformVector(FVector::ZAxisVector).GetSafeNormal();
+			const double H = FMath::DegreesToRadians(FCString::Atod(*V[3])), P = FMath::DegreesToRadians(FCString::Atod(*V[4]));
+			const FVector Look = (East * FMath::Sin(H) + North * FMath::Cos(H)) * FMath::Cos(P) + Up * FMath::Sin(P);
+			ChaseArm->TargetArmLength = 0.0f;
+			ChaseArm->bEnableCameraLag = ChaseArm->bEnableCameraRotationLag = false;
+			ChaseArm->SetUsingAbsoluteLocation(true);
+			ChaseArm->SetUsingAbsoluteRotation(true);
+			ChaseArm->SetWorldLocationAndRotation(ShotCamOrigin + (East * FCString::Atod(*V[0]) + North * FCString::Atod(*V[1]) + Up * FCString::Atod(*V[2])) * 100.0,
+				FRotationMatrix::MakeFromXZ(Look, Up).Rotator());
+		}
+	}
 	if (IsCockpitView())
 	{
 		NoseCamera->SetRelativeRotation(FRotator(CockpitPitch, CockpitYaw, 0.0));
@@ -1181,6 +1231,14 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 		Elevator = 0;
 		Aileron = 0;
 		Rudder = 0;
+		LogTest();
+		return;
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("FlightTestParked")))
+	{
+		// Engines at idle and the parking brake on, for screenshots of the airport round it.
+		Elevator = Aileron = Rudder = 0;
+		FDM->Commands.ParkingBrake = 1;
 		LogTest();
 		return;
 	}

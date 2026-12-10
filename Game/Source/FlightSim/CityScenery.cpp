@@ -391,6 +391,67 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 				}
 			}
 		}
+		// Nothing grows or stands on an airport's movement area: no tree or building on a runway
+		// strip (105 m beyond each edge and 300 m past each end, about a code 4 strip), on a
+		// taxiway's strip or on an apron.
+		struct FKeepOut { TArray<FVector2D> P; double Reach; bool bArea; FBox2D Box; };
+		TArray<FKeepOut> KeepOut;
+		for (const FAirport* A : FAirportDatabase::Get().Near(Lat0, Lon0, 20000))
+		{
+			for (const FRunway& R : A->Runways)
+			{
+				const FVector2D E0 = Geo::ToLocal(Lat0, Lon0, R.Ends[0].Lat, R.Ends[0].Lon), E1 = Geo::ToLocal(Lat0, Lon0, R.Ends[1].Lat, R.Ends[1].Lon);
+				const FVector2D U = (E1 - E0).GetSafeNormal();
+				KeepOut.Add({ { E0 - U * 300.0, E1 + U * 300.0 }, R.WidthM / 2 + 105.0, false, FBox2D(ForceInit) });
+			}
+			for (const FPavement& Pv : A->Pavements)
+			{
+				if (Pv.Kind == FPavement::EKind::Building)
+				{
+					continue;
+				}
+				FKeepOut K{ {}, Pv.IsArea() ? 5.0 : Pv.WidthM / 2 + 20.0, Pv.IsArea(), FBox2D(ForceInit) };
+				for (const FVector2D& LL : Pv.LonLat)
+				{
+					K.P.Add(Geo::ToLocal(Lat0, Lon0, LL.Y, LL.X));
+				}
+				KeepOut.Add(MoveTemp(K));
+			}
+		}
+		for (FKeepOut& K : KeepOut)
+		{
+			for (const FVector2D& X : K.P)
+			{
+				K.Box += X;
+			}
+			K.Box = K.Box.ExpandBy(K.Reach);
+		}
+		KeepOut.RemoveAll([&](const FKeepOut& K) { return !K.Box.Intersect(TileBox); });
+		auto OnAirfield = [&](const FVector2D& Q)
+		{
+			for (const FKeepOut& K : KeepOut)
+			{
+				if (!K.Box.IsInside(Q))
+				{
+					continue;
+				}
+				if (K.bArea && Inside(K.P, Q))
+				{
+					return true;
+				}
+				for (int32 I = 0; I + 1 < K.P.Num(); ++I)
+				{
+					const FVector2D D = K.P[I + 1] - K.P[I];
+					const double T = D.SizeSquared() > 0 ? FMath::Clamp(FVector2D::DotProduct(Q - K.P[I], D) / D.SizeSquared(), 0.0, 1.0) : 0.0;
+					if (FVector2D::Distance(Q, K.P[I] + D * T) < K.Reach)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		};
+		int32 KeptOff = 0;
 		TArray<FCityBuilding> Buildings;
 		for (FPavement& B : P->Buildings)
 		{
@@ -416,6 +477,11 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 			{
 				continue;
 			}
+			if (OnAirfield(Mid))
+			{
+				++KeptOff;
+				continue;
+			}
 			Out.B = MoveTemp(B);
 			Buildings.Add(MoveTemp(Out));
 		}
@@ -430,6 +496,11 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 				return;
 			}
 			const FVector2D L = Geo::ToLocal(Lat0, Lon0, Lat, Lon);
+			if (OnAirfield(L))
+			{
+				++KeptOff;
+				return;
+			}
 			const double Drop = L.SizeSquared() / (2.0 * Geo::EarthRadiusM);
 			const double Z = T->GroundHeightNow(Lat, Lon) - H0 - Drop;
 			Trees.Add({ FVector(L.X * 100.0, -L.Y * 100.0, Z * 100.0), float(Size), bConifer });
@@ -463,6 +534,10 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 		for (const FVector2D& LL : P->Trees)
 		{
 			Plant(LL.Y, LL.X, Rand.FRandRange(5.0f, 9.0f), Rand.FRand() < 0.1f);
+		}
+		if (KeptOff > 0)
+		{
+			UE_LOG(LogTemp, Log, TEXT("CITY tile at %.3f, %.3f: %d trees and buildings kept off the airfield"), Lat0, Lon0, KeptOff);
 		}
 		const FVector Origin = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(Lon0, Lat0, H0));
 		const FTransform Frame(Geo->ComputeEastSouthUpToUnrealTransformation(Origin));

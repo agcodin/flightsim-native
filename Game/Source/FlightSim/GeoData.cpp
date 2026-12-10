@@ -455,7 +455,75 @@ TArray<FStand> FAirport::ParseStands(const FString& Json)
 		}
 		Out.Add(MoveTemp(S));
 	}
+
+	// Code letters. Stands along a terminal are spaced by the wingspan they are built for plus the
+	// wingtip clearance (4.5 m for code C, 7.5 m above), so the distance to the nearest stand beside
+	// this one, facing about the same way, gives the letter. Stands whose stop marks are closer than
+	// 24 m are alternatives drawn over each other, not neighbours. A stand with no neighbour keeps C,
+	// or E if it is a gate with nothing within 90 m. Gates are never light aircraft stands.
+	for (int32 I = 0; I < Out.Num(); ++I)
+	{
+		FStand& S = Out[I];
+		const FVector2D Fwd(FMath::Sin(FMath::DegreesToRadians(S.HeadingDeg)), FMath::Cos(FMath::DegreesToRadians(S.HeadingDeg)));
+		double Pitch = 1e9, Nearest = 1e9;
+		for (int32 J = 0; J < Out.Num(); ++J)
+		{
+			const FStand& O = Out[J];
+			if (J == I)
+			{
+				continue;
+			}
+			const FVector2D D = Geo::ToLocal(S.Lat, S.Lon, O.Lat, O.Lon);
+			const double Gap = D.Size();
+			const bool bSameWay = FMath::Abs(FMath::FindDeltaAngleDegrees(S.HeadingDeg, O.HeadingDeg)) < 35.0;
+			if (S.bHasGate && O.bHasGate && Gap < 24.0 && bSameWay)
+			{
+				S.Overlaps.Add(J);
+				continue;
+			}
+			Nearest = FMath::Min(Nearest, Gap);
+			const double Along = FMath::Abs(FVector2D::DotProduct(D, Fwd)), Across = FMath::Abs(FVector2D::CrossProduct(Fwd, D));
+			if (Gap > 3.0 && Across > Along && bSameWay)
+			{
+				Pitch = FMath::Min(Pitch, Across);
+			}
+		}
+		if (Pitch > 150.0)
+		{
+			S.PitchM = 0;
+			S.Code = S.bHasGate && Nearest > 90.0 ? 'E' : 'C';
+			continue;
+		}
+		S.PitchM = Pitch;
+		S.Code = Pitch < 24.0 && !S.bHasGate ? 'A' : Pitch < 48.0 ? 'C' : Pitch < 64.0 ? 'D' : Pitch < 82.0 ? 'E' : 'F';
+	}
 	return Out;
+}
+
+double FStand::CodeSpanM(TCHAR Code)
+{
+	switch (Code)
+	{
+	case 'A': return 15.0;
+	case 'B': return 24.0;
+	case 'C': return 36.0;
+	case 'D': return 52.0;
+	case 'E': return 65.0;
+	default: return 80.0;
+	}
+}
+
+double FStand::CodeLengthM(TCHAR Code)
+{
+	switch (Code)
+	{
+	case 'A': return 10.0;
+	case 'B': return 27.0;
+	case 'C': return 40.0;
+	case 'D': return 55.0;
+	case 'E': return 74.0;
+	default: return 73.0;
+	}
 }
 
 TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWidthM)

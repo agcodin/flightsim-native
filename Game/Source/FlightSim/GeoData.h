@@ -61,6 +61,22 @@ struct FStand
 	double Lat = 0, Lon = 0, HeadingDeg = 0;
 	bool bHasGate = false;
 	double GateLat = 0, GateLon = 0;
+	/**
+	 * The ICAO code letter of the biggest aircraft the stand takes, worked out from how far it is
+	 * from the stand beside it: 'A' light aircraft, 'C' 737 and A320, 'D', 'E' 777, 'F' A380 size.
+	 */
+	TCHAR Code = 'C';
+	/** Centre to centre distance to the stand beside it, metres (0 if it has none). */
+	double PitchM = 0;
+	/**
+	 * Stands drawn over this one (indices into the airport's Stands): big airports paint one wide
+	 * stand over two narrow ones and use one layout at a time, so only one of them can be taken.
+	 */
+	TArray<int32> Overlaps;
+
+	/** Wingspan and length of the biggest aircraft a stand of this code letter is laid out for. */
+	static double CodeSpanM(TCHAR Code);
+	static double CodeLengthM(TCHAR Code);
 };
 
 struct FAirport

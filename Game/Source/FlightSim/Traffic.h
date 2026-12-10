@@ -73,6 +73,17 @@ private:
 		double Blocked = 0, IgnoreBlockUntil = 0;
 		int32 Stand = -1;
 		bool bReverse = false, bCalled = false, bCalled2 = false;
+		/** Its type, and the speeds that go with it (m/s): rotation and final approach. */
+		const struct FAircraftType* Type = nullptr;
+		double Vr = 80, Vapp = 80;
+		TObjectPtr<UAnimSequence> GearClip;
+		/** The pushback tug, from a few seconds before pushback until it drives off after it. */
+		TObjectPtr<class UProceduralMeshComponent> Tug;
+		double TugAway = 0;
+		/** Ground handling at the gate has finished (the bridge is pulling back). */
+		bool bServiceEnded = false;
+		/** A light aircraft doing a touch and go instead of a full stop. */
+		bool bTouchAndGo = false;
 		FVector2D Pos = FVector2D::ZeroVector;
 		double Heading = 0;   // true, degrees
 	};
@@ -91,7 +102,11 @@ private:
 	bool IsBlocked(const FPlane& Pl) const;
 	int32 PickFreeStand() const;
 	bool PlanTaxi(const FVector2D& From, const FVector2D& To, FPath& Out, FString& Via) const;
-	FPlane* NewPlane();
+	/** A new aircraft of this type, with a made-up airline callsign (or an N-number for a light aircraft). */
+	FPlane* NewPlane(const struct FAircraftType& Type);
+	/** A type for a stand: one that fits it, picked at random. */
+	const struct FAircraftType& TypeFor(int32 Stand);
+	class AAirportActor* FindAirportActor() const;
 	void Radio(const FString& Station, const FString& Text, const FString& Spoken, const FString& Voice = TEXT("Samantha"));
 	FVector2D Local(double Lat, double Lon) const;
 	/** Along and across the AI runway from end RunwayEnd, in metres. */
@@ -106,13 +121,12 @@ private:
 	double Clock = 0, NextDeparture = 100, NextArrival = 50;
 	bool bFirst = true;
 	int32 Serial = 0;
+	int32 ForcedStand = -1;   // -TrafficGate=: the stand the first gate departure uses
 	double NextStatus = 30;
 	FRandomStream Rng;
 	TArray<FTrafficCall> Calls;
 	UPROPERTY(Transient)
-	TObjectPtr<class USkeletalMesh> Airliner;
-	UPROPERTY(Transient)
-	TObjectPtr<UAnimSequence> GearClip;
+	TArray<TObjectPtr<UAnimSequence>> GearClips;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USkeletalMeshComponent>> Meshes;
 };

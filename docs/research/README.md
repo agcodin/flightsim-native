@@ -75,14 +75,25 @@ Known gaps in the cockpits:
 
 ## What we already do on the airport side
 
-- Floodlight masts go behind every second gate stand, 85 m behind the nose and 32 m to the side, with
-  a 50 m spacing rule (`AirportActor.cpp`, apron floodlights). That puts them behind a 777's tail, but
-  for a 737 stand the mast can land in the taxilane, so the placement should use the stand's code
-  letter.
-- Jet bridges go at stands whose gate is mapped on the terminal, always one per stand.
-- Parked airliners at the departure airport are all our 777, scaled down where a stand is small.
+- Every stand has an ICAO code letter from its spacing. It decides which types park there, whether
+  it gets one jet bridge or two and where the floodlight mast may stand.
+- Parked aircraft and AI traffic use the type that fits the stand, from the 777, 737, A320 and C172.
+- Stands have their lead-in line, a stop bar per type, the red equipment restraint line, a hatched
+  jet bridge box and a service road along the terminal.
+- Parked aircraft have chocks, cones and a GPU, and about 40% have loaders, carts, catering and fuel
+  trucks on the right side.
+- The player's stand and the AI stands run a turnaround. The bridge docks and retracts, vehicles drive
+  in and out, and a tug pushes back.
+- Runways have stop bars and guard lights at every holding position, PAPIs, approach lights by
+  runway size (ALSF-2, MALSR or strobes), distance remaining signs, windsocks and a beacon.
+  Taxiway lights inside a runway strip alternate green and yellow.
+- Runways 30 m wide and 1,500 m long get localizer arrays and glideslope masts.
+- Trees and buildings from the city scenery are kept off runway strips, taxiways and aprons.
 
 ## What to build next, in order
+
+Items 1 to 7 were built on 2026-12-10. The ILS critical area hold markings in item 6 are still to
+do, and so is item 8.
 
 1. Give each stand a code letter from its size or OSM tags, and use it everywhere. It sets which
    aircraft can park there, how many jet bridges it gets (one for C, two for E and F) and where the

@@ -212,6 +212,11 @@ the end to check their directions. Add `-FlightTestShots` (without `-NullRHI`) f
 `-Airport=KDEN -Runway=34L` to start somewhere else, or `-FlightTestRTO` for a rejected take-off from 120 kt with full brakes, speedbrake and
 reversers, which logs the stopping distance (about 1,140 m from brake release).
 
+For looking at the airport, `-FlightTestParked` keeps the aircraft still with the parking brake on,
+and `-NoHud` hides the HUD. `-ChaseYaw=`, `-ChasePitch=` and `-ChaseDist=` (degrees and metres) move
+the chase camera round the aircraft. `-ShotCam=east,north,up,heading,pitch` holds the camera still
+at that many metres from where the aircraft started, looking along that heading and pitch.
+
 `-FlightTestAutopilot` checks the modes after a take-off. From 1,000 ft the autopilot climbs to
 5,000 ft at 230 kt while turning 90 degrees right, then turns back through 180. It levels within a
 few feet of 5,000 and holds 230 kt.
@@ -508,14 +513,30 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   it, because OpenStreetMap's aprons often stop short of the terminal. Without the pad, the nose
   gear's ground trace found raw terrain a metre above the apron and threw the aircraft into the
   air as soon as the terrain tiles loaded.
+- **Stand sizes.** Each stand gets an ICAO code letter from the distance to its nearest neighbour
+  on either side (under 48 m is code C, under 64 m D, under 82 m E, else F). Stands without a gate
+  that are closer than 24 m are code A, for light aircraft. Two stands with the same gate less than
+  24 m apart are taken as one stand mapped two ways (a wide-body stand that can also take two
+  narrow-bodies), so they don't count as each other's neighbours and only one of them is used at a
+  time. SFO's 115 stands come out as 72 C, 19 D, 19 E and 5 F.
 - **Parked airliners.** About 45% of the departure airport's gates (chosen by a hash of the stand
-  ref, so the same ones each time) get an airliner, which is our own 777 standing in its reference
-  pose with the gear down. Where stands are closer together than the 777's 65 m span it shrinks to
-  about a narrow-body's size, down to half scale. The player's `-Gate=` stand stays empty. SFO gets
-  50. They render as static meshes without shadows, and still cost about a quarter of the frame
-  rate in an offscreen test on this Mac, so `-NoParked` leaves them out.
+  ref, so the same ones each time) get an aircraft that fits the stand. Code C and D stands get a 737
+  or an A320, and E and F stands mostly get a 777 with a narrow-body on a quarter of them. Code A
+  stands get the C172. None is scaled. The player's `-Gate=` stand stays empty. SFO gets 46 (17 737s,
+  5 777s and 24 A320s). They render as static meshes without shadows, and `-NoParked` leaves them
+  out.
+- **Stand markings.** Each stand has its yellow lead-in line and a stop bar for each type that fits,
+  labelled with the type and placed so that type's nose wheel stops on it. A red line marks the
+  equipment restraint area round the nose, and a red and white hatched box shows where the jet
+  bridge's wheels run. Where the terminal is more than 14 m from the nose, a white service road runs
+  along the head of the stands.
+- **Ground vehicles.** Every parked aircraft has chocks at its nose wheel, cones at its wingtips and
+  tail, and a ground power unit under its nose. About 40% are in the middle of a turnaround, with
+  belt loaders or container loaders and their baggage carts at the forward and aft holds, catering
+  trucks lifted to the right-hand doors and a fuel truck under the right wing. Everything is on the
+  right side, away from the jet bridge. Empty gates have a spare tug or cart train beside them. SFO
+  gets about 600 vehicles, all built from boxes.
 
-![Airliners parked along SFO's piers](docs/screens/ksfo_parked_airliners.png)
 - **Nearby airports.** Every two seconds the game mode builds the airports within 40 km of the
   aircraft and removes those beyond 60 km. Starting at SFO brings in Oakland, Moffett, Hayward and
   Half Moon Bay.
@@ -529,6 +550,27 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   last 300 m, and the edge lights turn amber over the last 600 m. The threshold bar is green from
   the approach, and the touchdown zone lights only face the pilot landing on them. `-Time=21` shows
   them at night.
+- **Approach lights by runway size.** Runways of 2,400 m or more at big airports get ALSF-2, with
+  a crossbar at 300 m and another at 150 m, red side rows over the inner 270 m and a flashing
+  "rabbit" running in towards the runway twice a second. Other runways 30 m wide and 1,500 m long
+  get MALSR (bars every 60 m out to 420 m, a crossbar at 300 m and five flashers). Smaller ones get
+  a pair of white strobes beside the threshold.
+- **Taxiway lead-off lights.** Taxiway centreline lights that are within a runway's strip
+  alternate green and yellow, so a pilot can see when they are on or near a runway.
+- **Distance remaining signs.** Runways 1,500 m or longer and 30 m or wider get a black sign with a
+  white number every 1,000 ft along the left side, giving the thousands of feet left. The back face
+  gives the count for the other direction. None stands where a taxiway joins. SFO gets 31.
+- **Windsocks and beacon.** An orange and white windsock stands 150 m in from each runway end and
+  110 m to the side. It blows downwind and hangs lower in light wind, from the `-Wind=` setting, and
+  has a light on top. The beacon flashes white and green in turn on top of the tower, or on the
+  tallest building if the tower isn't mapped (as at SFO).
+- **ILS antennas.** Each end of those runways gets a localizer array (16 masts on a frame 40 m wide,
+  300 m past the far end, with red lights on its ends) and a red and white glideslope mast with its
+  hut, 300 m in from the threshold and 120 m to whichever side is clear of taxiways.
+
+| A distance remaining sign beside 28L | The 28L glideslope mast, with a windsock beyond |
+| --- | --- |
+| ![](docs/screens/ksfo_distance_sign.png) | ![](docs/screens/ksfo_glideslope_windsock.png) |
 
 ![Short of SFO's 28L at 21:00](docs/screens/ksfo_28L_night_lights.png)
 
@@ -539,9 +581,12 @@ At night the airport is lit as well as dotted with lights.
   whether it is lit. Terminals light about half of theirs, offices fewer and hangars and garages
   few, mostly warm and some cool white, at slightly different brightness. The walls' vertex alpha
   carries the building's use to the material.
-- **Apron floodlights.** A 25 m mast with a lamp head stands behind every second gate stand,
-  between it and the next (up to 80 an airport). Each has a real spotlight, warm white and
-  shadowless, that lights a pool of apron about 90 m across. SFO gets about 50.
+- **Apron floodlights.** A 25 m mast with a lamp head stands at every second gate stand (up to 80
+  an airport). It goes at the head of the stand on the line between it and the next, else at the
+  tail corner, else behind the tail past the taxilane. A spot is refused if it is inside any stand's
+  box, within 24 m of a taxiway, 7 m of a jet bridge, 150 m of a runway or 50 m of another mast.
+  Each has a real spotlight, warm white and shadowless, that lights a pool of apron about 90 m
+  across.
 - **Glow on the ground.** Every runway edge, centreline, approach and taxiway light has a soft
   pool of its colour on the pavement under it (`M_LightPool`, additive quads). Together they make
   the lines of lights glow and look as though the pavement reflects them.
@@ -549,10 +594,21 @@ At night the airport is lit as well as dotted with lights.
 
 ![Pushing back from B12 at 21:00](docs/screens/ksfo_apron_night.png)
 
-Stands whose gate is mapped on the terminal get a jet bridge in its parked position. Each bridge
-is a rotunda on a column at the gate, a two-part telescoping tunnel with a band of windows, a
-support leg on a wheeled bogie and a glazed cab drawn back 3 m from where a 777's forward left door
-would be. SFO gets 102. Taxiway signs follow FAA colours. A red runway holding position sign such
+Stands whose gate is mapped on the terminal get a jet bridge, and code E and F stands get a second
+one to the aircraft's second door. Each bridge is a rotunda on a column at the gate, a sloped
+two-part telescoping tunnel with a band of windows, a support leg on a wheeled bogie and a glazed
+cab. A bridge at an empty stand waits drawn back from where its door would be. At a parked aircraft
+it is docked at the door, with the cab floor at the door sill, so it slopes up or down to suit the
+type. SFO gets 122.
+
+The player's `-Gate=` stand starts mid-turnaround, with the bridge docked and the vehicles parked
+round the aircraft. Asking for pushback (or starting to move) ends it. The bridge pulls back, the
+vehicles go, and a tug appears under the nose wheel while it pushes. AI departures do the same.
+Their trucks drive off along the service road 50 s before pushback, their bridge retracts and a tug
+pushes them back. AI arrivals are met by the bridge and the vehicles, which drive in one at a time.
+`-TrafficGate=B14` sends the first AI departure to that stand to watch it.
+
+![An A320 mid-turnaround at B12, with 737s and A320s on the stands beyond](docs/screens/ksfo_stands_turnaround.png) Taxiway signs follow FAA colours. A red runway holding position sign such
 as `10R-28L` stands 9 m to the left of the taxiway at every hold-short line, naming first the
 runway end whose threshold is to the pilot's left, with the black and yellow location sign for the
 taxiway outboard of it. Thirty metres before each junction of differently named taxiways a sign
@@ -584,7 +640,8 @@ Buildings come from Overture's prebuilt tiles in `Game/Data/Buildings` where the
 browser sim and are copied from it), else from OpenStreetMap through Overpass. They are extruded
 from their outlines in a spread of wall colours with windows lit at night. Woods, parks and single
 trees mapped in OpenStreetMap become instanced broadleaf and conifer trees. Buildings the airport
-already drew are left out. It runs only in the open world (no Cesium ion token), where the terrain
+already drew are left out, and so is any tree or building on a runway strip (105 m either side and
+300 m past each end), within 20 m of a taxiway or on an apron. It runs only in the open world (no Cesium ion token), where the terrain
 heights under the buildings match the globe. `-NoCity` turns it off.
 
 ## Start menu
@@ -730,19 +787,25 @@ approach with the gear going down, and a 400 fpm touchdown with reversers) to
 
 ## AI traffic
 
-`ATrafficActor` (`Game/Source/FlightSim/Traffic.*`) runs AI 777s at the departure airport. They
-follow scripted paths instead of JSBSim, so each costs about as much as a parked one. They use the
+`ATrafficActor` (`Game/Source/FlightSim/Traffic.*`) runs AI aircraft at the departure airport. Each
+gate departure and arrival is the type that fits its stand (a 777 at most code E and F stands, a
+737 or A320 elsewhere), and about a quarter of the taxiing departures and a fifth of the arrivals
+are C172s. The Cessnas use N-numbers, spoken as "Cessna" and the registration, and the arrivals
+among them do touch-and-goes instead of taxiing in. Every type uses its own rotation, approach and
+climb speeds. They follow scripted paths instead of JSBSim, so each costs about as much as a parked one. They use the
 runway parallel to the player's departure runway when there is one (28R when you leave from 28L at
 SFO), so they don't land on top of you.
 
-- Departures wait at a free gate, push back 60 m, start up for 20 s, then taxi at up to 20 kt along
+- Departures wait at a free gate with their turnaround under way, then the trucks leave, the bridge
+  pulls back and a tug pushes them back 60 m, start up for 20 s, then taxi at up to 20 kt along
   OpenStreetMap's taxiways. They slow to 8 kt for turns and stop at the hold-short line. Tower clears
   them once the runway is clear, with no arrival inside 7 km and nobody else on it, the player
   included. They roll at 2 m/s², rotate at about 150 kt, retract the gear and climb out at 2,000 fpm
   until they are 22 km past the runway.
 - Arrivals start 8 nm out on a 3 degree glide path at 140 kt, flare at 9 m and touch down about
-  500 m past the threshold. They brake to taxi speed and taxi to a free gate, where they stay for
-  5 minutes.
+  500 m past the threshold. They brake to taxi speed and taxi to a free gate, where the bridge docks
+  and the vehicles come out to them. After 2.5 to 4 minutes they become a departure from that
+  gate.
 - A taxiing aircraft stops for anyone within 75 m ahead of it, the player too. If two meet nose to
   nose, one goes ahead after 30 s.
 - Ground and tower call them on the radio with the same voice as your controllers. The pilots read

@@ -36,6 +36,25 @@ struct FAircraftType
 	double WindowGapHalf = 0.8;      // how far either side of a gap no window goes
 	FCockpitSpec Cockpit;
 
+	/** Passenger doors on the left that jet bridges dock to, metres aft of the nose (L1, then L2 on widebodies). */
+	TArray<double> BridgeDoorsX;
+
+	double SpanM() const { return Lights.Num() > 1 ? 2.0 * FMath::Abs(Lights[0].Y) : 30.0; }
+	double LengthM() const { return Lights.Num() > 2 ? Lights[2].X : 30.0; }
+	/** The door sill above the ground and the fuselage's half width there, from the cabin windows. */
+	double SillZ() const { return WindowZ - 1.05; }
+	double HalfWidth() const { return WindowY + 0.08; }
+	double NoseGearX() const { return MainGearX - Wheelbase; }
+	/** The ICAO code letter from the wingspan: A under 15 m, C under 36 m, E under 65 m. */
+	TCHAR CodeLetter() const;
+	bool FitsStand(TCHAR StandCode) const { return CodeLetter() <= StandCode && (StandCode == 'A') == (CodeLetter() == 'A'); }
+	/**
+	 * A type to park at or send to a stand of this code letter: the C172 at light aircraft stands,
+	 * the 737 or A320 at code C and D, and mostly the 777 at E and F, where a quarter of the time a
+	 * narrowbody uses the big stand as real airlines do. Seed picks among them.
+	 */
+	static const FAircraftType& ForStand(TCHAR StandCode, uint32 Seed);
+
 	/** The type for an -Aircraft= value (case ignored), or the 777. */
 	static const FAircraftType& Find(const FString& Id);
 	static const TArray<FAircraftType>& All();

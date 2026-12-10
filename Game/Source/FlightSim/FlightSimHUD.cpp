@@ -29,7 +29,9 @@ void AFlightSimHUD::DrawHUD()
 {
 	Super::DrawHUD();
 	const AAircraftPawn* Plane = Cast<AAircraftPawn>(GetOwningPawn());
-	if (!Canvas || !Plane || !Plane->FDM)
+	// -NoHud: nothing drawn, for screenshots of the world.
+	static const bool bNoHud = FParse::Param(FCommandLine::Get(), TEXT("NoHud"));
+	if (!Canvas || !Plane || !Plane->FDM || bNoHud)
 	{
 		return;
 	}

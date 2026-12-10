@@ -34,6 +34,7 @@ TArray<FAircraftType> MakeTypes()
 		T.WindowW = 0.25;
 		T.WindowH = 0.38;
 		T.WindowGaps = { 17.07, 32.92, 46.46 };
+		T.BridgeDoorsX = { 8.6, 17.07 };
 		T.Cockpit = FCockpitSpec::B777();
 		Out.Add(T);
 	}
@@ -68,6 +69,7 @@ TArray<FAircraftType> MakeTypes()
 		T.WindowW = 0.254;
 		T.WindowH = 0.356;
 		T.WindowGaps = { 16.7, 17.78 };
+		T.BridgeDoorsX = { 4.95 };
 		T.WindowGapHalf = 0.455;
 		const double Deck[][4] = { { 0.0, 2.608, 2.608, 0.0 }, { 0.5, 3.197, 2.019, 0.45 }, { 1.0, 3.476, 1.74, 0.64 }, { 1.5, 3.858, 1.543, 0.82 },
 			{ 2.0, 4.179, 1.368, 0.99 }, { 2.5, 4.447, 1.233, 1.14 }, { 3.0, 4.613, 1.151, 1.28 }, { 3.5, 4.737, 1.13, 1.4 }, { 4.0, 4.809, 1.13, 1.5 },
@@ -106,6 +108,7 @@ TArray<FAircraftType> MakeTypes()
 		T.WindowW = 0.22;
 		T.WindowH = 0.32;
 		T.WindowGaps = { 14.8 };
+		T.BridgeDoorsX = { 4.6 };
 		T.WindowGapHalf = 1.0;
 		const double Deck[][4] = { { 0.0, 3.14, 3.14, 0.0 }, { 0.5, 3.82, 2.46, 0.64 }, { 1.0, 4.1, 2.25, 0.97 }, { 1.5, 4.41, 2.1, 1.19 },
 			{ 2.0, 4.9, 1.98, 1.38 }, { 2.5, 5.21, 1.9, 1.54 }, { 3.0, 5.42, 1.85, 1.67 }, { 3.5, 5.58, 1.82, 1.78 }, { 4.0, 5.71, 1.8, 1.87 },
@@ -171,4 +174,20 @@ const FAircraftType& FAircraftType::Find(const FString& Id)
 		}
 	}
 	return All()[0];
+}
+
+TCHAR FAircraftType::CodeLetter() const
+{
+	const double Span = SpanM();
+	return Span < 15.0 ? 'A' : Span < 24.0 ? 'B' : Span < 36.0 ? 'C' : Span < 52.0 ? 'D' : Span < 65.5 ? 'E' : 'F';
+}
+
+const FAircraftType& FAircraftType::ForStand(TCHAR StandCode, uint32 Seed)
+{
+	if (StandCode == 'A' || StandCode == 'B')
+	{
+		return Find(TEXT("C172"));
+	}
+	const bool bNarrow = StandCode < 'E' || Seed % 100 < 25;
+	return bNarrow ? Find((Seed / 100) % 2 ? TEXT("737") : TEXT("A320")) : Find(TEXT("777"));
 }

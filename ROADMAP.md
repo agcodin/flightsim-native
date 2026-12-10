@@ -33,7 +33,8 @@ order they should be built in, since later items lean on earlier ones.
 - Red runway end lights, touchdown zone lights and colour-coded centreline lights (done on
   2026-12-07).
 - Stop bars, runway guard lights and lit signs at night (stop bars that switch off with
-  the take-off clearance and flashing guard lights done on 2026-12-07; lit signs are still to add).
+  the take-off clearance and flashing guard lights done on 2026-12-07; signs lit at night and stop
+  bars lighting the pavement done on 2026-12-09).
 - Ground vehicles such as tugs, fuel trucks, catering trucks and baggage carts parked around stands.
 - Doors that open, and the jet bridge docking to the aircraft at the gate.
 
@@ -67,13 +68,15 @@ order they should be built in, since later items lean on earlier ones.
 - Engine start from cold and dark, with the APU, bleed air and fuel cutoff levers.
 - Electrical, hydraulic and fuel systems with failures that can be switched on for training.
 - A full 3D cockpit for the 777 with working primary flight displays, the mode control panel and
-  the overhead panel, clicked with the mouse.
+  the overhead panel, clicked with the mouse (done on 2026-12-09 with live PFD, ND, engine and lower
+  displays, the MCP readout and moving controls; clicking switches with the mouse is still to add).
 - Aircraft lights (nav lights, strobes, beacon, landing lights and cabin window glow), done on
   2026-12-07.
 - Weight and balance with payload and fuel settings, and V-speeds computed for take-off.
 - Warnings such as stall warning, overspeed, GPWS callouts ("five hundred", "retard"), and the
-  master caution (warnings, spoken radio altitude callouts and "retard" done on 2026-12-07;
-  terrain warnings and the master caution are still to add).
+  master caution (warnings, spoken radio altitude callouts and "retard" done on 2026-12-07; DON'T
+  SINK, TOO LOW FLAPS, GLIDESLOPE, MINIMUMS, the stick shaker and the overspeed clacker done on
+  2026-12-09; terrain warnings from a terrain database and the master caution are still to add).
 - Sound for the engines, wind, gear, flaps, touchdown and cockpit callouts (done on 2026-12-07,
   synthesized rather than recorded; the APU, switches and cabin chimes are still to add).
 
@@ -85,7 +88,9 @@ order they should be built in, since later items lean on earlier ones.
 - Rain and snow, wet runways that lengthen the stopping distance, and icing.
 - Live weather download, and weather that changes over a flight.
 - Seasons and snow cover on the terrain, and water that moves.
-- Autogen buildings and trees outside airports from OpenStreetMap, so cities look like cities.
+- Autogen buildings and trees outside airports from OpenStreetMap, so cities look like cities (done
+  on 2026-12-09 from Overture and OpenStreetMap in the open world; Cesium's photorealistic tiles
+  already have their own).
 
 ## Simulation and usability
 
@@ -93,7 +98,8 @@ order they should be built in, since later items lean on earlier ones.
   weather, route and traffic) was done on 2026-12-07.
 - Save and load a flight (pause and simulation rate up to 4x were done on 2026-12-07).
 - Replay of the last few minutes from any camera.
-- Joystick, rudder pedal and throttle quadrant setup with custom bindings and curves.
+- Joystick, rudder pedal and throttle quadrant setup with custom bindings and curves (done on
+  2026-12-09 through IOKit on macOS, with a Controls panel).
 - In-flight panels for ATC, navigation, the autopilot, the aircraft, location, the map and options
   (done on 2026-12-08), next a weather panel that changes the weather without reloading.
 - More aircraft, starting with the 737, A320 and C172 that the web sim already has.

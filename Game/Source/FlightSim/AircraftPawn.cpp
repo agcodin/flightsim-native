@@ -2,6 +2,7 @@
 #include "FlightSound.h"
 #include "FlightJoystick.h"
 #include "Cockpit.h"
+#include "AircraftTypes.h"
 
 #include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
@@ -221,7 +222,7 @@ AAircraftPawn::AAircraftPawn()
 void AAircraftPawn::BeginPlay()
 {
 	FFlightJoystick::Get().Start();
-	Cockpit->Build(FCockpitSpec::B777());
+	ApplyType();
 	Cockpit->SetVisibility(false, true);
 	if (FParse::Param(FCommandLine::Get(), TEXT("Cockpit")))
 	{
@@ -470,10 +471,10 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 void AAircraftPawn::BuildInput()
 {
 	InputContext = NewObject<UInputMappingContext>(this, TEXT("AircraftControls"));
-	auto Action = [&](FName Name, EInputActionValueType Type)
+	auto Action = [&](FName Name, EInputActionValueType ValueType)
 	{
 		UInputAction* A = NewObject<UInputAction>(this, Name);
-		A->ValueType = Type;
+		A->ValueType = ValueType;
 		Actions.Add(Name, A);
 		return A;
 	};
@@ -832,6 +833,81 @@ void AAircraftPawn::SetParkedAtGate()
 	FDM->Commands.ParkingBrake = 1;
 }
 
+double AAircraftPawn::GetEngineN1(int32 E) const
+{
+	if (!FDM->EngineStates.IsValidIndex(E))
+	{
+		return 0.0;
+	}
+	// A piston engine has no N1: its rpm as a share of 2700 (the C172's redline) stands in.
+	return GetType().bPiston ? FDM->EngineStates[E].EngineRPM / 27.0 : FDM->EngineStates[E].N1;
+}
+
+const FAircraftType& AAircraftPawn::GetType() const
+{
+	if (Type)
+	{
+		return *Type;
+	}
+	FString Id;
+	FParse::Value(FCommandLine::Get(), TEXT("Aircraft="), Id);
+	return FAircraftType::Find(Id);
+}
+
+void AAircraftPawn::ApplyType()
+{
+	FString Id;
+	FParse::Value(FCommandLine::Get(), TEXT("Aircraft="), Id);
+	Type = &FAircraftType::Find(Id);
+	const FAircraftType& T = *Type;
+	if (USkeletalMesh* M = LoadObject<USkeletalMesh>(nullptr, *T.Mesh))
+	{
+		if (M != Mesh->GetSkinnedAsset())
+		{
+			Mesh->SetSkinnedAssetAndUpdate(M);
+		}
+	}
+	else
+	{
+		UE_LOG(LogAircraft, Error, TEXT("No mesh %s: import the aircraft first (see README)"), *T.Mesh);
+	}
+	UE_LOG(LogAircraft, Display, TEXT("Aircraft: %s (%s), flight model %s"), *T.Name, *T.Engines, *T.Model);
+	FDM->AircraftModel = T.Model;
+	FDM->StructuralFrameOrigin = T.StructuralFrameOrigin;
+	FlapDetentsDeg = T.FlapDetentsDeg;
+	ClipFlapDeg = T.ClipFlapDeg;
+	FanRpmAtFullN1 = T.FanRpmAtFull;
+	ChaseArm->TargetArmLength = float(T.ChaseArmCm);
+	auto At = [](const FVector& P) { return FVector(-P.X * 100.0, P.Y * 100.0, P.Z * 100.0); };
+	for (int32 K = 0; K < NumExtLights && K < T.Lights.Num(); ++K)
+	{
+		ExtLights[K]->SetRelativeLocation(At(T.Lights[K]));
+	}
+	const int32 Flashing[] = { StrobeLeft, StrobeRight, BeaconTop, BeaconBottom };
+	for (int32 K = 0; K < FlashLights.Num() && K < UE_ARRAY_COUNT(Flashing) && Flashing[K] < T.Lights.Num(); ++K)
+	{
+		FlashLights[K]->SetRelativeLocation(At(T.Lights[Flashing[K]]) + (Flashing[K] == BeaconBottom ? FVector(0, 0, -30) : FVector::ZeroVector));
+	}
+	for (int32 K = 0; K < LandingLights.Num(); ++K)
+	{
+		LandingLights[K]->SetRelativeLocation(At(FVector(T.LandingLight.X, (K == 0 ? -1 : 1) * FMath::Abs(T.LandingLight.Y), T.LandingLight.Z)));
+	}
+	Windows->ClearInstances();
+	for (double X = T.WindowX0; X < T.WindowX1; X += T.WindowPitch)
+	{
+		if (T.WindowGaps.ContainsByPredicate([X](double G) { return FMath::Abs(X - G) < 0.8; }))
+		{
+			continue;
+		}
+		for (const double Side : { -1.0, 1.0 })
+		{
+			Windows->AddInstance(FTransform(FRotator::ZeroRotator, At(FVector(X, Side * T.WindowY, T.WindowZ)), FVector(T.WindowW, 0.02, T.WindowH)));
+		}
+	}
+	NoseCamera->SetRelativeLocation(At(T.Cockpit.Eye));
+	Cockpit->Build(T.Cockpit);
+}
+
 void AAircraftPawn::OnCameraToggle()
 {
 	const bool bNose = !NoseCamera->IsActive();
@@ -970,7 +1046,7 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	// on a 31.2 m wheelbase, so the nosewheel rolls instead of ploughing. That is the full 70
 	// degrees below about 5 kt, 22 at 15 kt, and the pedals' 7 from 27 kt up.
 	const double Speed = FDM->AircraftState.GroundSpeedKts * 0.514444;
-	const double MaxSteerDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(31.2 * 0.08 * 9.81, Speed * Speed)), 7.0, 70.0);
+	const double MaxSteerDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(GetType().Wheelbase * 0.08 * 9.81, Speed * Speed)), 7.0, 70.0);
 	C.Steer = Rudder * MaxSteerDeg / 70.0;
 	C.Flap = FlapDetentsDeg[FlapDetent] / FlapDetentsDeg.Last();
 	UpdateAutobrake(DeltaSeconds);
@@ -1022,9 +1098,9 @@ void AAircraftPawn::UpdateAnimation(float DeltaSeconds)
 	Play("Gear", 1.0 - GearDown);
 	// Both fans share one clip, so they turn together at the average N1.
 	double N1 = 0;
-	for (const FEngineState& E : FDM->EngineStates)
+	for (int32 E = 0; E < FDM->EngineStates.Num(); ++E)
 	{
-		N1 += E.N1 / FMath::Max(1, FDM->EngineStates.Num());
+		N1 += GetEngineN1(E) / FDM->EngineStates.Num();
 	}
 	FanPhase = FMath::Fmod(FanPhase + N1 / 100.0 * FanRpmAtFullN1 / 60.0 * DeltaSeconds, 1.0);
 	Play("Fans", FanPhase);
@@ -1145,7 +1221,7 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 		return;
 	}
 	Throttle = FMath::Min(1.0, TestTime / 3.0);
-	const bool bRotate = S.CalibratedAirSpeedKts > 155.0;
+	const bool bRotate = S.CalibratedAirSpeedKts > GetType().RotateKts;
 	const double TargetPitch = bRotate ? FMath::Min(10.0, (S.CalibratedAirSpeedKts - 155.0) * 0.5 + 2.0) : 0.0;
 	Elevator = bRotate ? FMath::Clamp(-0.12 * (TargetPitch - Pitch) + 0.15 * PitchRate, -1.0, 1.0) : 0.0;
 	Aileron = FMath::Clamp(-0.05 * Roll - 0.1 * RollRate, -1.0, 1.0);
@@ -1217,7 +1293,7 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 					const double T = TestTime - DecelStart;
 					UE_LOG(LogAircraft, Display, TEXT("DECEL t=%3.0f IAS %5.1f (%.2f kt/s average) alt %.0f VS %+.0f thr %.2f N1 %.1f weight %.0f lb"),
 						T, S.CalibratedAirSpeedKts, T > 0 ? (DecelIas - S.CalibratedAirSpeedKts) / T : 0.0, Alt, S.AltitudeRateFtps * 60.0, Throttle,
-						FDM->EngineStates.Num() ? FDM->EngineStates[0].N1 : 0.0, ReadProperty(TEXT("inertia/weight-lbs")));
+						GetEngineN1(0), ReadProperty(TEXT("inertia/weight-lbs")));
 				}
 			}
 			LogTest();
@@ -1424,9 +1500,12 @@ void AAircraftPawn::UpdateSound(float DeltaSeconds)
 	FFlightSoundState Out;
 	for (int32 E = 0; E < 2 && E < FDM->EngineStates.Num(); ++E)
 	{
-		Out.N1[E] = float(FDM->EngineStates[E].N1);
+		Out.N1[E] = float(GetEngineN1(E));
 	}
 	Out.Reverse = bReverse ? 1.0f : 0.0f;
+	Out.FanRpmAt100 = float(GetType().FanRpmAtFull);
+	Out.FanBlades = GetType().FanBlades;
+	Out.bPiston = GetType().bPiston;
 	Out.IasKts = float(S.CalibratedAirSpeedKts);
 	Out.GroundSpeedKts = float(S.GroundSpeedKts);
 	Out.bOnGround = IsOnGround();
@@ -1991,7 +2070,7 @@ void AAircraftPawn::LogTest()
 			TEXT("TEST t=%5.1f IAS=%5.1f ALT=%7.1f AGL=%7.1f VS=%+6.0f pitch=%+5.1f roll=%+6.1f hdg=%6.1f N1=%5.1f thr=%.2f elev=%+.2f ail=%+.2f rud=%+.2f "
 			     "gear=%.2f flap=%.1f elevDeg=%+.1f ailL=%+.1f rudDeg=%+.1f actor=(%.0f,%.0f,%.1f)"),
 			TestTime, S.CalibratedAirSpeedKts, S.AltitudeASLFt, S.AltitudeAGLFt, S.AltitudeRateFtps * 60.0, Pitch, Roll,
-			S.LocalEulerAngles.Yaw, FDM->EngineStates.Num() ? FDM->EngineStates[0].N1 : 0.0, Throttle, Elevator, Aileron, Rudder,
+			S.LocalEulerAngles.Yaw, GetEngineN1(0), Throttle, Elevator, Aileron, Rudder,
 			FDM->Gears.Num() ? FDM->Gears[0].NormalizedPosition : -1.0, S.FlapPosition, S.ElevatorPosition,
 			S.LeftAileronPosition, S.RudderPosition, L.X, L.Y, L.Z);
 	}

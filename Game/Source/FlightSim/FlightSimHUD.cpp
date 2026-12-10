@@ -1379,7 +1379,7 @@ void AFlightSimHUD::DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D&
 	Text(TEXT("N1"), White, O.X + 150 * S, O.Y + 10 * S, Small, true);
 	for (int32 i = 0; i < FMath::Min(2, FDM->EngineStates.Num()); ++i)
 	{
-		const double N1 = FDM->EngineStates[i].N1;
+		const double N1 = Plane->GetEngineN1(i);
 		const double X = O.X + (60 + i * 130) * S, Top = O.Y + 34 * S, Hgt = 110 * S;
 		DrawRect(FLinearColor(1, 1, 1, 0.15f), X, Top, 50 * S, Hgt);
 		const double F = FMath::Clamp(N1 / 110.0, 0.0, 1.0);

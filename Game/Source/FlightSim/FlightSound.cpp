@@ -5,9 +5,6 @@
 namespace
 {
 	constexpr double TwoPi = 2.0 * UE_DOUBLE_PI;
-	// GE90-115B: 22 fan blades, 100% N1 is about 2,355 rpm.
-	constexpr double ShaftHzAt100 = 2355.0 / 60.0;
-	constexpr int32 FanBlades = 22;
 
 	/** A one-pole low-pass step with cutoff Hz. */
 	inline float OnePole(float& State, float In, float Hz, float Rate)
@@ -57,7 +54,31 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 		Now.Volume = Approach(Now.Volume, Target.Volume, Glide);
 
 		float L = 0.0f, R = 0.0f;
-		for (int32 E = 0; E < 2; ++E)
+		const double ShaftHzAt100 = Target.FanRpmAt100 / 60.0;
+		const int32 FanBlades = Target.FanBlades;
+		if (Target.bPiston)
+		{
+			// A four-cylinder piston engine fires twice a revolution, as often as the two-blade
+			// propeller passes: a pulse train of exhaust beats with the propeller's tone over it.
+			const float N = FMath::Clamp(Now.N1[0] / 100.0f, 0.0f, 1.1f);
+			if (N > 0.01f)
+			{
+				const double Fire = ShaftHzAt100 * N * 2.0;
+				ShaftPhase[0] = FMath::Fmod(ShaftPhase[0] + TwoPi * Fire / Rate, TwoPi);
+				float Pulse = 0.0f;
+				for (int32 H = 1; H <= 12; ++H)
+				{
+					Pulse += float(FMath::Sin(H * ShaftPhase[0] + H * 0.9)) / float(H);
+				}
+				// Uneven firing: half-rate wobble, the way a flat four burbles.
+				Pulse *= 1.0f + 0.25f * float(FMath::Sin(0.5 * ShaftPhase[0]));
+				const float Exhaust = OnePole(RoarLp2[0], OnePole(RoarLp[0], Noise(), 400.0f + 900.0f * N, Rate), 400.0f + 900.0f * N, Rate);
+				const float Engine = (0.10f + 0.30f * N) * Pulse * (0.6f + 0.8f * FMath::Abs(Exhaust)) + Exhaust * (0.2f + 0.9f * N * N);
+				L += Engine * 0.5f;
+				R += Engine * 0.5f;
+			}
+		}
+		for (int32 E = 0; E < 2 && !Target.bPiston; ++E)
 		{
 			const float N = FMath::Clamp(Now.N1[E] / 100.0f, 0.0f, 1.15f);
 			if (N < 0.01f)

@@ -282,7 +282,10 @@ leg after the turns.
 
 Cockpit warnings show in a flashing red box at the top of the screen, the most urgent first. They
 are PULL UP, STALL (JSBSim's stall warning), SINK RATE, TOO LOW GEAR, FLAP OVERSPEED, OVERSPEED and
-BANK ANGLE. The sink rate envelope is roughly GPWS mode 1, from 1,500 fpm at 50 ft to 5,000 fpm at
+BANK ANGLE, then DON'T SINK (losing height after take-off), TOO LOW FLAPS (gear down below 245 ft
+with less than flaps 20) and an amber GLIDESLOPE caution when more than 1.3 dots low on an ILS
+below 1,000 ft. A stick shaker rattles with the stall warning, an overspeed clacker clicks above
+the limit speed, and MINIMUMS is called at the decision height. The sink rate envelope is roughly GPWS mode 1, from 1,500 fpm at 50 ft to 5,000 fpm at
 2,450 ft, with pull up 30% beyond it. Flap limits run from 255 kt at flaps 1 to 170 kt at flaps 30,
 and the clean limit is 330 kt. On the way down the radio altitude is called at 2,500, 1,000, 500,
 100, 50, 40, 30, 20 and 10 ft, and an autoland calls "retard" at 25 ft as the autothrottle closes. On a Mac the callouts and warnings are also spoken through the
@@ -477,8 +480,8 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   or 10.5 m by the longest runway) with yellow centrelines and hold-short lines 76 m (60 m on narrow
   runways) from any runway they cross. Each hold-short line has a red stop bar of in-pavement lights
   just before it and a pair of raised amber runway guard lights either side of the taxiway, which
-  flash in turn about 50 times a minute. The stop bars are always lit, since nothing switches
-  them off with a clearance yet. Aprons are triangulated as concrete. Everything sits on one
+  flash in turn about 50 times a minute. The stop bars switch off with the take-off clearance (see
+  air traffic control) and throw a red glow on the pavement at night. Aprons are triangulated as concrete. Everything sits on one
   surface height per airport, blended from the runways' profiles, a few centimetres below the
   runways so they stay on top. The terrain server flattens the ground under these too, from level
   12 tiles up, so only airports near the camera cost a query. The start waits up to 100 s for the
@@ -553,7 +556,8 @@ runway end whose threshold is to the pilot's left, with the black and yellow loc
 taxiway outboard of it. Thirty metres before each junction of differently named taxiways a sign
 array shows the taxiway's own name with yellow direction signs for the taxiways turning off, left
 turns to its left and right turns to its right. The legends are text on both faces, drawn out to
-1.5 km. SFO gets 96 sign arrays. The signs aren't lit at night yet. The HUD credits the open data along
+1.5 km. SFO gets 96 sign arrays. At night the boards and their legends glow, as real signs are
+lit from inside. The HUD credits the open data along
 the bottom of the screen. `-RunwayShotHeight=400` raises the still camera to see a whole airfield,
 and `-ShotCamera=lat,lon,height,lat,lon` puts it anywhere. Its height is in metres above the start
 threshold, and it looks at the second point.
@@ -569,6 +573,18 @@ version named a pin that doesn't exist, which left the colour unconnected, and t
 wound the wrong way, so before this the generated runways were invisible and only the photo's
 own paint showed. Rendered checks now look for the dark asphalt to tell the two apart.
 
+### Buildings and trees outside the airports
+
+`ACityScenery` (`CityScenery.*`) fills the land round the aircraft with buildings and trees, in tiles
+of 0.025 degrees (about 2.8 km) loaded within 7 km while below 6,000 m and dropped past 10 km.
+Buildings come from Overture's prebuilt tiles in `Game/Data/Buildings` where there is one
+(OpenStreetMap with Microsoft's and Google's footprints, most with heights; these were made for the
+browser sim and are copied from it), else from OpenStreetMap through Overpass. They are extruded
+from their outlines in a spread of wall colours with windows lit at night. Woods, parks and single
+trees mapped in OpenStreetMap become instanced broadleaf and conifer trees. Buildings the airport
+already drew are left out. It runs only in the open world (no Cesium ion token), where the terrain
+heights under the buildings match the globe. `-NoCity` turns it off.
+
 ## Start menu
 
 Started with no flags, the game opens on a start menu (`StartMenu.*`, a Slate widget) over a paused
@@ -583,6 +599,23 @@ with them. F10 in flight comes back to the menu with the last flight's settings 
 the menu and presses Fly by itself, which is how it was tested.
 
 ![The start menu, set for Oakland runway 30 at 7 pm](docs/screens/start_menu.png)
+
+## Cockpit
+
+V switches to the cockpit, a flight deck built in code (`Cockpit.*`) round the nose camera from the
+same fuselage table the exterior model uses. The shell is inset from the skin, and the windshield and
+side windows are cut from it by direction from each pilot's eye, with the edges found by bisection so
+they come out straight. The 777 deck has the main panel with both pilots' PFD and ND, the engine
+display and the lower display, the glareshield with the mode control panel and EFIS panels, the
+overhead panel, the pedestal, seats and side consoles. The screens are render targets the HUD draws
+its own instruments into, the PFD every frame and the others in turn, so the HUD's flat PFD and
+engine gauges hide in this view. Yokes, rudder pedals, thrust levers, flap and speedbrake levers and
+the gear handle follow the controls. The right mouse button looks round and the wheel zooms from 35
+to 100 degrees. At night the switch legends light and a dim flood light comes on.
+`-Cockpit` starts in it, `-CockpitLook=` and `-CockpitPitch=` aim it and `-CockpitFov=` zooms it, and
+`-ScreenBrightness=` sets the screens' daytime brightness (250 by default).
+
+![The 777 flight deck on runway 28L at SFO](docs/screens/cockpit_777.png)
 
 ## Panels
 
@@ -610,6 +643,20 @@ screenshots), `-BigMap` starts with the big map, and `-NoPanels` leaves the pane
 | Nav panel with a route | Aircraft panel |
 | --- | --- |
 | ![](docs/screens/panel_nav.png) | ![](docs/screens/panel_aircraft.png) |
+
+## Joysticks, throttles and rudder pedals
+
+`FFlightJoystick` (`FlightJoystick.*`) reads every HID joystick, throttle quadrant, rudder pedal set
+and multi-axis controller through IOKit on its own thread. Pitch, roll, rudder, throttle and the two
+toe brakes each bind to any axis with invert, a deadzone and a response curve, and six buttons bind
+to gear, flaps up and down, speedbrake, brakes and autopilot disconnect. A new device binds itself
+the usual way (pedals to rudder and toe brakes, a throttle to the throttle, a stick to pitch and roll).
+The Controls panel on the left shows each axis live, with Bind (move the axis you want within 8 s),
+Invert, Dead %, Curve and Clear. Bindings are saved in `Game/Saved/Controls.json`. The throttle axis
+only takes over once it moves, so the keys still work with a quadrant plugged in. `-FakeJoystick`
+adds a test stick that sweeps its axes, and `-Panel=Controls` opens the panel at start.
+
+![The Controls panel with the test stick bound](docs/screens/controls_panel.png)
 
 ## Sound
 

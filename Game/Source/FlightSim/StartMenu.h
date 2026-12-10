@@ -6,6 +6,7 @@
 /** The settings the start menu edits; each becomes one or more command-line flags. */
 struct FFlightSetup
 {
+	FString Aircraft = TEXT("777");
 	FString Airport = TEXT("KSFO");
 	int32 Start = 0;   // 0 runway, 1 gate, 2 on final
 	FString Runway = TEXT("28L"), Gate = TEXT("B12"), FinalNm = TEXT("5");
@@ -43,6 +44,7 @@ private:
 	TDelegate<void(const FFlightSetup&)> OnFly;
 	FText Error;
 	TSharedRef<SWidget> Field(const FText& Label, FString& Value, const FText& Hint, float Width = 140.0f);
+	TSharedRef<SWidget> AircraftChoices();
 	TSharedRef<SWidget> StartChoice(int32 Which, const FText& Label, FString& Value, const FText& Hint);
 	FReply Fly();
 };

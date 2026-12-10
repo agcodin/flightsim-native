@@ -1,6 +1,7 @@
 #include "StartMenu.h"
 
 #include "GeoData.h"
+#include "AircraftTypes.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -23,6 +24,7 @@ namespace
 FFlightSetup FFlightSetup::FromCommandLine(const TCHAR* Cmd)
 {
 	FFlightSetup S;
+	FParse::Value(Cmd, TEXT("Aircraft="), S.Aircraft);
 	FParse::Value(Cmd, TEXT("Airport="), S.Airport);
 	if (FParse::Value(Cmd, TEXT("Gate="), S.Gate))
 	{
@@ -47,7 +49,8 @@ FFlightSetup FFlightSetup::FromCommandLine(const TCHAR* Cmd)
 
 FString FFlightSetup::ToArgs() const
 {
-	FString A = FString::Printf(TEXT(" -Airport=%s -Runway=%s"), *Airport.TrimStartAndEnd().ToUpper(), *Runway.TrimStartAndEnd().ToUpper());
+	FString A = FString::Printf(TEXT(" -Aircraft=%s -Airport=%s -Runway=%s"), *FAircraftType::Find(Aircraft).Id,
+		*Airport.TrimStartAndEnd().ToUpper(), *Runway.TrimStartAndEnd().ToUpper());
 	if (Start == 1)
 	{
 		A += TEXT(" -Gate=") + Gate.TrimStartAndEnd().ToUpper();
@@ -130,6 +133,26 @@ TSharedRef<SWidget> SFlightStartMenu::Field(const FText& Label, FString& Value, 
 		];
 }
 
+TSharedRef<SWidget> SFlightStartMenu::AircraftChoices()
+{
+	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+	for (const FAircraftType& T : FAircraftType::All())
+	{
+		const FString Id = T.Id;
+		Row->AddSlot().AutoWidth().Padding(0, 0, 20, 0)
+		[
+			SNew(SCheckBox)
+			.Style(FCoreStyle::Get(), "RadioButton")
+			.IsChecked_Lambda([this, Id] { return FAircraftType::Find(Setup.Aircraft).Id == Id ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+			.OnCheckStateChanged_Lambda([this, Id](ECheckBoxState) { Setup.Aircraft = Id; })
+			[
+				SNew(STextBlock).Text(FText::FromString(Id)).Font(Font(12)).ColorAndOpacity(Ink)
+			]
+		];
+	}
+	return Row;
+}
+
 TSharedRef<SWidget> SFlightStartMenu::StartChoice(int32 Which, const FText& Label, FString& Value, const FText& Hint)
 {
 	FString* Target = &Value;
@@ -189,9 +212,15 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 			[
 				SNew(STextBlock).Text(LOCTEXT("Title", "FlightSim")).Font(Font(26, true)).ColorAndOpacity(Ink)
 			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6) [ Heading(LOCTEXT("AircraftHeading", "Aircraft")) ]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4) [ AircraftChoices() ]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 18)
 			[
-				SNew(STextBlock).Text(LOCTEXT("Aircraft", "Boeing 777-300ER, GE90-115B")).Font(Font(12)).ColorAndOpacity(Dim)
+				SNew(STextBlock).Text_Lambda([this]
+				{
+					const FAircraftType& T = FAircraftType::Find(Setup.Aircraft);
+					return FText::FromString(T.Name + TEXT(", ") + T.Engines);
+				}).Font(Font(12)).ColorAndOpacity(Dim)
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6) [ Heading(LOCTEXT("Where", "Where")) ]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)

@@ -23,6 +23,12 @@ struct FCockpitSpec
 	TArray<FVector4> Sections;
 	/** Side sticks instead of yokes (Airbus). */
 	bool bSidesticks = false;
+	/** A light aircraft's cabin: a flat panel with two screens, push-pull yokes and knobs. */
+	bool bLight = false;
+	/** The windows, as azimuth (from straight ahead, outwards) and elevation ranges in degrees seen from the pilot on that side. */
+	TArray<FVector4> Windows = { FVector4(-180, 27, -25, 18), FVector4(33, 67, -25, 15), FVector4(75, 108, -20, 10) };
+	/** A post on the centreline between the two halves of the windshield. */
+	bool bCentrePost = true;
 
 	static FCockpitSpec B777();
 };
@@ -59,4 +65,6 @@ private:
 	/** Where each part's pivot sits, relative to this component. */
 	TArray<FVector> PartPivot;
 	int32 NextScreen = 0;
+	bool bSidesticks = false;
+	bool bLight = false;
 };

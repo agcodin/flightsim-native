@@ -1,6 +1,7 @@
 #include "FlightSimGameMode.h"
 
 #include "AircraftPawn.h"
+#include "AircraftTypes.h"
 #include "AirportActor.h"
 #include "Traffic.h"
 #include "StartMenu.h"
@@ -80,7 +81,7 @@ namespace
 	TOptional<FFlightSetup> LastSetup;
 	FString WithoutSetupFlags(const FString& Cmd)
 	{
-		static const TCHAR* Flags[] = { TEXT("-Airport="), TEXT("-Runway="), TEXT("-Gate="), TEXT("-Approach="), TEXT("-Time="), TEXT("-Wind="),
+		static const TCHAR* Flags[] = { TEXT("-Aircraft="), TEXT("-Airport="), TEXT("-Runway="), TEXT("-Gate="), TEXT("-Approach="), TEXT("-Time="), TEXT("-Wind="),
 			TEXT("-Gust="), TEXT("-Clouds="), TEXT("-Visibility="), TEXT("-Route="), TEXT("-Cruise="), TEXT("-NoTraffic"), TEXT("-NoParked"),
 			TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly") };
 		TArray<FString> Parts;
@@ -217,7 +218,7 @@ void AFlightSimGameMode::StartPlay()
 	// The menu comes up when nothing on the command line says how to start.
 	const TCHAR* Cmd = FCommandLine::Get();
 	const bool bSetUp = FParse::Param(Cmd, TEXT("MenuDone")) || FParse::Param(Cmd, TEXT("FlightTest")) || FParse::Param(Cmd, TEXT("NoMenu"))
-		|| FCString::Stristr(Cmd, TEXT("-Airport=")) || FCString::Stristr(Cmd, TEXT("-Gate=")) || FCString::Stristr(Cmd, TEXT("-Approach="))
+		|| FCString::Stristr(Cmd, TEXT("-Airport=")) || FCString::Stristr(Cmd, TEXT("-Aircraft=")) || FCString::Stristr(Cmd, TEXT("-Gate=")) || FCString::Stristr(Cmd, TEXT("-Approach="))
 		|| FCString::Stristr(Cmd, TEXT("-Route=")) || FCString::Stristr(Cmd, TEXT("-Runway="));
 	if (FParse::Param(Cmd, TEXT("ShowMenu")) || (!bSetUp && !FApp::IsUnattended()))
 	{
@@ -437,7 +438,7 @@ void AFlightSimGameMode::SetUpWorld()
 			Pawn->SetWeather(0, 0, Gust, Severity);
 		}
 
-		double ApproachNm = 0, ApproachKts = 160;
+		double ApproachNm = 0, ApproachKts = Pawn->GetType().ApproachKts;
 		FParse::Value(FCommandLine::Get(), TEXT("Approach="), ApproachNm);
 		FParse::Value(FCommandLine::Get(), TEXT("ApproachSpeed="), ApproachKts);
 		if (ApproachNm > 0)
@@ -449,7 +450,7 @@ void AFlightSimGameMode::SetUpWorld()
 			double Offset = 0;
 			FParse::Value(FCommandLine::Get(), TEXT("ApproachOffset="), Offset);
 			const double Below = Offset != 0 ? 300.0 : 0.0;
-			const FVector Nose = AAirportActor::RunwayPoint(*Rwy, End, GearAlong + 37.1, Offset, D * FMath::Tan(FMath::DegreesToRadians(3.0)) - Below, Geo);
+			const FVector Nose = AAirportActor::RunwayPoint(*Rwy, End, GearAlong + Pawn->GetType().MainGearX, Offset, D * FMath::Tan(FMath::DegreesToRadians(3.0)) - Below, Geo);
 			Pawn->SetActorLocationAndRotation(Nose, Facing + FRotator(0, Offset > 0 ? -30.0 : Offset < 0 ? 30.0 : 0.0, 0));
 			Pawn->SetApproachStart(ApproachKts);
 			UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft on a %.1f nm final to %s runway %s at %.0f kt, heading %.1f"),

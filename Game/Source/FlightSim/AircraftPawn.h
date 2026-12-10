@@ -94,6 +94,10 @@ public:
 	double GetFlapLeverFraction() const { return FlapDetentsDeg.Num() > 1 ? double(FlapDetent) / (FlapDetentsDeg.Num() - 1) : 0.0; }
 	/** True in the cockpit (nose camera) view. */
 	bool IsCockpitView() const;
+	/** The aircraft flown (-Aircraft=777, 737, A320 or C172). */
+	const struct FAircraftType& GetType() const;
+	/** Engine E's N1, or for a piston engine its rpm as a share of 2700. */
+	double GetEngineN1(int32 E) const;
 	bool AreReversersDeployed() const { return bReverse; }
 	/** Autobrake setting: 0 off, 1 to 4, 5 MAX (Y cycles it), and whether it is braking now. */
 	int32 GetAutobrake() const { return Autobrake; }
@@ -197,6 +201,9 @@ public:
 	UPROPERTY(VisibleAnywhere, Category = "Camera")
 	TObjectPtr<class UCockpitComponent> Cockpit;
 	double CockpitYaw = 0, CockpitPitch = -12;
+	const struct FAircraftType* Type = nullptr;
+	/** Sets the mesh, flight model, lights, windows and cockpit for -Aircraft=. Before the FDM starts. */
+	void ApplyType();
 
 	/**
 	 * Outside lights as glowing spheres (M_AirportLight): red and green nav lights on the wingtips

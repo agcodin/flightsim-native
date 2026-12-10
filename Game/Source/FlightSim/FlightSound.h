@@ -17,6 +17,10 @@ struct FFlightSoundState
 	float Volume = 1.0f;            // 0 when paused
 	bool bShaker = false;           // the stick shaker, with the stall warning
 	bool bClacker = false;          // the overspeed clacker, above Vmo
+	/** The engines: fan rpm at 100% N1 and blade count, or one piston engine and propeller. */
+	float FanRpmAt100 = 2355.0f;
+	int32 FanBlades = 22;
+	bool bPiston = false;
 };
 
 /**

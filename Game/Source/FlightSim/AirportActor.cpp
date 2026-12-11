@@ -785,6 +785,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// taxiway, the taxiway's direction away from the runway, its half width and the runway's name.
 	struct FHoldPaint { FVector2D X, Back; double HW; FString Name; };
 	TArray<FHoldPaint> HoldPaints;
+	struct FNamePaint { FVector2D X, Ahead; FString Ref; double HW; };
+	TArray<FNamePaint> NamePaints;
 	int32 LeadCount = 0;
 	struct FNamedWay { FString Ref; double HW; TArray<FVector2D> P; };
 	TArray<FNamedWay> NamedWays;
@@ -1090,6 +1092,11 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 						Spot.Panels.Add({ T, FSignPanel::Direction });
 					}
 					SignSpots.Add(MoveTemp(Spot));
+					// The same name painted on the centreline 15 m further back, for low visibility.
+					if (Way.Ref.Len() <= 4)
+					{
+						NamePaints.Add({ J - D * 45.0, D, Way.Ref, Way.HW });
+					}
 					++Junctions;
 				}
 			}
@@ -1244,6 +1251,23 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// Before each runway holding position: the enhanced taxiway centreline (dashed yellow lines either
 	// side of it for the last 45 m) and the runway's name painted in white on red across the
 	// taxiway, up to 3 m tall.
+	// Painted location signs: the taxiway's name in yellow on a black box across its centreline.
+	for (const FNamePaint& Np : NamePaints)
+	{
+		const FString Name = Np.Ref.ToUpper();
+		const double Letter = FMath::Min(3.5, (2.0 * Np.HW - 1.6) / (Name.Len() * 0.8 + 0.4)), Wide = Name.Len() * Letter * 0.8 + 0.8;
+		if (Letter < 1.0)
+		{
+			continue;
+		}
+		Lines.Band(Np.X - Np.Ahead * (Letter / 2 + 0.4), Np.X + Np.Ahead * (Letter / 2 + 0.4), Wide / 2, -0.038, FLinearColor(0.01f, 0.01f, 0.01f));
+		PaintText(Name, Np.X, Np.Ahead, Letter, 0.25, Yellow, -0.036);
+		if (FParse::Param(FCommandLine::Get(), TEXT("LogSigns")))
+		{
+			UE_LOG(LogTemp, Log, TEXT("NAMEPAINT %s at world %s heading %.0f"), *Name, *GetActorTransform().TransformPosition(World(Np.X, 0.0)).ToString(),
+				FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Np.Ahead.X, Np.Ahead.Y)) + 360.0, 360.0));
+		}
+	}
 	for (const FHoldPaint& H : HoldPaints)
 	{
 		const FVector2D Side(-H.Back.Y, H.Back.X);

@@ -587,6 +587,9 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   nearest runway and up to three lime yellow airport fire trucks in front. SFO has three stations
   and nine trucks. An airport with a runway of 2,400 m or more and no station mapped gets one of
   its own 250 m beside the longest runway's middle.
+- **Painted taxiway names.** Where a junction gets its location sign, the taxiway's name is also
+  painted in yellow on a black box across the centreline 45 m before the junction, up to 3.5 m tall,
+  for pilots who can't see the signs in fog.
 - **Helipads.** The boundary query also asks for `aeroway=helipad`, now cached as
   `<ICAO>.boundary2.json`. Each pad gets a 22 m concrete disc, a white ring, a white H and eight
   green edge lights, unless it sits inside a building's outline (a roof pad). SFO has five.

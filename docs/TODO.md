@@ -52,7 +52,7 @@ need a look at the code first, because the feature may already partly exist.
     and black location signs naming the one you're on, built from the OSM taxi graph.
 21. **Runway exit signs.** Signs before each high-speed exit naming the taxiway, on the side it
     turns to.
-22. **Taxiway names painted on the ground.** Yellow letters on black at main junctions, the way big
+22. *(done)* **Taxiway names painted on the ground.** Yellow letters on black at main junctions, the way big
     airports paint them for low visibility.
 23. **De-icing pads.** Mark the pads from OSM and park de-icing trucks on them, used in winter
     weather later on.

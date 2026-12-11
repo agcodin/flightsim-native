@@ -227,7 +227,6 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	Fill->SetCastShadows(false);
 	Fill->SetLightColor(FLinearColor(1.0f, 0.9f, 0.78f));
 	Fill->RegisterComponent();
-	BuildLights(Spec);
 	Body.To(Shell, 0);
 	Lit.To(Shell, 1);
 	UMaterialInterface* SignLit = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_SignLit.M_SignLit"));
@@ -262,6 +261,8 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		T->SetCastShadow(false);
 		T->RegisterComponent();
 	}
+
+	BuildLights(Spec);
 
 	// A render target per kind of screen (both pilots' PFDs show the same one, as do the NDs).
 	for (int32 K = 0; K < int32(ECockpitDisplay::Count); ++K)
@@ -387,6 +388,13 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		// after the eye (the night exposure) adjusts.
 		Lamps[K]->SetIntensity(float(LampCandela[K] * LampScale * FMath::Pow(Level(ECockpitLight(LampLight[K])), 2.5)));
 	}
+	for (int32 K = 0; K < Pointers.Num(); ++K)
+	{
+		// OFF at seven o'clock, turning clockwise to BRIGHT at five o'clock.
+		const FCockpitControlTag& T = Controls[PointerControl[K]];
+		const double Deg = 140.0 - 280.0 * LightLevel[T.Light];
+		Pointers[K]->SetRelativeRotation(FQuat(NormalToUe(T.Normal), FMath::DegreesToRadians(Deg)));
+	}
 	if (Legends)
 	{
 		// The backlighting glows with MASTER BRIGHT, but by day sunlight drowns most of it.
@@ -448,6 +456,36 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 	{
 		return;
 	}
+	// A pointer for each light knob: a white bar on the cap, its own mesh so it can turn.
+	for (int32 K = 0; K < Controls.Num(); ++K)
+	{
+		const FCockpitControlTag& T = Controls[K];
+		if (T.Light < 0 || T.Kind != ECockpitControl::Knob || T.Normal.IsZero())
+		{
+			continue;
+		}
+		const double R = T.Radius / 1.5;   // the cap's radius (tags are 1.5 caps wide)
+		const FVector Right = FVector::CrossProduct(T.Up, T.Normal);
+		const FVector Base = T.At - T.Normal * 0.01;   // the face, under the tag's point
+		const double Z0 = R * 1.2 + 0.0004, W = R * 0.14;
+		FDeck D;
+		D.Origin = T.At;
+		const FVector P0 = Base + T.Normal * Z0 + T.Up * R * 0.1, P1 = Base + T.Normal * Z0 + T.Up * R * 0.95;
+		D.Quad(P0 - Right * W, P0 + Right * W, P1 + Right * W, P1 - Right * W, T.Normal, FLinearColor(0.85f, 0.85f, 0.8f));
+		UProceduralMeshComponent* M = NewObject<UProceduralMeshComponent>(this);
+		M->SetupAttachment(this);
+		M->SetRelativeLocation(ToUe(T.At));
+		M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		M->SetCastShadow(false);
+		M->RegisterComponent();
+		D.To(M, 0);
+		if (Legends)
+		{
+			M->SetMaterial(0, Legends);
+		}
+		Pointers.Add(M);
+		PointerControl.Add(K);
+	}
 	// The lamps, in model metres from the captain's eye: the dome in the ceiling, the floods under
 	// the glareshield's lip and over the aisle stand, a map light over each pilot's lap and a chart
 	// light by each side window.
@@ -504,7 +542,7 @@ int32 UCockpitComponent::ControlAt(const FVector& Origin, const FVector& Dir) co
 		{
 			continue;
 		}
-		const double Miss = FVector::Dist(O + D * T, P), R = FMath::Max(Controls[K].Radius * 100.0, 0.6);
+		const double Miss = FVector::Dist(O + D * T, P), R = FMath::Max(Controls[K].Radius * 100.0, 2.5);   // at least a fingertip, so small knobs are easy to hit
 		if (Miss < R && T < BestT)
 		{
 			Best = K;

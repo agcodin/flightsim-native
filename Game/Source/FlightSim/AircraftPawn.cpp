@@ -595,7 +595,8 @@ void AAircraftPawn::OnClick()
 	{
 		const APlayerController* PC = Cast<APlayerController>(GetController());
 		const bool bBack = PC && (PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::RightShift));
-		Cockpit->WorkControl(HoveredControl, bBack ? -1 : 1);
+		const bool bDid = Cockpit->WorkControl(HoveredControl, bBack ? -1 : 1);
+		UE_LOG(LogTemp, Log, TEXT("Cockpit click: %s%s"), *Cockpit->DescribeControl(HoveredControl).Replace(TEXT("\n"), TEXT(" | ")), bDid ? TEXT("") : TEXT(" (nothing yet)"));
 	}
 }
 
@@ -1090,7 +1091,15 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 				const FRotator Look = GetActorTransform().InverseTransformVectorNoScale(To).Rotation();
 				CockpitPitch = Look.Pitch;
 				CockpitYaw = Look.Yaw;
-				const int32 Hit = Cockpit->ControlAt(Eye, NoseCamera->GetForwardVector());
+				// Picked through the screen's centre, the same deprojection the mouse cursor goes through.
+				int32 Hit = INDEX_NONE;
+				const APlayerController* PC = Cast<APlayerController>(GetController());
+				int32 Vx = 0, Vy = 0;
+				FVector RayAt, RayDir;
+				if (PC && (PC->GetViewportSize(Vx, Vy), Vx > 0) && PC->DeprojectScreenPositionToWorld(Vx * 0.5f, Vy * 0.5f, RayAt, RayDir))
+				{
+					Hit = Cockpit->ControlAt(RayAt, RayDir);
+				}
 				static int32 Clicks = 0;
 				if (Hit != INDEX_NONE && Clicks < 5 && GetWorld()->GetTimeSeconds() > 4.0 + Clicks * 0.3)
 				{
@@ -1104,6 +1113,12 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 		if (const APlayerController* PC = Cast<APlayerController>(GetController()); PC && !bLookHeld && PC->DeprojectMousePositionToWorld(At, Dir))
 		{
 			HoveredControl = Cockpit->ControlAt(At, Dir);
+		}
+		static int32 LastHover = INDEX_NONE;
+		if (HoveredControl != LastHover)
+		{
+			LastHover = HoveredControl;
+			UE_LOG(LogTemp, Log, TEXT("Cockpit hover: %s"), HoveredControl == INDEX_NONE ? TEXT("none") : *Cockpit->GetControls()[HoveredControl].Name);
 		}
 	}
 	else

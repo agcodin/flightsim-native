@@ -30,6 +30,8 @@ struct FCockpitControlTag
 	ECockpitControl Kind = ECockpitControl::Button;
 	FVector At = FVector::ZeroVector;
 	double Radius = 0.01;
+	/** The face it sits on (its outward normal and up), where known: a knob turns about the normal. */
+	FVector Normal = FVector::ZeroVector, Up = FVector::ZeroVector;
 	/** For a flight deck light control, which light it works (ECockpitLight), else -1. */
 	int32 Light = -1;
 };
@@ -111,6 +113,9 @@ private:
 	UPROPERTY() TArray<TObjectPtr<class ULocalLightComponent>> Lamps;
 	TArray<uint8> LampLight;
 	TArray<float> LampCandela;
+	/** The light knobs' pointers, turned to each knob's setting. */
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Pointers;
+	TArray<int32> PointerControl;
 	/** Each light's setting, 0 (off) to 1 (bright), in fifths; the storm switch is 0 or 1. */
 	float LightLevel[int32(ECockpitLight::Count)] = {};
 	bool bLightsSet = false;

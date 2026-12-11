@@ -147,7 +147,8 @@ void BoeingYoke(const FCockpitKit& K, bool bLeft, const FVector& Base, const FVe
 	FDeck* Col = K.Pivot(bLeft ? UCockpitComponent::YokeL : UCockpitComponent::YokeR, Base);
 	Col->Tube(Base, Base + FVector(0, 0, 0.12), 0.085, 0.05, Glare * 1.4f, 12);
 	Col->Tube(Base + FVector(0, 0, 0.1), Hub - FVector(0, 0, 0.05), 0.045, 0.034, Glare * 1.8f, 12);
-	Col->Box(Hub + FVector(-0.05, -0.045, -0.07), Hub + FVector(0.0, 0.045, 0.1), Glare * 1.6f);
+	Col->Box(Hub + FVector(-0.045, -0.034, -0.06), Hub + FVector(0.0, 0.034, 0.085), Glare * 1.6f);
+	Col->Box(Hub + FVector(-0.047, -0.026, 0.045), Hub + FVector(-0.044, 0.026, 0.075), Glare * 3.5f);   // the logo plate
 	// The wheel: a straight bar under the hub turning up at each end into a grip, the ram's horn
 	// shape of the 777 and 737 yokes. Its own pivot so it turns with the ailerons.
 	FDeck* W = K.Pivot(bLeft ? UCockpitComponent::WheelL : UCockpitComponent::WheelR, Hub);
@@ -195,6 +196,66 @@ void Seat(const FCockpitKit& K, const FEye& E, double Y, double PanX, double Pan
 	for (const double S : { -1.0, 1.0 })
 	{
 		K.Body.Box(E(PanX + 0.15, Y + S * (Width / 2 + 0.01) - 0.03, PanZ + 0.18), E(PanX - 0.25, Y + S * (Width / 2 + 0.01) + 0.03, PanZ + 0.23), Col * 0.8f);
+	}
+}
+
+/**
+ * A 777 pilot seat: the base on its floor tracks, a cushioned pan with a front bolster, a back
+ * raked aft with side bolsters and a sheepskin centre, a separate headrest and padded armrests on
+ * tubes. Y is the seat's centre line; PanX and PanZ the pan's centre and top from the eye.
+ */
+void Seat777(const FCockpitKit& K, const FEye& E, double Y, double PanX, double PanZ, double Floor)
+{
+	const FLinearColor Leather(0.05f, 0.052f, 0.06f), Sheep(0.16f, 0.15f, 0.13f), Metal(0.08f, 0.08f, 0.085f);
+	const double W = 0.25;
+	for (const double S : { -1.0, 1.0 })
+	{
+		K.Body.Box(E(PanX + 0.35, Y + S * 0.16 - 0.015, Floor), E(PanX - 0.35, Y + S * 0.16 + 0.015, Floor + 0.03), Metal);   // tracks
+	}
+	K.Body.Box(E(PanX + 0.18, Y - 0.15, Floor + 0.03), E(PanX - 0.18, Y + 0.15, PanZ - 0.16), Metal);
+	K.Body.Tube(E(PanX, Y, Floor + 0.1), E(PanX, Y, PanZ - 0.1), 0.06, 0.05, Metal);
+	// The pan, and its front bolster under the knees.
+	K.Body.Box(E(PanX + 0.2, Y - W, PanZ - 0.13), E(PanX - 0.24, Y + W, PanZ - 0.02), Leather);
+	K.Body.Box(E(PanX + 0.18, Y - W * 0.82, PanZ - 0.02), E(PanX - 0.22, Y + W * 0.82, PanZ), Sheep);
+	K.Body.Box(E(PanX + 0.26, Y - W, PanZ - 0.12), E(PanX + 0.2, Y + W, PanZ + 0.015), Leather);
+	// The back: one slab raked about 15 degrees aft, with raised side bolsters and the sheepskin
+	// centre standing a little proud of it.
+	const double BackZ0 = PanZ - 0.02, BackZ1 = PanZ + 0.62, Rake = FMath::Tan(FMath::DegreesToRadians(15.0));
+	auto Slab = [&](double X0, double Y0, double Y1, double Z0, double Z1, double Depth, const FLinearColor& Col)
+	{
+		// A box whose front face leans aft with the rake: front at X0 at the bottom.
+		const double Xt = X0 - (Z1 - Z0) * Rake;
+		const FVector F0 = E(X0, Y0, Z0), F1 = E(X0, Y1, Z0), F2 = E(Xt, Y1, Z1), F3 = E(Xt, Y0, Z1);
+		const FVector Bk = E(-Depth, 0, 0) - E(0, 0, 0);
+		const FVector N = FVector::CrossProduct(F1 - F0, F3 - F0).GetSafeNormal();
+		const FVector Front = FVector::DotProduct(N, -Bk) > 0 ? N : -N;
+		K.Body.Quad(F0, F1, F2, F3, Front, Col);
+		K.Body.Quad(F0 + Bk, F1 + Bk, F2 + Bk, F3 + Bk, -Front, Col * 0.8f);
+		K.Body.Quad(F3, F2, F2 + Bk, F3 + Bk, FVector(0, 0, 1), Col);
+		K.Body.Quad(F0, F3, F3 + Bk, F0 + Bk, (F0 - F1).GetSafeNormal(), Col * 0.9f);
+		K.Body.Quad(F1, F2, F2 + Bk, F1 + Bk, (F1 - F0).GetSafeNormal(), Col * 0.9f);
+	};
+	const double Xb = PanX - 0.25;
+	Slab(Xb, Y - W, Y + W, BackZ0, BackZ1, 0.1, Leather);
+	Slab(Xb + 0.015, Y - W * 0.7, Y + W * 0.7, BackZ0 + 0.03, BackZ1 - 0.03, 0.02, Sheep);
+	for (const double S : { -1.0, 1.0 })
+	{
+		Slab(Xb + 0.05, FMath::Min(Y + S * W, Y + S * (W - 0.05)), FMath::Max(Y + S * W, Y + S * (W - 0.05)), BackZ0, BackZ1 - 0.12, 0.06, Leather * 1.2f);
+	}
+	// The headrest, a hand's width above the back.
+	const double Hz0 = BackZ1 + 0.04, Hx = PanX - 0.25 - (Hz0 - BackZ0) * Rake;
+	K.Body.Box(E(Hx, Y - 0.14, Hz0), E(Hx - 0.1, Y + 0.14, Hz0 + 0.17), Leather * 1.1f);
+	K.Body.Box(E(Hx + 0.01, Y - 0.1, Hz0 + 0.02), E(Hx - 0.02, Y + 0.1, Hz0 + 0.15), Sheep);
+	for (const double S : { -0.07, 0.07 })
+	{
+		K.Body.Tube(E(Hx - 0.05, Y + S, BackZ1 - 0.02), E(Hx - 0.05, Y + S, Hz0 + 0.02), 0.007, 0.007, Metal, 8);
+	}
+	// Armrests on both sides, pads on short tubes from the back.
+	for (const double S : { -1.0, 1.0 })
+	{
+		const double Ya = Y + S * (W + 0.035), Az = PanZ + 0.2;
+		K.Body.Box(E(PanX + 0.12, Ya - 0.035, Az), E(PanX - 0.26, Ya + 0.035, Az + 0.05), Leather * 1.3f);
+		K.Body.Tube(E(PanX - 0.24, Ya, Az), E(PanX - 0.3, Ya, BackZ0 + 0.1), 0.012, 0.012, Metal, 8);
 	}
 }
 
@@ -508,7 +569,8 @@ ECockpitControl KindOf(TCHAR K)
 {
 	switch (K)
 	{
-	case 'K': return ECockpitControl::Knob;
+	case 'K':
+	case 'L': return ECockpitControl::Knob;
 	case 'T': return ECockpitControl::Toggle;
 	case 'G': return ECockpitControl::Guarded;
 	case 'H': return ECockpitControl::FireHandle;
@@ -518,7 +580,7 @@ ECockpitControl KindOf(TCHAR K)
 
 /**
  * A sub-panel: a raised block titled Name, filled row by row from its spec (see ParseRows). P is a
- * square push button with its legend, K a rotary knob, T a toggle switch, G a guarded switch under a
+ * square push button with its legend, K a rotary knob, L a light knob (whose pointer turns), T a toggle switch, G a guarded switch under a
  * red cover, H a fire handle and D a small readout window. Each control's name is printed under it,
  * and every control but a readout is tagged as interactive with what it does.
  */
@@ -554,6 +616,10 @@ void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double
 			case 'K':
 				K.Dial(Top, U, V, S * 0.2, Cream);
 				break;
+			case 'L':
+				// A light knob: no printed index, its pointer is a part that turns with the setting.
+				K.Dial(Top, U, V, S * 0.2, Cream, false);
+				break;
 			case 'T':
 				Top.Block(K.Body, U - S * 0.11, V - S * 0.11, U + S * 0.11, V + S * 0.11, 0.003, Bezel);
 				Top.Block(K.Body, U - 0.0015, V, U + 0.0015, V + S * 0.2, 0.016, Knob * 0.7f);
@@ -574,7 +640,7 @@ void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double
 			}
 			if (I.Kind != 'D')
 			{
-				K.Control(Name, I.Name, KindOf(I.Kind), Top.P(U, V, 0.01), S * 0.3, I.Does);
+				K.Control(Name, I.Name, KindOf(I.Kind), Top.P(U, V, 0.01), S * 0.3, I.Does, Top.Normal, Top.Up);
 			}
 		}
 	}
@@ -821,6 +887,39 @@ void BuildB777Deck(const FCockpitKit& K)
 	{
 		const FVector2D Edge[] = { { 0.35, 0.17 }, { -0.25, 0.39 }, { -0.65, 0.46 } };
 		const double HalfW = 0.425, Cl = -0.425, C0 = -0.15, C1 = 0.16, Cr = 0.425;
+		// Close the overhead in, as on the real deck: a header from its forward edge up to the roof over
+		// the windshield, and side fairings from its edges up to the ceiling, so no dark gap shows
+		// round it.
+		{
+			auto Ceiling = [&](double X)
+			{
+				double W, Top, Bottom;
+				K.Section(K.Spec.Eye.X - X, W, Top, Bottom);
+				return Top - K.Spec.Eye.Z - 0.04;
+			};
+			const FLinearColor Fair = Tan777 * 0.85f;
+			// The header slopes from the panel's front edge forward to the roof.
+			const double Hx = Edge[0].X + 0.14, Hz = FMath::Max(Edge[0].Y + 0.06, Ceiling(Hx));
+			const FVector A0 = E(Edge[0].X, C - HalfW, Edge[0].Y), A1 = E(Edge[0].X, C + HalfW, Edge[0].Y);
+			const FVector B0 = E(Hx, C - HalfW, Hz), B1 = E(Hx, C + HalfW, Hz);
+			K.Body.Quad(A0, A1, B1, B0, FVector::CrossProduct(A1 - A0, B0 - A0).GetSafeNormal() * -1.0, Fair);
+			for (int32 Sg = 0; Sg + 1 < UE_ARRAY_COUNT(Edge); ++Sg)
+			{
+				for (const double Sd : { -1.0, 1.0 })
+				{
+					const double Y = C + Sd * HalfW;
+					const FVector P0 = E(Edge[Sg].X, Y, Edge[Sg].Y), P1 = E(Edge[Sg + 1].X, Y, Edge[Sg + 1].Y);
+					const FVector Q0 = E(Edge[Sg].X, Y, Ceiling(Edge[Sg].X) + 0.05), Q1 = E(Edge[Sg + 1].X, Y, Ceiling(Edge[Sg + 1].X) + 0.05);
+					K.Body.Quad(P0, P1, Q1, Q0, FVector(0, -Sd, 0), Fair);
+				}
+			}
+			for (const double Sd : { -1.0, 1.0 })
+			{
+				// The header's ends, down to the panel's front corners.
+				const double Y = C + Sd * HalfW;
+				K.Body.Quad(E(Edge[0].X, Y, Edge[0].Y), E(Hx, Y, Hz), E(Hx, Y, Ceiling(Hx) + 0.05), E(Edge[0].X, Y, Ceiling(Edge[0].X) + 0.05), FVector(0, -Sd, 0), Fair);
+			}
+		}
 		struct FPanel { int32 Seg; double V0, V1; double U0, U1; const TCHAR* Name; const TCHAR* Rows; };
 		// V as a fraction of the segment's length from its forward end.
 		const FPanel Panels[] = {
@@ -828,7 +927,7 @@ void BuildB777Deck(const FCockpitKit& K)
 				TEXT("T LANDING L: left landing light;T LANDING N: nose landing light;T LANDING R: right landing light;T TURNOFF L: left runway turnoff light;T TURNOFF R: right runway turnoff light|"
 					 "K WIPER L: captain's windshield wiper, OFF, INT, LOW or HIGH") },
 			{ 0, 0.0, 0.2, C0, C1, TEXT("PASS SIGNS   FLIGHT DECK LIGHTS"),
-				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|K DOME: dome light, OFF to BRIGHT;K MASTER BRIGHT: backlighting of every panel;K GLARESHIELD FLOOD: floods the main instrument panel;T STORM: all flight deck lights full bright") },
+				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|L DOME: dome light, OFF to BRIGHT;L MASTER BRIGHT: backlighting of every panel;L GLARESHIELD FLOOD: floods the main instrument panel;T STORM: all flight deck lights full bright") },
 			{ 0, 0.0, 0.2, C1, Cr, TEXT("EXTERIOR LIGHTS   WIPER"),
 				TEXT("T BEACON: red anti-collision beacons;T NAV: navigation lights;T LOGO: tail logo lights;T WING: wing inspection lights;T STROBE: white strobes;T TAXI: nose gear taxi light|"
 					 "K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH") },
@@ -921,7 +1020,7 @@ void BuildB777Deck(const FCockpitKit& K)
 		SubPanel(K, Aft, -0.08, -L, 0.08, L - 0.37, TEXT("TRANSPONDER   TRIM"),
 			TEXT("D CODE: the squawk code|K XPDR CODE: sets the squawk code;K XPDR MODE: STBY, ALT OFF, XPDR, TA ONLY or TA/RA|T AILERON TRIM: aileron trim, both switches together;K RUDDER TRIM: rudder trim, turn left or right, centre button cancels"));
 		SubPanel(K, Aft, 0.085, -L, 0.25, L - 0.37, TEXT("FLIGHT DECK LIGHTS   PRINTER"),
-			TEXT("K AISLE FLOOD: floods the aisle stand;K MAP: the pilots' map lights;K CHART: the chart lights by the side windows|P PRINTER: prints datalink messages"));
+			TEXT("L AISLE FLOOD: floods the aisle stand;L MAP: the pilots' map lights;L CHART: the chart lights by the side windows|P PRINTER: prints datalink messages"));
 	}
 	// Thrust levers with the reverse levers on their fronts, speedbrake and alternate pitch trim on the
 	// left, flap lever on the right; the stabilizer cutout and fuel control switches behind them.
@@ -984,8 +1083,17 @@ void BuildB777Deck(const FCockpitKit& K)
 		// The hub sits low enough that the yoke's top bar crosses under the PFD and ND from the seat.
 		BoeingYoke(K, S == 0, E(0.52, Y, Floor), E(0.55, Y, -0.58), 0.38, 0.29, 0.195);
 		Pedals(K, S == 0, E(0.92, Y, -0.96), 0.16, 0.15, 0.23);
-		Seat(K, E, Y, -0.10, -0.70, 0.5, 0.10, Tan * 0.6f);
+		Seat777(K, E, Y, -0.10, -0.70, Floor);
 		K.Body.Box(E(0.55, Y + Out * 0.42, Floor), E(-0.45, Y + Out * 0.72, -0.48), Tan777 * 0.75f);
+		// On each side console: a padded armrest along its inboard edge, the oxygen mask's
+		// stowage box forward and outboard, and a chart holder slot aft.
+		K.Body.Box(E(0.2, Y + Out * 0.43, -0.48), E(-0.3, Y + Out * 0.53, -0.45), Hood777 * 2.5f);
+		K.Body.Box(E(0.53, Y + Out * 0.58, -0.48), E(0.41, Y + Out * 0.70, -0.43), Hood777 * 3.0f);
+		K.Body.Box(E(0.52, Y + Out * 0.595, -0.43), E(0.42, Y + Out * 0.685, -0.428), Cream * 0.35f);
+		K.Label(FFace::Flat(E(0.47, Y + Out * 0.64, -0.427)), 0, 0, TEXT("OXYGEN"), 0.009);
+		K.Control(S == 0 ? TEXT("CAPTAIN") : TEXT("FIRST OFFICER"), TEXT("OXYGEN MASK"), ECockpitControl::Button, E(0.47, Y + Out * 0.64, -0.43), 0.05,
+			TEXT("squeeze the red levers to pull out the quick-donning mask; TEST/RESET checks the flow"));
+		K.Body.Box(E(-0.1, Y + Out * 0.6, -0.48), E(-0.4, Y + Out * 0.7, -0.4), Hood777 * 2.0f);
 		K.Body.Box(E(0.42, Y + Out * 0.47 - 0.05, -0.48), E(0.32, Y + Out * 0.47 + 0.05, -0.455), Hood777 * 2.0f);   // tiller
 		K.Label(FFace::Flat(E(0.30, Y + Out * 0.47, -0.479)), 0, 0, TEXT("TILLER"), 0.007);
 		const TCHAR* Who = S == 0 ? TEXT("CAPTAIN") : TEXT("FIRST OFFICER");

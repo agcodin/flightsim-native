@@ -212,11 +212,12 @@ struct FCockpitKit
 	TArray<FCockpitLabel>* Labels = nullptr;
 	/** The interactive controls, tagged with what each does. */
 	TArray<FCockpitControlTag>* Controls = nullptr;
-	void Control(const FString& Panel, const FString& Name, ECockpitControl Kind, const FVector& At, double Radius, const FString& Does) const
+	void Control(const FString& Panel, const FString& Name, ECockpitControl Kind, const FVector& At, double Radius, const FString& Does,
+		const FVector& Normal = FVector::ZeroVector, const FVector& Up = FVector::ZeroVector) const
 	{
 		if (Controls)
 		{
-			Controls->Add({ Panel, Name, Does, Kind, At, Radius });
+			Controls->Add({ Panel, Name, Does, Kind, At, Radius, Normal, Up });
 		}
 	}
 	/** A point given from the captain's eye: x forward, y right, z up, metres. */

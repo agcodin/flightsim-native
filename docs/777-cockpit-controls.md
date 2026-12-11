@@ -1,8 +1,8 @@
 # 777 flight deck controls
 
-Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Source/FlightSim/CockpitLayouts.cpp`) with its panel, kind, position and what it does. None of them act yet. This list is the plan for wiring a cold and dark start. Regenerate it with `-DumpCockpitControls`, which writes `Game/Saved/CockpitControls.csv`.
+Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Source/FlightSim/CockpitLayouts.cpp`) with its panel, kind, position and what it does. Hovering the mouse over one in the game shows its tag. Only the flight deck light controls work so far, and they are marked **working** below. The rest are the plan for wiring a cold and dark start. Regenerate this list with `-DumpCockpitControls`, which writes `Game/Saved/CockpitControls.csv`.
 
-249 controls.
+252 controls.
 
 
 ## CAPTAIN PANEL
@@ -151,15 +151,16 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 | TURNOFF R | toggle | right runway turnoff light |
 | WIPER L | knob | captain's windshield wiper, OFF, INT, LOW or HIGH |
 
-## PASS SIGNS   PANEL LIGHTS
+## PASS SIGNS   FLIGHT DECK LIGHTS
 
 | Control | Kind | What it does |
 |---|---|---|
 | NO SMOKING | knob | no smoking signs, OFF, AUTO or ON |
 | SEATBELTS | knob | seatbelt signs, OFF, AUTO or ON |
-| PANEL | knob | panel lighting brightness |
-| FLOOD | knob | flood light brightness |
-| STORM | toggle | all flight deck lights full bright |
+| DOME (**working**) | knob | dome light, OFF to BRIGHT |
+| MASTER BRIGHT (**working**) | knob | backlighting of every panel |
+| GLARESHIELD FLOOD (**working**) | knob | floods the main instrument panel |
+| STORM (**working**) | toggle | all flight deck lights full bright |
 
 ## EXTERIOR LIGHTS   WIPER
 
@@ -392,9 +393,9 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
-| FLOOD | knob | flood light brightness |
-| MAP | knob | map light brightness |
-| CHART | knob | chart light brightness |
+| AISLE FLOOD (**working**) | knob | floods the aisle stand |
+| MAP (**working**) | knob | the pilots' map lights |
+| CHART (**working**) | knob | the chart lights by the side windows |
 | PRINTER | button | prints datalink messages |
 
 ## CONTROL STAND
@@ -425,6 +426,7 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
+| OXYGEN MASK | button | squeeze the red levers to pull out the quick-donning mask; TEST/RESET checks the flow |
 | TILLER | knob | steers the nose wheel on the ground, up to 70 degrees |
 | A/P DISCONNECT | button | button on the yoke's outer horn, disconnects the autopilot |
 | STAB TRIM | toggle | pair of switches on the yoke, trims the nose up or down |
@@ -434,6 +436,7 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
+| OXYGEN MASK | button | squeeze the red levers to pull out the quick-donning mask; TEST/RESET checks the flow |
 | TILLER | knob | steers the nose wheel on the ground, up to 70 degrees |
 | A/P DISCONNECT | button | button on the yoke's outer horn, disconnects the autopilot |
 | STAB TRIM | toggle | pair of switches on the yoke, trims the nose up or down |

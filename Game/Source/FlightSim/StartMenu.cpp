@@ -4,6 +4,9 @@
 #include "AircraftTypes.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Algo/Find.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -183,10 +186,146 @@ TSharedRef<SWidget> SFlightStartMenu::StartChoice(int32 Which, const FText& Labe
 		];
 }
 
+namespace
+{
+	/** The airports flown so far, with OpenStreetMap gate data cached, and each one's usual runway. */
+	struct FMenuAirport { const TCHAR* Icao; const TCHAR* Runway; };
+	const FMenuAirport MenuAirports[] = { { TEXT("KSFO"), TEXT("28L") }, { TEXT("KJFK"), TEXT("31L") }, { TEXT("KOAK"), TEXT("30") }, { TEXT("KSJC"), TEXT("30L") } };
+
+	/** Gate refs in reading order: by their letters, then by number, so A2 comes before A10. */
+	bool GateBefore(const FString& A, const FString& B)
+	{
+		auto Split = [](const FString& S, FString& Head, int32& Num, FString& Tail)
+		{
+			int32 I = 0;
+			while (I < S.Len() && !FChar::IsDigit(S[I])) { ++I; }
+			int32 J = I;
+			while (J < S.Len() && FChar::IsDigit(S[J])) { ++J; }
+			Head = S.Left(I);
+			Num = J > I ? FCString::Atoi(*S.Mid(I, J - I)) : -1;
+			Tail = S.Mid(J);
+		};
+		FString Ha, Ta, Hb, Tb;
+		int32 Na, Nb;
+		Split(A, Ha, Na, Ta);
+		Split(B, Hb, Nb, Tb);
+		return Ha != Hb ? Ha < Hb : Na != Nb ? Na < Nb : Ta < Tb;
+	}
+}
+
+FString SFlightStartMenu::GateLabel(const FString& Ref) const
+{
+	const TCHAR* Code = GateCodes.Find(Ref);
+	if (!Code)
+	{
+		return Ref;
+	}
+	// Code D, E and F stands take wide bodies like the 777; A and C take the 737 and A320.
+	return Ref + (*Code >= 'D' ? TEXT("   L") : TEXT("   S"));
+}
+
+void SFlightStartMenu::LoadAirport()
+{
+	const FString Icao = Setup.Airport.TrimStartAndEnd().ToUpper();
+	RunwayItems.Reset();
+	if (const FAirport* A = FAirportDatabase::Get().Find(Icao))
+	{
+		for (const FRunway& R : A->Runways)
+		{
+			RunwayItems.Add(MakeShared<FString>(R.Ends[0].Ident));
+			RunwayItems.Add(MakeShared<FString>(R.Ends[1].Ident));
+		}
+	}
+	if (!RunwayItems.ContainsByPredicate([&](const TSharedPtr<FString>& R) { return R->Equals(Setup.Runway, ESearchCase::IgnoreCase); }))
+	{
+		const FMenuAirport* Known = Algo::FindByPredicate(MenuAirports, [&](const FMenuAirport& M) { return Icao == M.Icao; });
+		Setup.Runway = Known ? Known->Runway : RunwayItems.Num() ? *RunwayItems[0] : FString();
+	}
+	// The gates from the airport's cached OpenStreetMap stands (fetched the first time it is flown).
+	GateItems.Reset();
+	GateCodes.Reset();
+	FString Json;
+	if (FFileHelper::LoadFileToString(Json, *(FPaths::ProjectSavedDir() / TEXT("OsmCache") / (Icao + TEXT(".stands.json")))))
+	{
+		for (const FStand& S : FAirport::ParseStands(Json))
+		{
+			if (!S.Ref.IsEmpty() && !GateCodes.Contains(S.Ref))
+			{
+				GateCodes.Add(S.Ref, S.Code);
+				GateItems.Add(MakeShared<FString>(S.Ref));
+			}
+		}
+	}
+	GateItems.Sort([](const TSharedPtr<FString>& A, const TSharedPtr<FString>& B) { return GateBefore(*A, *B); });
+	int32 Large = 0;
+	for (const TPair<FString, TCHAR>& G : GateCodes)
+	{
+		Large += G.Value >= 'D';
+	}
+	UE_LOG(LogTemp, Log, TEXT("Menu: %s has %d runway ends and %d gates (%d L, %d S), first %s, last %s"), *Icao, RunwayItems.Num(), GateItems.Num(), Large, GateItems.Num() - Large,
+		GateItems.Num() ? **GateItems[0] : TEXT("-"), GateItems.Num() ? **GateItems.Last() : TEXT("-"));
+	if (!GateCodes.Contains(Setup.Gate) && GateItems.Num())
+	{
+		// The first gate that fits the aircraft: a big one for the 777, a small one for the rest.
+		const bool bWide = FAircraftType::Find(Setup.Aircraft).Id == TEXT("777");
+		const TSharedPtr<FString>* Fit = GateItems.FindByPredicate([&](const TSharedPtr<FString>& G) { return (GateCodes[*G] >= 'D') == bWide; });
+		Setup.Gate = Fit ? **Fit : *GateItems[0];
+	}
+	for (const TSharedPtr<SComboBox<TSharedPtr<FString>>>& C : { RunwayCombo, GateCombo })
+	{
+		if (C)
+		{
+			C->RefreshOptions();
+		}
+	}
+}
+
+TSharedRef<SWidget> SFlightStartMenu::Dropdown(const FText& Label, TArray<TSharedPtr<FString>>& Items, FString& Value, TFunction<FString(const FString&)> Show,
+	float Width, TSharedPtr<SComboBox<TSharedPtr<FString>>>* Out, TFunction<void()> OnPicked)
+{
+	FString* Target = &Value;
+	TSharedRef<SComboBox<TSharedPtr<FString>>> Combo = SNew(SComboBox<TSharedPtr<FString>>)
+		.OptionsSource(&Items)
+		.MaxListHeight(320.0f)
+		.OnGenerateWidget_Lambda([Show](TSharedPtr<FString> It) { return SNew(STextBlock).Text(FText::FromString(Show(*It))).Font(Font(12)); })
+		.OnSelectionChanged_Lambda([Target, OnPicked](TSharedPtr<FString> It, ESelectInfo::Type)
+		{
+			if (It)
+			{
+				*Target = *It;
+				if (OnPicked)
+				{
+					OnPicked();
+				}
+			}
+		})
+		[
+			SNew(STextBlock).Text_Lambda([Target, Show] { return FText::FromString(Target->IsEmpty() ? FString(TEXT("(none)")) : Show(*Target)); }).Font(Font(12))
+		];
+	if (Out)
+	{
+		*Out = Combo;
+	}
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)
+		[
+			SNew(STextBlock).Text(Label).Font(Font(10)).ColorAndOpacity(Dim)
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SBox).WidthOverride(Width) [ Combo ]
+		];
+}
+
 void SFlightStartMenu::Construct(const FArguments& InArgs)
 {
 	Setup = InArgs._Setup;
 	OnFly = InArgs._OnFly;
+	for (const FMenuAirport& M : MenuAirports)
+	{
+		AirportItems.Add(MakeShared<FString>(M.Icao));
+	}
+	LoadAirport();
 	auto Check = [this](const FText& Label, bool* Flag)
 	{
 		return SNew(SCheckBox)
@@ -231,11 +370,16 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
 				[
-					Field(LOCTEXT("Airport", "Airport (ICAO)"), Setup.Airport, LOCTEXT("AirportHint", "KSFO"), 110.0f)
+					Dropdown(LOCTEXT("Airport", "Airport"), AirportItems, Setup.Airport, [](const FString& S) { return S; }, 110.0f, nullptr, [this] { LoadAirport(); })
+				]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
+				[
+					Dropdown(LOCTEXT("RunwayLabel", "Runway"), RunwayItems, Setup.Runway, [](const FString& S) { return S; }, 90.0f, &RunwayCombo)
 				]
 				+ SHorizontalBox::Slot().AutoWidth()
 				[
-					Field(LOCTEXT("RunwayLabel", "Runway"), Setup.Runway, LOCTEXT("RunwayHint", "28L"), 80.0f)
+					Dropdown(LOCTEXT("GateLabel", "Gate (L wide body, S narrow body)"), GateItems, Setup.Gate, [this](const FString& S) { return GateLabel(S); }, 230.0f, &GateCombo,
+						[this] { Setup.Start = 1; })
 				]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16)
@@ -253,7 +397,13 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 				]
 				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 20, 0)
 				[
-					StartChoice(1, LOCTEXT("AtGate", "At gate"), Setup.Gate, LOCTEXT("GateHint", "B12"))
+					SNew(SCheckBox)
+					.Style(FCoreStyle::Get(), "RadioButton")
+					.IsChecked_Lambda([this] { return Setup.Start == 1 ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+					.OnCheckStateChanged_Lambda([this](ECheckBoxState) { Setup.Start = 1; })
+					[
+						SNew(STextBlock).Text_Lambda([this] { return FText::FromString(TEXT("At gate ") + GateLabel(Setup.Gate)); }).Font(Font(12)).ColorAndOpacity(Ink)
+					]
 				]
 				+ SHorizontalBox::Slot().AutoWidth()
 				[

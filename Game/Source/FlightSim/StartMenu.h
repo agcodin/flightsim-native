@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Widgets/SCompoundWidget.h"
+#include "Widgets/Input/SComboBox.h"
 
 /** The settings the start menu edits; each becomes one or more command-line flags. */
 struct FFlightSetup
@@ -48,5 +49,16 @@ private:
 	TSharedRef<SWidget> Field(const FText& Label, FString& Value, const FText& Hint, float Width = 140.0f);
 	TSharedRef<SWidget> AircraftChoices();
 	TSharedRef<SWidget> StartChoice(int32 Which, const FText& Label, FString& Value, const FText& Hint);
+	/** A labelled dropdown over Items, showing Show(item) and setting Value when one is picked. */
+	TSharedRef<SWidget> Dropdown(const FText& Label, TArray<TSharedPtr<FString>>& Items, FString& Value, TFunction<FString(const FString&)> Show,
+		float Width, TSharedPtr<SComboBox<TSharedPtr<FString>>>* Out = nullptr, TFunction<void()> OnPicked = nullptr);
+	/** Refills the runway and gate lists for Setup.Airport, keeping the picks where they still exist. */
+	void LoadAirport();
+	/** A gate's ref with its size: L for wide bodies (777), S for narrow bodies (737, A320). */
+	FString GateLabel(const FString& Ref) const;
+
+	TArray<TSharedPtr<FString>> AirportItems, RunwayItems, GateItems;
+	TMap<FString, TCHAR> GateCodes;
+	TSharedPtr<SComboBox<TSharedPtr<FString>>> RunwayCombo, GateCombo;
 	FReply Fly();
 };

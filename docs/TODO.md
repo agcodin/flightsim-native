@@ -204,7 +204,7 @@ need a look at the code first, because the feature may already partly exist.
     parts and Esri imagery terms are met.
 96. **A short video.** Record a take-off, approach and turnaround for the README and the release
     page.
-97. **A getting-started guide.** One page explaining how to start, take off, land and use ATC, for
+97. *(done)* **A getting-started guide.** One page explaining how to start, take off, land and use ATC, for
     someone who has never flown a sim.
 98. **Developer notes.** Explain the airport builder, the turnaround and the traffic code, so a new
     contributor can find their way.

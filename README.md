@@ -1,5 +1,7 @@
 # FlightSim Native
 
+New to the sim? [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) walks through a first flight.
+
 A desktop flight simulator built on Unreal Engine 5.8, with Cesium for Unreal streaming the globe
 and JSBSim flying the aircraft. The globe works without any account, from open terrain data, Esri
 satellite imagery and runways generated for 10,600 airports, and switches to Cesium World Terrain and
@@ -77,7 +79,9 @@ tools/stage_jsbsim.sh
 
 The plugin in `Game/Plugins/JSBSimFlightDynamicsModel` is JSBSim's own, with five unreachable
 `break` statements removed so it compiles with Xcode 27's warnings-as-errors, and the crash check
-changed as described under Flying the 777.
+changed as described under Flying the 777. It also runs JSBSim's initial conditions once before
+it places the aircraft. Until then JSBSim puts the centre of gravity at the structural origin, so
+the aircraft used to jump forward by that distance (15.5 m in the 737) on its first step.
 
 ## Importing an aircraft into Unreal
 

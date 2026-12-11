@@ -415,6 +415,11 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		M->SetScalarParameterValue(TEXT("Brightness"), float(FMath::Lerp(Day, 0.35, FMath::Pow(Night, 0.25))));
 	}
 	// The screens: the PFD every frame, the others in turn.
+	static const bool bNoScreens = FParse::Param(FCommandLine::Get(), TEXT("CockpitNoScreens"));   // for profiling
+	if (bNoScreens)
+	{
+		return;
+	}
 	const APlayerController* Pc = Cast<APlayerController>(Plane->GetController());
 	AFlightSimHUD* Hud = Pc ? Cast<AFlightSimHUD>(Pc->GetHUD()) : nullptr;
 	if (!Hud)
@@ -424,12 +429,36 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	NextScreen = bLight ? int32(ECockpitDisplay::Nd) : NextScreen % (int32(ECockpitDisplay::Count) - 1) + 1;
 	for (const int32 K : { int32(ECockpitDisplay::Pfd), NextScreen })
 	{
+		static const int32 Skip = [] { int32 V = -1; FParse::Value(FCommandLine::Get(), TEXT("CockpitSkipScreen="), V); return V; }();   // for profiling
+		if (K == Skip)
+		{
+			continue;
+		}
 		UCanvas* Canvas = nullptr;
 		FVector2D Size;
 		FDrawToRenderTargetContext Context;
 		UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(this, Screens[K], Canvas, Size, Context);
+		const double T0 = FPlatformTime::Seconds();
 		Hud->DrawDisplay(ECockpitDisplay(K), Canvas, Size);
 		UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Context);
+		// -CockpitScreenTimes logs each screen's slowest draw every few seconds, for profiling.
+		static const bool bTimes = FParse::Param(FCommandLine::Get(), TEXT("CockpitScreenTimes"));
+		if (bTimes)
+		{
+			static double Worst[int32(ECockpitDisplay::Count)] = {}, LastLog = 0;
+			Worst[K] = FMath::Max(Worst[K], FPlatformTime::Seconds() - T0);
+			if (FPlatformTime::Seconds() - LastLog > 5.0)
+			{
+				LastLog = FPlatformTime::Seconds();
+				FString Line;
+				for (int32 D = 0; D < int32(ECockpitDisplay::Count); ++D)
+				{
+					Line += FString::Printf(TEXT(" %d:%.1fms"), D, Worst[D] * 1000.0);
+					Worst[D] = 0;
+				}
+				UE_LOG(LogTemp, Log, TEXT("Screen times:%s"), *Line);
+			}
+		}
 	}
 }
 

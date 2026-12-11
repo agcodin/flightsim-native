@@ -339,14 +339,16 @@ void UJSBSimMovementComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
     else
     {
 
-      //calculate sim rate to be 120hz independent of game tick rate(Pseudo fixed rate, dev/user needs to set game to a fixed rate too)
-      simDtime = 120.f / (1.f / DeltaTime);
-      remainder = remainder + fmodf(simDtime, 1);
-      simloops = truncf(simDtime) + truncf(remainder);
-      remainder = fmodf(remainder, 1);
-
-      //jsbsim recommends to step sim at 120hz, eg 1/120 = 0.0083..
-      Exec->Setdt(0.008333333333333333);
+      // Step the sim by exactly this frame's time, in equal steps of at most 1/120 s (JSBSim's
+      // recommended rate). Whole 1/120 s steps with the rest carried over gave frames 2 or 3 steps
+      // in turn, so the aircraft moved by uneven amounts each frame and the view jittered.
+      // A hitch longer than a quarter second is clamped rather than simulated in one go.
+      const double FrameDt = FMath::Min(double(DeltaTime), 0.25);
+      simloops = FrameDt > 0.0 ? FMath::Max(1, FMath::CeilToInt(FrameDt * 120.0 - 1e-6)) : 0;
+      if (simloops > 0)
+      {
+        Exec->Setdt(FrameDt / simloops);
+      }
 
       // Send Commands and State to JSBSim
       CopyToJSBSim();

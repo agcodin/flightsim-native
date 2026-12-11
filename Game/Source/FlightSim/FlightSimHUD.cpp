@@ -1152,13 +1152,12 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 
 	for (const FAirport* A : FAirportDatabase::Get().Near(Lat0, Lon0, RangeM * 1.6 + 5000.0))
 	{
-		for (const FPavement& P : A->Pavements)
+		// Pavement only at the ground ranges: in the air, like a real ND, airports show as their
+		// runways and names. (Every taxiway within 25 nm of SFO is thousands of sub-pixel lines a
+		// frame, which took the cockpit view down to 7 fps.)
+		for (const FPavement& P : bGround ? A->Pavements : TArray<FPavement>())
 		{
 			const bool bTaxiway = P.Kind == FPavement::EKind::Taxiway;
-			if (!bGround && !bTaxiway)
-			{
-				continue;
-			}
 			const FLinearColor& Col = bTaxiway ? Taxi : P.Kind == FPavement::EKind::Building ? Bldg : Area;
 			const float Thick = bTaxiway ? float(FMath::Max(1.0, P.WidthM * PxPerM * 0.6)) : 1.0f;
 			FVector2D Prev = ToScreen(P.LonLat[0].Y, P.LonLat[0].X);

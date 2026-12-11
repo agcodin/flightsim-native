@@ -1010,6 +1010,41 @@ double AAircraftPawn::ReadProperty(const TCHAR* Name)
 void AAircraftPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	// Every 5 s of real time: the frame rate, the slowest frame, and how much game time passed per
+	// real second (below 1 means the world is running slow), for chasing stutter and lag.
+	{
+		static double Wall0 = FPlatformTime::Seconds(), Game = 0.0, Worst = 0.0;
+		static int32 Frames = 0;
+		Game += DeltaSeconds;
+		++Frames;
+		// Smoothness: how much the aircraft's speed seems to change from one frame to the next
+		// (its movement over the frame's time). Steady flight should be near 0%; uneven steps show
+		// as jitter.
+		static FVector LastPos = GetActorLocation();
+		static double LastSpeed = 0.0, JitterSum = 0.0, SpeedSum = 0.0;
+		const double Speed = DeltaSeconds > 0 ? (GetActorLocation() - LastPos).Size() / DeltaSeconds : 0.0;
+		LastPos = GetActorLocation();
+		if (Speed > 500.0 && LastSpeed > 500.0)
+		{
+			JitterSum += FMath::Abs(Speed - LastSpeed);
+			SpeedSum += Speed;
+		}
+		LastSpeed = Speed;
+		static double Last = FPlatformTime::Seconds();
+		const double Now = FPlatformTime::Seconds();
+		Worst = FMath::Max(Worst, Now - Last);
+		Last = Now;
+		if (Now - Wall0 >= 5.0)
+		{
+			UE_LOG(LogTemp, Log, TEXT("Perf: %s view, %.1f fps, worst frame %.0f ms, game time %.2fx real, frame-to-frame speed jitter %.1f%%"),
+				IsCockpitView() ? TEXT("cockpit") : TEXT("outside"), Frames / (Now - Wall0), Worst * 1000.0, Game / (Now - Wall0),
+				SpeedSum > 0 ? 100.0 * JitterSum / SpeedSum : 0.0);
+			JitterSum = SpeedSum = 0.0;
+			Wall0 = Now;
+			Game = Worst = 0.0;
+			Frames = 0;
+		}
+	}
 	// The tower view: from the cab, turned to the aircraft and zoomed so it stays about the same
 	// size on screen, between 4 and 60 degrees across.
 	FVector TowerEye;

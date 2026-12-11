@@ -23,6 +23,12 @@ Written 2026-12-11 when work paused for the night.
 - **Side consoles:** each has an armrest pad, an oxygen mask box (tagged, not working) and a chart holder.
 - **Yoke hub:** the housing is slimmer, with a logo plate.
 
+## Fixed on 2026-12-12: cockpit lag and in-flight jitter
+
+- **Cockpit lag:** the cockpit view fell to about 7 fps once airborne. The ND's 15 nm map was drawing every taxiway of every airport within 25 nm, thousands of sub-pixel lines a frame. Pavement now draws only at the ground ranges. The cockpit now holds about 52 fps in flight, against 66 fps outside.
+- **Jitter:** JSBSim was stepped in whole 1/120 s steps with the rest carried over, so frames got 2 or 3 steps in turn. The aircraft moved by uneven amounts, and its apparent speed jumped 17 to 25% from frame to frame. Now each frame is split into equal steps of at most 1/120 s, and the jump is 0.1%. The change is in the JSBSim plugin's TickComponent.
+- **Measuring:** a "Perf:" log line every 5 s gives fps, the worst frame, game time against real time, and the speed jitter. -CockpitScreenTimes, -CockpitSkipScreen=N and -CockpitNoScreens help profile the screens.
+
 ## Next steps, in order
 
 1. **Test by hand.** The mouse itself still needs a hand test, because the game window was on another desktop Space and background clicks didn't reach it. In the game, press V for the cockpit view, hover over the overhead light knobs and click them.

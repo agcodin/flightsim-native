@@ -69,9 +69,12 @@ Known gaps in the cockpits:
 - Where the nose narrows faster than the real one, the glareshield gets clipped and the warning lights
   move inboard to stay inside it. The fuselage cross-section is an ellipse, and real flight deck
   sections are boxier, so this mostly affects the A320.
-- `FCockpitSpec::B777()` puts the eye 4.2 m behind the nose tip. Boeing's airport planning numbers
-  suggest about 2.3 m. The windows and panel are built around our eye, so they agree with each other,
-  but the whole deck may sit too far aft.
+- The 777's eye was 4.2 m behind the nose tip. Boeing's airport planning manual (D6-58329-2 Rev G,
+  section 4.4) puts it 3.63 m ahead of the nose gear and 0.53 m off the centreline, which is 2.28 m
+  behind the tip on our model, so the deck moved 1.9 m forward and its windows now follow the manual's
+  vision angles (21 degrees down and 32 up through the windscreen, 125 degrees to the side). Our nose
+  matches the manual's side view (2.3.2) to about 0.1 m. The manual's 5.5 m eye height would sit
+  0.6 m under the flight deck windows of that same side view, so the eye stays at 6.2 m.
 - A pale streak crosses the Cessna's view in front of the panel. It comes from the exterior model and
   was there before these changes.
 

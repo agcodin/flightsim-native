@@ -72,7 +72,7 @@ need a look at the code first, because the feature may already partly exist.
 
 ## Cockpits
 
-31. **The 777 eye position.** Our eye sits 4.2 m behind the nose and Boeing's numbers suggest about
+31. *(done)* **The 777 eye position.** Our eye sits 4.2 m behind the nose and Boeing's numbers suggest about
     2.3 m. Settle it from a photo or a published figure, then move the windows and panel together.
 32. **The G1000 attitude display.** Draw a full-width horizon with speed and altitude tapes and the
     compass rose at the bottom, as the real PFD does.

@@ -14,13 +14,19 @@
 
 FCockpitSpec FCockpitSpec::B777()
 {
-	FCockpitSpec S;
 	// From the exterior model's fuselage table (Aircraft/B777_300ER/build.py): x, crown, keel, half width.
+	// That table matches the side view in Boeing's airport planning manual (D6-58329-2 Rev G, 2.3.2)
+	// to about 0.1 m.
 	const double Table[][4] = { { 0.0, 5.21, 5.21, 0.0 }, { 0.2, 5.74, 4.71, 0.47 }, { 0.5, 5.97, 4.45, 0.70 }, { 1.0, 6.23, 4.15, 0.96 }, { 1.5, 6.74, 3.95, 1.22 }, { 2.0, 7.03, 3.76, 1.45 }, { 2.5, 7.32, 3.63, 1.61 }, { 3.0, 7.55, 3.49, 1.82 }, { 3.5, 7.74, 3.34, 1.99 }, { 4.0, 7.90, 3.21, 2.15 }, { 5.0, 8.18, 3.01, 2.42 }, { 6.0, 8.40, 2.82, 2.66 }, { 7.0, 8.54, 2.73, 2.84 } };
-	for (const auto& R : Table)
-	{
-		S.Sections.Add(FVector4(R[0], R[1], R[2], R[3]));
-	}
+	// The same manual (4.4) puts the pilot's eye 3.63 m ahead of the nose gear (5.91 m aft of the tip
+	// here) and 0.53 m off the centreline. Its eye height of 5.5 m would sit 0.6 m under the flight
+	// deck windows of its own side view, so the height stays where those windows work.
+	FCockpitSpec S = FromTable(FVector(2.28, -0.53, 6.2), 5.07, 1.53, 1.05, 4.4, Table, UE_ARRAY_COUNT(Table));
+	S.Layout = ECockpitLayout::B777;
+	// Its vision angles: 21 degrees down and 32 up through the windscreen, and the side windows out to
+	// 125 degrees from straight ahead, 27 down at the side. The windscreen's outer corner and the first
+	// side window stop 8 and 10 degrees down, where the glareshield and the panel's side meet them.
+	S.Windows = { FVector4(-180, 20, -21, 32), FVector4(20, 29, -8, 32), FVector4(32, 67, -10, 20), FVector4(75, 125, -27, 15) };
 	return S;
 }
 

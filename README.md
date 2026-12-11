@@ -693,7 +693,9 @@ WARN and CAUT on the Airbus ones, ENG 1 and ENG 2 on the A320's engine masters, 
 MASTER, AVIONICS, THROTTLE, MIXTURE and flap detents. The Cessna's G1000 screens are 4:3. Each has
 a radio bar along the top and the softkey labels along the bottom, and the MFD has an engine strip
 on its left with rpm, fuel, throttle and flaps. At night the switch legends and the lettering
-light and a dim flood light comes on.
+light and a dim flood light comes on. The 777's eye sits 2.28 m behind the nose tip and 0.53 m off
+the centreline, from Boeing's airport planning manual, and its windows follow that manual's vision
+angles (21 degrees down over the nose, 32 up, and 125 to the side).
 `-Cockpit` starts in it, `-CockpitLook=` and `-CockpitPitch=` aim it and `-CockpitFov=` zooms it, and
 `-ScreenBrightness=` sets the screens' daytime brightness (250 by default).
 

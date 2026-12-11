@@ -1651,6 +1651,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// panels stepping back towards the runway, 60 m or more behind the end and 20 m inside the
 	// boundary.
 	int32 NumBlastFences = 0;
+	int32 NumRoadPieces = 0;
 	if (Airport.Boundary.Num())
 	{
 		auto InsideBoundary = [&](const FVector2D& X)
@@ -1789,6 +1790,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	int32 NumFencePosts = 0;
 	{
 		const FLinearColor FenceGrey(0.32f, 0.33f, 0.33f);
+		const FLinearColor PerimeterRoad(0.06f, 0.06f, 0.062f);
 		for (const TArray<FVector2D>& Ring : Airport.Boundary)
 		{
 			TArray<FVector2D> P;
@@ -1800,10 +1802,31 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			{
 				return NearAny(X, TaxiSegs, 25.0) || RunwayAxes.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& Ax) { return SegDist(X, Ax) < 150.0; });
 			};
+			// The perimeter road runs 9 m inside the fence, on the side the outline turns towards.
+			double Area2 = 0;
+			for (int32 K = 0; K + 1 < P.Num(); ++K)
+			{
+				Area2 += FVector2D::CrossProduct(P[K], P[K + 1]);
+			}
+			const double Inward = Area2 > 0 ? 1.0 : -1.0;
 			for (int32 K = 0; K + 1 < P.Num() && NumFencePosts < 20000; ++K)
 			{
 				const double Len = FVector2D::Distance(P[K], P[K + 1]);
 				const FVector2D Dir = (P[K + 1] - P[K]) / FMath::Max(Len, 1e-6);
+				const FVector2D In = FVector2D(-Dir.Y, Dir.X) * Inward;
+				{
+					const int32 Pieces = FMath::Max(1, FMath::CeilToInt32(Len / 20.0));
+					for (int32 J = 0; J < Pieces; ++J)
+					{
+						const FVector2D A = P[K] + Dir * (Len * J / Pieces) + In * 9.0, Bp = P[K] + Dir * (Len * (J + 1) / Pieces) + In * 9.0;
+						if (!Open(A) && !Open(Bp) && !InsideApron(A) && !InsideApron(Bp))
+						{
+							Surface.Band(A, Bp, 3.0, -0.12, PerimeterRoad);
+							Surface.Disc(A, 3.0, -0.12, PerimeterRoad);
+							++NumRoadPieces;
+						}
+					}
+				}
 				const int32 Bays = FMath::Max(1, FMath::RoundToInt32(Len / 3.0));
 				for (int32 B = 0; B < Bays; ++B)
 				{
@@ -1964,7 +1987,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			}
 		}
 	}
-	UE_LOG(LogTemp, Log, TEXT("%s: %d localizer arrays, %d ILS critical area holding positions, %d fence posts on %d outlines, %d fire stations mapped, %d fire trucks"), *Icao, NumIls, NumIlsHolds, NumFencePosts, Airport.Boundary.Num(), FireStations.Num(), NumFireTrucks);
+	UE_LOG(LogTemp, Log, TEXT("%s: %d localizer arrays, %d ILS critical area holding positions, %d fence posts on %d outlines, %d perimeter road pieces, %d fire stations mapped, %d fire trucks"), *Icao, NumIls, NumIlsHolds, NumFencePosts, Airport.Boundary.Num(), NumRoadPieces, FireStations.Num(), NumFireTrucks);
 
 	// The airport beacon on the control tower: white and green flashes in turn, one every 2.5 s,
 	// as a beacon turning at 12 rpm shows them.

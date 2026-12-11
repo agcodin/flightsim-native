@@ -30,7 +30,7 @@ need a look at the code first, because the feature may already partly exist.
 
 ## Airports
 
-11. *(station done, road not yet)* **Fire station and perimeter road.** Place the station near the runway midpoint from OSM when
+11. *(done)* **Fire station and perimeter road.** Place the station near the runway midpoint from OSM when
     mapped, or a plain generated one, with a road just inside the fence (research item 16).
 12. *(done)* **Blast fences.** Take them from OSM where mapped, and place them behind runway ends that have
     a road close behind.

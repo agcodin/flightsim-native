@@ -592,7 +592,8 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   runway plus 20 m each side. SFO gets six and JFK two.
 - **Perimeter fence.** A third small Overpass query per airport fetches its `aeroway=aerodrome`
   outline, cached in `<ICAO>.boundary.json`. A fence of 2.4 m posts every 3 m, with a top rail and
-  three strands, runs along it, left open where it crosses a runway strip or a taxiway. SFO gets
+  three strands, runs along it, left open where it crosses a runway strip or a taxiway. A 6 m perimeter road runs
+  9 m inside it, left out on aprons and near runways and taxiways. SFO gets
   about 5,000 posts.
 - **ILS antennas.** Each end of runways 1,800 m or longer gets a localizer array (16 masts on a
   frame 40 m wide, 300 m past the far end, with red lights on its ends) and a red and white

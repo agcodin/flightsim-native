@@ -198,6 +198,7 @@ private:
 	TObjectPtr<class UTextRenderComponent> DockText;
 	FVector TowerEyeLocal = FVector::ZeroVector;   // in the actor's frame; zero if it has no tower
 	int32 DockStand = -1;
+	float LightZoom = 1.0f;
 	FString DockShown;
 	void UpdateDockingBoard();
 	TArray<FStandInfo> StandInfo;

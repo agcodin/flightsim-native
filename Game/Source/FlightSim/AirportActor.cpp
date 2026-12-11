@@ -283,6 +283,19 @@ void AAirportActor::Tick(float DeltaSeconds)
 		}
 	}
 	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	// The lights grow with distance to keep their size on screen; a narrow view needs less.
+	if (PC && PC->PlayerCameraManager && !LightMaterials.IsEmpty())
+	{
+		const float Zoom = FMath::Tan(FMath::DegreesToRadians(PC->PlayerCameraManager->GetFOVAngle()) / 2.0f);
+		if (FMath::Abs(Zoom - LightZoom) > 0.01f * LightZoom)
+		{
+			LightZoom = Zoom;
+			for (UMaterialInstanceDynamic* Glow : LightMaterials)
+			{
+				Glow->SetScalarParameterValue(TEXT("Zoom"), Zoom);
+			}
+		}
+	}
 	if (!PC || !PC->PlayerCameraManager || (Papis.IsEmpty() && Directional.IsEmpty() && Guards.IsEmpty()))
 	{
 		return;

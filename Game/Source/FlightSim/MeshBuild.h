@@ -192,10 +192,12 @@ inline int32 AddBuilding(FPavedBuilder& Roofs, TArray<FVector2D> P, const FPavem
 		FLinearColor(0.10f, 0.13f, 0.17f),   // terminal: glass and steel
 		FLinearColor(0.26f, 0.26f, 0.25f),   // hangar
 		FLinearColor(0.30f, 0.30f, 0.29f),   // tower
-		FLinearColor(0.11f, 0.11f, 0.11f) }; // parking
+		FLinearColor(0.11f, 0.11f, 0.11f),   // parking
+		FLinearColor(0.22f, 0.20f, 0.17f) }; // fire station
+	static_assert(UE_ARRAY_COUNT(Wall) == int32(FPavement::EUse::FireStation) + 1, "one wall colour per building use");
 	// The walls' alpha tells M_Building how many windows to light at night: 0.5 terminals
 	// (most), 0.6 offices and towers, 0.7 hangars and car parks (few). Everything else is 1.
-	static const float Windows[] = { 0.6f, 0.5f, 0.7f, 0.6f, 0.7f };
+	static const float Windows[] = { 0.6f, 0.5f, 0.7f, 0.6f, 0.7f, 0.6f };
 	FLinearColor Col = WallColour ? *WallColour : Wall[int32(B.Use)];
 	FLinearColor RoofCol = WallColour ? FLinearColor(0.2f, 0.2f, 0.2f) * (0.7f + 0.6f * WallColour->G) : Col * 1.3f;
 	RoofCol.A = 1.0f;  // no windows on the roof

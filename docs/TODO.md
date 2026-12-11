@@ -56,7 +56,7 @@ need a look at the code first, because the feature may already partly exist.
     airports paint them for low visibility.
 23. **De-icing pads.** Mark the pads from OSM and park de-icing trucks on them, used in winter
     weather later on.
-24. **A control tower model.** Build a generic tower where OSM maps one and the building is missing
+24. *(done)* **A control tower model.** Build a generic tower where OSM maps one and the building is missing
     or too plain, and put the beacon on it.
 25. **Terminal shapes.** Give terminals glass fronts and a roof edge, since the OSM footprint
     alone makes them plain boxes.

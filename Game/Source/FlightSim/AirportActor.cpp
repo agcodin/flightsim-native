@@ -827,6 +827,50 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 					TowerAt += X / P.Num();
 				}
 			}
+			if (Pv.Use == FPavement::EUse::Tower && Pv.HeightM >= 15.0 && P.Num() >= 3)
+			{
+				// A control tower's cab: an eight-sided glass room wider than the shaft, a roof that
+				// overhangs it and an antenna mast. The outline's height is the cab's floor.
+				FVector2D Mid = FVector2D::ZeroVector;
+				for (const FVector2D& X : P)
+				{
+					Mid += X / P.Num();
+				}
+				double Radius = 0;
+				for (const FVector2D& X : P)
+				{
+					Radius = FMath::Max(Radius, FVector2D::Distance(X, Mid));
+				}
+				const double R = FMath::Clamp(Radius * 1.3, 5.0, 12.0), H = Pv.HeightM;
+				const FLinearColor CabGlass(0.03f, 0.05f, 0.07f, 0.5f), CabFrame(0.3f, 0.3f, 0.29f);
+				auto Octagon = [&](double Rad)
+				{
+					TArray<FVector2D> O;
+					for (int32 K = 0; K < 8; ++K)
+					{
+						const double A = (K + 0.5) * UE_DOUBLE_PI / 4;
+						O.Add(Mid + FVector2D(FMath::Cos(A), FMath::Sin(A)) * Rad);
+					}
+					return O;
+				};
+				auto Ring = [&](double Rad, double Z0, double Z1, const FLinearColor& Col)
+				{
+					FPavement Part;
+					Part.Kind = FPavement::EKind::Building;
+					Part.Use = FPavement::EUse::Tower;
+					Part.MinHeightM = Z0;
+					Part.HeightM = Z1;
+					AddBuilding(Roofs, Octagon(Rad), Part, &Col);
+				};
+				Ring(R, H, H + 0.8, CabFrame);
+				Ring(R, H + 0.8, H + 5.0, CabGlass);
+				Ring(R + 1.0, H + 5.0, H + 5.7, CabFrame);
+				AddBox(Roofs, Mid, FVector2D(1, 0), 0.3, 0.3, H + 5.7, H + 13.0, CabFrame);
+				if (FParse::Param(FCommandLine::Get(), TEXT("LogSigns")))
+				{
+					UE_LOG(LogTemp, Log, TEXT("TOWER at world %s, cab floor %.0f m"), *GetActorTransform().TransformPosition(World(Mid, 0.0)).ToString(), H);
+				}
+			}
 			NumBuildings += AddBuilding(Roofs, MoveTemp(P), Pv);
 			continue;
 		}

@@ -19,7 +19,7 @@ Airbus A320-200 and the Cessna 172S.
 - `Aircraft/B777_300ER/build.py`: the 777-300ER, all numbers in one parameter block, and likewise
   `Aircraft/B737_800`, `Aircraft/A320_200` and `Aircraft/C172S`
 - `docs/777-300ER-geometry.md`: the published dimensions the model uses, with sources
-- `FDM/`: JSBSim aircraft, engine and system files (the 777 flight model is adapted from JSBSim's 787-8, LGPL-2.1)
+- `FDM/`: JSBSim aircraft and engine files (the 777 flight model is adapted from JSBSim's 787-8), all treated as GPL as `FDM/README.md` explains
 - `ThirdParty/jsbsim/`: JSBSim source, built as a native library for its Unreal plugin
 - `Game/`: the Unreal 5.8 project (`FlightSim.uproject`) with the JSBSim plugin in `Game/Plugins` and the aircraft pawn in `Game/Source/FlightSim`
 - `tools/stage_jsbsim.sh`: copies JSBSim's headers, library and our `FDM/` files into the plugin
@@ -935,10 +935,19 @@ The Google tiles also need adding to your ion account from its Asset Depot (asse
 ## Licences
 
 - JSBSim: LGPL-2.1, linked dynamically.
+- JSBSim's Unreal plugin (`Game/Plugins/JSBSimFlightDynamicsModel`): MIT, with our changes marked
+  `FlightSim` in the source.
 - Cesium for Unreal: Apache-2.0.
 - Unreal Engine: Epic's EULA.
-- Aircraft models and textures: made here.
-- The 737, A320 and c172p flight models: JSBSim's aircraft files, GPL, with the changes marked.
+- Aircraft models and textures: made here, from published dimensions.
+- Flight models: JSBSim's aircraft files and our 777-300ER, all treated as GPL-2.0-or-later. The
+  licence text is in `FDM/COPYING`, and `FDM/README.md` lists where each file came from and how its
+  changes are marked.
+- Live weather: METAR reports from the US National Weather Service's aviationweather.gov, US
+  government data in the public domain. The game asks for one airport at a time, caches the answer
+  for 30 minutes and names itself with a plain User-Agent, as the service asks.
+- Boeing's airport planning documents and other published dimensions: used for measurements only.
+  No drawing or text from them is copied into the project.
 - Airports and navaids: OurAirports, public domain.
 - Sound: synthesized in code, no recordings.
 - Geoid: EGM96 from the US National Geospatial-Intelligence Agency, public domain, read from the
@@ -949,3 +958,5 @@ The Google tiles also need adding to your ion account from its Asset Depot (asse
   cached copies in `Game/Saved` stay local and aren't committed.
 - Imagery: Esri World Imagery (Esri, Maxar, Earthstar Geographics), under Esri's terms of use,
   which require the credit the HUD shows. Read them again before any public or commercial release.
+- Cesium World Terrain and Google Photorealistic 3D Tiles, when an ion token is set: the Cesium ion
+  and Google Map Tiles terms, with the credits Cesium for Unreal shows on screen.

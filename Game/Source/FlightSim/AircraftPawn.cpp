@@ -319,6 +319,19 @@ void AAircraftPawn::BeginPlay()
 		UE_LOG(LogAircraft, Display, TEXT("Route: %s"), *Names);
 	}
 
+	// The 777's overhead has the battery, APU, fuel and engine start switches. With them the
+	// switches run the engines; -ColdDark (from a gate) starts with everything off, on ground power.
+	bSystems = !GetType().bPiston && FDM->EngineCommands.Num() == 2 && Cockpit->GetControls().ContainsByPredicate(
+		[](const FCockpitControlTag& T) { return T.Name == TEXT("BATTERY"); });
+	const bool bColdDark = bSystems && FParse::Param(FCommandLine::Get(), TEXT("ColdDark")) && FCString::Stristr(FCommandLine::Get(), TEXT("-Gate="));
+	if (bSystems)
+	{
+		Systems.Init(bColdDark);
+		Cockpit->Systems = &Systems;
+		FDM->bStartWithEngineRunning = !bColdDark;
+		bGroundPower = bColdDark;
+		UE_LOG(LogTemp, Log, TEXT("Systems: %s"), bColdDark ? TEXT("cold and dark") : TEXT("ready, engines running"));
+	}
 	Super::BeginPlay();
 
 	// Pose the mesh after JSBSim has moved the aircraft this frame.
@@ -817,6 +830,78 @@ void AAircraftPawn::UpdatePushback(float DeltaSeconds)
 void AAircraftPawn::OnLandingLightsToggle()
 {
 	bLandingLights = !bLandingLights;
+	if (bSystems)
+	{
+		// L works the three landing light switches together.
+		for (const int32 Sw : { FAircraftSystems::LandingL, FAircraftSystems::LandingN, FAircraftSystems::LandingR })
+		{
+			if (Systems.On(Sw) != bLandingLights)
+			{
+				Systems.Step(Sw, 1);
+			}
+		}
+	}
+}
+
+void AAircraftPawn::UpdateSystems(float DeltaSeconds)
+{
+	// Ground power stays plugged in until the tug connects or the aircraft rolls.
+	if (bGroundPower && (bPushback || FDM->AircraftState.GroundSpeedKts > 1.0))
+	{
+		bGroundPower = false;
+	}
+	FAircraftSystems::FInputs In;
+	for (int32 E = 0; E < 2; ++E)
+	{
+		In.N2[E] = FDM->EngineStates.IsValidIndex(E) ? FDM->EngineStates[E].N2 : 0.0;
+		In.bRunning[E] = FDM->EngineStates.IsValidIndex(E) && FDM->EngineStates[E].Running;
+	}
+	In.bExtAvailable = bGroundPower;
+	// -FlightTestColdStart: a crew's cold and dark start, with the state logged every 5 s.
+	static const bool bColdTest = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestColdStart"));
+	if (bColdTest)
+	{
+		using FS = FAircraftSystems;
+		struct FStep { double At; int32 Sw; };
+		static const FStep Steps[] = {
+			{ 2, FS::Battery }, { 3, FS::ExtPwrPri }, { 5, FS::Apu }, { 5, FS::Apu },
+			{ 52, FS::ApuGen }, { 52, FS::ApuBleed }, { 53, FS::FwdPumpL }, { 53, FS::AftPumpL }, { 53, FS::FwdPumpR }, { 53, FS::AftPumpR },
+			{ 54, FS::Beacon }, { 54, FS::Nav }, { 55, FS::StartR }, { 66, FS::FuelCtlR }, { 100, FS::StartL }, { 111, FS::FuelCtlL } };
+		static int32 Next = 0;
+		static double Clock = 0, LastLog = 0;
+		Clock += DeltaSeconds;
+		while (Next < UE_ARRAY_COUNT(Steps) && Clock >= Steps[Next].At)
+		{
+			Systems.Step(Steps[Next].Sw, 1);
+			UE_LOG(LogTemp, Log, TEXT("ColdStart: %.0f s  %s -> %s"), Clock, *FString::FromInt(Steps[Next].Sw),
+				FS::Positions(Steps[Next].Sw)[Systems.Get(Steps[Next].Sw)]);
+			++Next;
+		}
+		if (Clock - LastLog >= 5.0)
+		{
+			LastLog = Clock;
+			FString Msgs;
+			for (const TPair<FString, bool>& M : Systems.Messages)
+			{
+				Msgs += (M.Value ? TEXT(" [") : TEXT(" (")) + M.Key + (M.Value ? TEXT("]") : TEXT(")"));
+			}
+			UE_LOG(LogTemp, Log, TEXT("ColdStart: %.0f s  DC %d AC %d APU %.0f%%  N2 %.1f/%.1f run %d/%d starter %d/%d cutoff %d/%d |%s"), Clock, Systems.bDc, Systems.bAc, Systems.ApuN,
+				In.N2[0], In.N2[1], In.bRunning[0], In.bRunning[1], Systems.bStarter[0], Systems.bStarter[1], Systems.bCutoff[0], Systems.bCutoff[1], *Msgs);
+		}
+	}
+	Systems.Tick(DeltaSeconds, In);
+	for (int32 E = 0; E < FDM->EngineCommands.Num() && E < 2; ++E)
+	{
+		FEngineCommand& C = FDM->EngineCommands[E];
+		// JSBSim sets an engine running itself once it lights, so pass its own state back. Fuel
+		// waits for 20% N2 while the starter turns the engine, since JSBSim only motors a
+		// starting engine with its fuel cut off.
+		C.Running = In.bRunning[E];
+		C.Starter = Systems.bStarter[E];
+		C.CutOff = Systems.bCutoff[E] || (!In.bRunning[E] && In.N2[E] < 20.0);
+		C.Ignition = C.CutOff ? 0 : 1;
+	}
+	bLandingLights = Systems.On(FAircraftSystems::LandingL) || Systems.On(FAircraftSystems::LandingN) || Systems.On(FAircraftSystems::LandingR);
 }
 
 void AAircraftPawn::SetLightBrightness(double Brightness)
@@ -847,10 +932,18 @@ void AAircraftPawn::UpdateLights(float DeltaSeconds)
 	// one flash a second whenever the aircraft is powered, top and bottom half a second apart.
 	LightClock += DeltaSeconds;
 	const bool bOnGround = FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel; });
-	const bool bStrobes = !bOnGround || FDM->AircraftState.GroundSpeedKts > 30.0;
+	// With the 777's switches, each light follows its own switch and needs AC power.
+	const bool bPower = !bSystems || Systems.bAc;
+	const bool bStrobes = bPower && (bSystems ? Systems.On(FAircraftSystems::Strobe) : !bOnGround || FDM->AircraftState.GroundSpeedKts > 30.0);
+	const bool bBeacon = bPower && (!bSystems || Systems.On(FAircraftSystems::Beacon));
 	const double S = FMath::Fmod(LightClock, 1.2), B = FMath::Fmod(LightClock, 1.0);
 	const bool bStrobeNow = bStrobes && (S < 0.06 || (S > 0.16 && S < 0.22));
-	const bool bTopNow = B < 0.12, bBottomNow = B > 0.5 && B < 0.62;
+	const bool bTopNow = bBeacon && B < 0.12, bBottomNow = bBeacon && B > 0.5 && B < 0.62;
+	const bool bNav = bPower && (!bSystems || Systems.On(FAircraftSystems::Nav));
+	for (const int32 K : { int32(NavLeft), int32(NavRight), int32(NavTail) })
+	{
+		ExtLights[K]->SetVisibility(bNav);
+	}
 	ExtLights[StrobeLeft]->SetVisibility(bStrobeNow);
 	ExtLights[StrobeRight]->SetVisibility(bStrobeNow);
 	ExtLights[StrobeTail]->SetVisibility(bStrobeNow);
@@ -866,7 +959,7 @@ void AAircraftPawn::UpdateLights(float DeltaSeconds)
 	FlashLights[3]->SetIntensity(bBottomNow ? 60.0f * Night * Inside : 0.0f);
 	for (USpotLightComponent* L : LandingLights)
 	{
-		L->SetIntensity(bLandingLights ? 300000.0f : 0.0f);
+		L->SetIntensity(bLandingLights && bPower ? 300000.0f : 0.0f);
 	}
 }
 
@@ -1262,6 +1355,10 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	for (FEngineCommand& E : FDM->EngineCommands)
 	{
 		E.Throttle = Throttle;
+	}
+	if (bSystems)
+	{
+		UpdateSystems(DeltaSeconds);
 	}
 	if (bReverse != bReverseApplied)
 	{

@@ -1,6 +1,6 @@
 # 777 flight deck controls
 
-Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Source/FlightSim/CockpitLayouts.cpp`) with its panel, kind, position and what it does. Hovering the mouse over one in the game shows its tag. Only the flight deck light controls work so far, and they are marked **working** below. The rest are the plan for wiring a cold and dark start. Regenerate this list with `-DumpCockpitControls`, which writes `Game/Saved/CockpitControls.csv`.
+Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Source/FlightSim/CockpitLayouts.cpp`) with its panel, kind, position and what it does. Hovering the mouse over one in the game shows its tag. The controls that work are marked **working** below. They are the flight deck lights and the switches a cold and dark start needs (battery, ground power, APU, generators, bleed air, fuel pumps, engine start and fuel control, hydraulic pumps, exterior lights), run by `Game/Source/FlightSim/AircraftSystems.cpp`. Start cold and dark with the menu's checkbox or `-ColdDark` with `-Gate=`. Regenerate this list with `-DumpCockpitControls`, which writes `Game/Saved/CockpitControls.csv`.
 
 252 controls.
 
@@ -144,11 +144,11 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
-| LANDING L | toggle | left landing light |
-| LANDING N | toggle | nose landing light |
-| LANDING R | toggle | right landing light |
-| TURNOFF L | toggle | left runway turnoff light |
-| TURNOFF R | toggle | right runway turnoff light |
+| LANDING L (**working**) | toggle | left landing light |
+| LANDING N (**working**) | toggle | nose landing light |
+| LANDING R (**working**) | toggle | right landing light |
+| TURNOFF L (**working**) | toggle | left runway turnoff light |
+| TURNOFF R (**working**) | toggle | right runway turnoff light |
 | WIPER L | knob | captain's windshield wiper, OFF, INT, LOW or HIGH |
 
 ## PASS SIGNS   FLIGHT DECK LIGHTS
@@ -166,12 +166,12 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
-| BEACON | toggle | red anti-collision beacons |
-| NAV | toggle | navigation lights |
-| LOGO | toggle | tail logo lights |
-| WING | toggle | wing inspection lights |
-| STROBE | toggle | white strobes |
-| TAXI | toggle | nose gear taxi light |
+| BEACON (**working**) | toggle | red anti-collision beacons |
+| NAV (**working**) | toggle | navigation lights |
+| LOGO (**working**) | toggle | tail logo lights |
+| WING (**working**) | toggle | wing inspection lights |
+| STROBE (**working**) | toggle | white strobes |
+| TAXI (**working**) | toggle | nose gear taxi light |
 | WIPER R | knob | first officer's windshield wiper, OFF, INT, LOW or HIGH |
 
 ## EMERGENCY LIGHTS   PASS OXYGEN   EVAC
@@ -187,10 +187,10 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
-| START L | knob | left engine start selector, START or NORM |
-| START R | knob | right engine start selector, START or NORM |
-| AUTOSTART | button | automatic start sequence on or off |
-| IGNITION | knob | igniters 1, 2 or BOTH |
+| START L (**working**) | knob | left engine start selector, START or NORM |
+| START R (**working**) | knob | right engine start selector, START or NORM |
+| AUTOSTART (**working**) | button | automatic start sequence on or off |
+| IGNITION (**working**) | knob | igniters 1, 2 or BOTH |
 | EEC MODE L | button | left engine control, NORM or ALTN |
 | EEC MODE R | button | right engine control, NORM or ALTN |
 
@@ -198,11 +198,11 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
-| ENG BLEED L | button | left engine bleed valve |
+| ENG BLEED L (**working**) | button | left engine bleed valve |
 | ISLN L | button | left isolation valve |
-| APU BLEED | button | APU bleed valve |
+| APU BLEED (**working**) | button | APU bleed valve |
 | ISLN R | button | right isolation valve |
-| ENG BLEED R | button | right engine bleed valve |
+| ENG BLEED R (**working**) | button | right engine bleed valve |
 | ENG ANTI-ICE L | knob | left engine anti-ice, OFF, AUTO or ON |
 | WING ANTI-ICE | knob | wing anti-ice, OFF, AUTO or ON |
 | ENG ANTI-ICE R | knob | right engine anti-ice, OFF, AUTO or ON |
@@ -215,10 +215,10 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
-| ENG PUMP L | button | left engine-driven pump |
-| ENG PUMP R | button | right engine-driven pump |
-| ELEC PUMP C1 | button | centre system electric pump 1 |
-| ELEC PUMP C2 | button | centre system electric pump 2 |
+| ENG PUMP L (**working**) | button | left engine-driven pump |
+| ENG PUMP R (**working**) | button | right engine-driven pump |
+| ELEC PUMP C1 (**working**) | button | centre system electric pump 1 |
+| ELEC PUMP C2 (**working**) | button | centre system electric pump 2 |
 | DEMAND L | knob | left demand pump, OFF, AUTO or ON |
 | AIR DEMAND C1 | knob | centre air demand pump 1, OFF, AUTO or ON |
 | AIR DEMAND C2 | knob | centre air demand pump 2, OFF, AUTO or ON |
@@ -233,14 +233,14 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 | NOZZLE L | knob | opens the left jettison nozzle |
 | NOZZLE R | knob | opens the right jettison nozzle |
 | FUEL TO REMAIN | knob | sets the fuel left after jettison |
-| FWD PUMP L | button | left forward boost pump |
-| AFT PUMP L | button | left aft boost pump |
-| FWD PUMP R | button | right forward boost pump |
-| AFT PUMP R | button | right aft boost pump |
-| CTR PUMP L | button | centre tank left pump |
-| XFEED FWD | button | forward crossfeed valve |
-| XFEED AFT | button | aft crossfeed valve |
-| CTR PUMP R | button | centre tank right pump |
+| FWD PUMP L (**working**) | button | left forward boost pump |
+| AFT PUMP L (**working**) | button | left aft boost pump |
+| FWD PUMP R (**working**) | button | right forward boost pump |
+| AFT PUMP R (**working**) | button | right aft boost pump |
+| CTR PUMP L (**working**) | button | centre tank left pump |
+| XFEED FWD (**working**) | button | forward crossfeed valve |
+| XFEED AFT (**working**) | button | aft crossfeed valve |
+| CTR PUMP R (**working**) | button | centre tank right pump |
 
 ## AIR CONDITIONING   CARGO FIRE
 
@@ -249,10 +249,10 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 | TEMP FLT DECK | knob | flight deck temperature |
 | TEMP CABIN | knob | cabin temperature |
 | TEMP CARGO | knob | aft cargo temperature |
-| PACK L | button | left air conditioning pack |
+| PACK L (**working**) | button | left air conditioning pack |
 | TRIM AIR L | button | left trim air |
 | TRIM AIR R | button | right trim air |
-| PACK R | button | right air conditioning pack |
+| PACK R (**working**) | button | right air conditioning pack |
 | RECIRC UPPER | button | upper recirculation fans |
 | RECIRC LOWER | button | lower recirculation fans |
 | CARGO FIRE FWD | guarded | arms the forward cargo fire bottles |
@@ -263,7 +263,7 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
-| ADIRU | button | powers the air data inertial reference unit |
+| ADIRU (**working**) | button | powers the air data inertial reference unit |
 | PRIMARY FLT COMPUTERS | guarded | disconnects the flight computers for direct mode |
 | THRUST ASYM COMP | button | thrust asymmetry compensation, on or off |
 
@@ -271,17 +271,17 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 
 | Control | Kind | What it does |
 |---|---|---|
-| BATTERY | button | connects the main battery |
-| APU | knob | APU selector, OFF, ON or START |
-| EXT PWR PRI | button | connects primary ground power |
+| BATTERY (**working**) | button | connects the main battery |
+| APU (**working**) | knob | APU selector, OFF, ON or START |
+| EXT PWR PRI (**working**) | button | connects primary ground power |
 | IFE PASS SEATS | button | power to the cabin entertainment |
 | CABIN UTILITY | button | power to galleys and cabin |
-| BUS TIE L | button | left bus tie breaker |
-| BUS TIE R | button | right bus tie breaker |
-| APU GEN | button | APU generator |
-| GEN CTRL L | button | left engine generator |
-| GEN CTRL R | button | right engine generator |
-| EXT PWR SEC | button | connects secondary ground power |
+| BUS TIE L (**working**) | button | left bus tie breaker |
+| BUS TIE R (**working**) | button | right bus tie breaker |
+| APU GEN (**working**) | button | APU generator |
+| GEN CTRL L (**working**) | button | left engine generator |
+| GEN CTRL R (**working**) | button | right engine generator |
+| EXT PWR SEC (**working**) | button | connects secondary ground power |
 | BACKUP GEN L | button | left backup generator |
 | DRIVE DISC L | guarded | disconnects the left generator drive |
 | DRIVE DISC R | guarded | disconnects the right generator drive |
@@ -405,11 +405,11 @@ Every control the 777 cockpit builds is tagged in code (`K.Control` in `Game/Sou
 | THRUST LEVER L | lever | sets the engine's thrust, idle to full |
 | REVERSE LEVER L | lever | lifted at idle on the ground to deploy the thrust reverser |
 | STAB CUTOUT L | guarded | cuts the hydraulic power to the stabilizer trim, NORM or CUTOUT |
-| FUEL CONTROL L | toggle | RUN opens the engine's fuel valve and starts it, CUTOFF shuts it down |
+| FUEL CONTROL L (**working**) | toggle | RUN opens the engine's fuel valve and starts it, CUTOFF shuts it down |
 | THRUST LEVER R | lever | sets the engine's thrust, idle to full |
 | REVERSE LEVER R | lever | lifted at idle on the ground to deploy the thrust reverser |
 | STAB CUTOUT R | guarded | cuts the hydraulic power to the stabilizer trim, NORM or CUTOUT |
-| FUEL CONTROL R | toggle | RUN opens the engine's fuel valve and starts it, CUTOFF shuts it down |
+| FUEL CONTROL R (**working**) | toggle | RUN opens the engine's fuel valve and starts it, CUTOFF shuts it down |
 | SPEED BRAKE | lever | raises the spoilers in flight; ARMED deploys them on touchdown |
 | ALTN PITCH TRIM | lever | both levers together trim the stabilizer when the normal trim fails |
 | FLAP LEVER | lever | flap and slat setting, UP, 1, 5, 15, 20, 25 or 30 |

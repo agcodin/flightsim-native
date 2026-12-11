@@ -29,10 +29,25 @@ Written 2026-12-11 when work paused for the night.
 - **Jitter:** JSBSim was stepped in whole 1/120 s steps with the rest carried over, so frames got 2 or 3 steps in turn. The aircraft moved by uneven amounts, and its apparent speed jumped 17 to 25% from frame to frame. Now each frame is split into equal steps of at most 1/120 s, and the jump is 0.1%. The change is in the JSBSim plugin's TickComponent.
 - **Measuring:** a "Perf:" log line every 5 s gives fps, the worst frame, game time against real time, and the speed jitter. -CockpitScreenTimes, -CockpitSkipScreen=N and -CockpitNoScreens help profile the screens.
 
+## Cold and dark start (working since 2026-12-11)
+
+Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gate=`. Everything starts off, with ground power plugged in until pushback. Hover a switch to see its position, click to work it (shift-click or the wheel turns a knob back). The order a crew uses:
+
+1. BATTERY on. The lights and the engine display's alert list come alive.
+2. EXT PWR PRI on, for AC. That powers the screens and panel lights.
+3. APU knob to START (two clicks, OFF to ON to START). It springs back to ON and spools up in about 40 s, until the display shows APU RUNNING.
+4. APU GEN and APU BLEED on, then the four main fuel pumps, BEACON and NAV.
+5. START R to START. At about 25% N2 put FUEL CONTROL R to RUN. The engine lights, the selector drops back at 50%, and it runs at idle (60% N2) after about 30 s.
+6. The same for the left engine, then GEN CTRL L and R on.
+
+`-FlightTestColdStart` runs that sequence and logs the state every 5 s. The systems model is `AircraftSystems.cpp`, which is simplified (one AC bus, no load shedding, packs and hydraulic pumps have positions but no effect yet).
+
 ## Next steps, in order
 
-1. **Cold and dark, after the user's OK.** Wire the cold and dark switches using the tags in docs/777-cockpit-controls.md. That means an electrical model (battery, external power, APU generator, buses) that powers the displays and lights, the APU start, the fuel pumps, and the engine start sequence (START selector, then FUEL CONTROL to RUN).
-2. **Seats in sun.** The seats read pale only where direct sun lands on them. Their leather is already near-black (5%), so this is the lighting, not the colour.
+1. **Switches that show their state.** The pushbuttons should light ON/OFF (and the APU, START and IGNITION knobs and the FUEL CONTROL levers should move), as the light knobs' pointers do. Right now only the hover tag shows a switch's position.
+2. **AUTOSTART.** With AUTOSTART on, the real 777 puts fuel in by itself; here FUEL CONTROL must still be moved by hand.
+3. **Standby instrument on battery.** The small standby screen stays lit with no power.
+4. **Seats in sun.** The seats read pale only where direct sun lands on them. Their leather is already near-black, so this is the lighting.
 
 Done on 2026-12-12: the STORM switch's lever flips with the switch, forward (toward the panel's top) for ON.
 

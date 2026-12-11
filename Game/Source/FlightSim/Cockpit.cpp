@@ -13,6 +13,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "ProceduralMeshComponent.h"
 #include "CockpitLayouts.h"
+#include "AircraftSystems.h"
 
 FCockpitSpec FCockpitSpec::B777()
 {
@@ -381,7 +382,9 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		}
 	}
 	const bool bStorm = LightLevel[int32(ECockpitLight::Storm)] > 0.5f;
-	auto Level = [&](ECockpitLight L) { return bStorm ? 1.0 : double(LightLevel[int32(L)]); };
+	// The flight deck lights run off the battery bus, the panel backlighting and screens off AC.
+	const double Dc = !Systems || Systems->bDc ? 1.0 : 0.0, Ac = !Systems || Systems->bAc ? 1.0 : 0.0;
+	auto Level = [&](ECockpitLight L) { return Dc * (bStorm ? 1.0 : double(LightLevel[int32(L)])); };
 	for (int32 K = 0; K < Lamps.Num(); ++K)
 	{
 		// A dimmer's curve: each click is a bigger step in light, so the low settings stay dim even
@@ -405,7 +408,7 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	if (Legends)
 	{
 		// The backlighting glows with MASTER BRIGHT, but by day sunlight drowns most of it.
-		const double Back = Level(ECockpitLight::MasterBright) * FMath::Lerp(0.3, 1.0, Night);
+		const double Back = Ac * Level(ECockpitLight::MasterBright) * FMath::Lerp(0.3, 1.0, Night);
 		Legends->SetScalarParameterValue(TEXT("Glow"), float(0.1 * (1.0 - Night) + 0.01 + 1.2 * Back));
 		if (LabelMaterial)
 		{
@@ -419,7 +422,11 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	for (UMaterialInstanceDynamic* M : ScreenMaterials)
 	{
 		static double Day = [] { double B = 250.0; FParse::Value(FCommandLine::Get(), TEXT("ScreenBrightness="), B); return B; }();
-		M->SetScalarParameterValue(TEXT("Brightness"), float(FMath::Lerp(Day, 0.35, FMath::Pow(Night, 0.25))));
+		M->SetScalarParameterValue(TEXT("Brightness"), float(Ac * FMath::Lerp(Day, 0.35, FMath::Pow(Night, 0.25))));
+	}
+	if (Ac == 0.0)
+	{
+		return;   // dark screens: nothing to draw
 	}
 	// The screens: the PFD every frame, the others in turn.
 	static const bool bNoScreens = FParse::Param(FCommandLine::Get(), TEXT("CockpitNoScreens"));   // for profiling
@@ -623,8 +630,28 @@ int32 UCockpitComponent::ControlAt(const FVector& Origin, const FVector& Dir) co
 	return Best;
 }
 
+int32 UCockpitComponent::SystemSwitch(int32 Index) const
+{
+	if (!Systems || !Controls.IsValidIndex(Index))
+	{
+		return -1;
+	}
+	// NAV is also a display select key; only the exterior lights panel's is the light switch.
+	const FCockpitControlTag& T = Controls[Index];
+	if (T.Name == TEXT("NAV") && !T.Panel.Contains(TEXT("EXTERIOR")))
+	{
+		return -1;
+	}
+	return FAircraftSystems::Find(T.Name);
+}
+
 bool UCockpitComponent::WorkControl(int32 Index, int32 Steps)
 {
+	if (const int32 Sw = SystemSwitch(Index); Sw >= 0 && Steps != 0)
+	{
+		Systems->Step(Sw, Steps);
+		return true;
+	}
 	if (!Controls.IsValidIndex(Index) || Controls[Index].Light < 0 || Steps == 0)
 	{
 		return false;
@@ -649,7 +676,11 @@ FString UCockpitComponent::DescribeControl(int32 Index) const
 	}
 	const FCockpitControlTag& T = Controls[Index];
 	FString Head = T.Name;
-	if (T.Light == int32(ECockpitLight::Storm))
+	if (const int32 Sw = SystemSwitch(Index); Sw >= 0)
+	{
+		Head += FString(TEXT("  ")) + FAircraftSystems::Positions(Sw)[Systems->Get(Sw)];
+	}
+	else if (T.Light == int32(ECockpitLight::Storm))
 	{
 		Head += LightLevel[T.Light] > 0.5f ? TEXT("  ON") : TEXT("  OFF");
 	}

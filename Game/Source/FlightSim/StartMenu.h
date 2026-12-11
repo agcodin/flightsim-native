@@ -13,6 +13,8 @@ struct FFlightSetup
 	FString Runway = TEXT("28L"), Gate = TEXT("B12"), FinalNm = TEXT("5");
 	FString Time = TEXT("13"), Wind, Gust, Clouds, Visibility, Route, Cruise;
 	bool bTraffic = true, bParked = true;
+	/** From a gate, with every switch off, on ground power (the 777). */
+	bool bColdDark = false;
 	/** Fill the weather the fields leave empty from the airport's latest METAR. */
 	bool bLiveWeather = false;
 

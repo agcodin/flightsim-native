@@ -48,6 +48,7 @@ FFlightSetup FFlightSetup::FromCommandLine(const TCHAR* Cmd)
 	S.bTraffic = !FParse::Param(Cmd, TEXT("NoTraffic"));
 	S.bParked = !FParse::Param(Cmd, TEXT("NoParked"));
 	S.bLiveWeather = FParse::Param(Cmd, TEXT("LiveWeather"));
+	S.bColdDark = FParse::Param(Cmd, TEXT("ColdDark"));
 	return S;
 }
 
@@ -81,6 +82,7 @@ FString FFlightSetup::ToArgs() const
 	A += bTraffic ? TEXT("") : TEXT(" -NoTraffic");
 	A += bParked ? TEXT("") : TEXT(" -NoParked");
 	A += bLiveWeather ? TEXT(" -LiveWeather") : TEXT("");
+	A += bColdDark && Start == 1 ? TEXT(" -ColdDark") : TEXT("");
 	return A;
 }
 
@@ -456,6 +458,7 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 			[
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 24, 0) [ Check(LOCTEXT("Traffic", "AI traffic"), &Setup.bTraffic) ]
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 24, 0) [ Check(LOCTEXT("ColdDark", "Cold and dark (777 at a gate)"), &Setup.bColdDark) ]
 				+ SHorizontalBox::Slot().AutoWidth() [ Check(LOCTEXT("Parked", "Parked airliners"), &Setup.bParked) ]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)

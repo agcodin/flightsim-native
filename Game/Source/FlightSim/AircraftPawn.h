@@ -4,6 +4,7 @@
 #include "GameFramework/Pawn.h"
 #include "Components/PoseableMeshComponent.h"
 #include "InputActionValue.h"
+#include "AircraftSystems.h"
 #include "AircraftPawn.generated.h"
 
 class UAnimSequence;
@@ -97,6 +98,8 @@ public:
 	/** The cockpit control under the mouse cursor, or INDEX_NONE. */
 	int32 GetHoveredControl() const { return HoveredControl; }
 	const class UCockpitComponent* GetCockpit() const { return Cockpit; }
+	/** The battery, power, fuel and engine start systems, or null when this flight deck has no switches for them. */
+	const FAircraftSystems* GetSystems() const { return bSystems ? &Systems : nullptr; }
 	/** The aircraft flown (-Aircraft=777, 737, A320 or C172). */
 	const struct FAircraftType& GetType() const;
 	/** Engine E's N1, or for a piston engine its rpm as a share of 2700. */
@@ -309,6 +312,7 @@ private:
 	void OnLandingLightsToggle();
 	/** Flashes the strobes and beacons and dims the windows by day. */
 	void UpdateLights(float DeltaSeconds);
+	void UpdateSystems(float DeltaSeconds);
 	enum EExtLight : int32 { NavLeft, NavRight, NavTail, StrobeLeft, StrobeRight, StrobeTail, BeaconTop, BeaconBottom, NumExtLights };
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> ExtLightMaterials;
@@ -316,6 +320,11 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> WindowMaterial;
 	double LightBrightness = 400, LightClock = 0;
 	bool bLandingLights = false;
+	FAircraftSystems Systems;
+	/** The flight deck's switches work the systems (the 777's do). */
+	bool bSystems = false;
+	/** Ground power is plugged in: at the gate until pushback or the aircraft moves. */
+	bool bGroundPower = false;
 	bool bShowMap = true;
 	/**
 	 * Notices take-offs and touchdowns (the main gear leaving or meeting the ground after 5 s the

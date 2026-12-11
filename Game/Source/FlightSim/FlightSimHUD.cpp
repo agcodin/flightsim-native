@@ -333,10 +333,21 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 	case ECockpitDisplay::Eicas:
 	{
 		DrawEnginePanel(Plane, FVector2D(150, 40) * S);
-		// The warning or caution of the moment, as the engine display's alert list.
+		// The warning or caution of the moment, as the engine display's alert list, then the
+		// systems' cautions (amber) and memos (white).
+		double Ay = 410 * S;
 		if (!LastWarning.IsEmpty())
 		{
-			Text(LastWarning, FLinearColor(1.0f, 0.25f, 0.2f), 300 * S, 420 * S, Medium, true);
+			Text(LastWarning, FLinearColor(1.0f, 0.25f, 0.2f), 300 * S, Ay, Medium, true);
+			Ay += 24 * S;
+		}
+		if (const FAircraftSystems* Sys = Plane->GetSystems())
+		{
+			for (const TPair<FString, bool>& M : Sys->Messages)
+			{
+				Text(M.Key, M.Value ? Amber : White, 300 * S, Ay, Small, true);
+				Ay += 20 * S;
+			}
 		}
 		break;
 	}

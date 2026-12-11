@@ -91,6 +91,10 @@ public:
 	FString DescribeControl(int32 Index) const;
 	/** True once a light control has a lamp to work. */
 	bool HasLightControls() const { return !Lamps.IsEmpty(); }
+	/** The aircraft's systems, set by the aircraft when its flight deck has their switches: clicks work them, and their power lights the panels. */
+	class FAircraftSystems* Systems = nullptr;
+	/** The systems switch a control works, or -1. */
+	int32 SystemSwitch(int32 Index) const;
 	/** Every switch, button, knob and lever, tagged with what it does (see FCockpitControlTag). */
 	const TArray<FCockpitControlTag>& GetControls() const { return Controls; }
 

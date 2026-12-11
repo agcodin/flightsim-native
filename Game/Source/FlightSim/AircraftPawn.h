@@ -197,6 +197,12 @@ public:
 	UPROPERTY(VisibleAnywhere, Category = "Camera")
 	TObjectPtr<UCameraComponent> NoseCamera;
 
+	/** The view from the nearest airport's control tower, turning to follow the aircraft. */
+	UPROPERTY(VisibleAnywhere, Category = "Camera")
+	TObjectPtr<UCameraComponent> TowerCamera;
+	bool bWantTowerView = false;   // -TowerCam: switch to it once a tower is found
+	void SetView(int32 View);      // 0 chase, 1 flight deck, 2 tower
+
 	/** The 3D flight deck round the nose camera, shown (and the outside model hidden) in that view. */
 	UPROPERTY(VisibleAnywhere, Category = "Camera")
 	TObjectPtr<class UCockpitComponent> Cockpit;

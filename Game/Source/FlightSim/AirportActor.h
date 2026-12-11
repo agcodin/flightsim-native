@@ -34,6 +34,8 @@ public:
 	/** The point Along metres from a runway end towards the other, Across metres to the right and Up above the surface, in world space. */
 	/** Whether a parked airliner stands at this stand (only ever at the departure airport). */
 	static bool IsStandTaken(const FAirport& Airport, const FStand& Stand);
+	/** The control tower camera's position at the airport nearest Near (within 15 km), if it has a tower or a tall building. */
+	static bool FindTowerEye(const UWorld* World, const FVector& Near, FVector& Eye);
 
 	/**
 	 * Starts or ends the turnaround at a stand (an index into the airport's Stands) for an aircraft
@@ -194,6 +196,7 @@ private:
 	};
 	/** The board's display, moved to whichever stand the player is pulling into. */
 	TObjectPtr<class UTextRenderComponent> DockText;
+	FVector TowerEyeLocal = FVector::ZeroVector;   // in the actor's frame; zero if it has no tower
 	int32 DockStand = -1;
 	FString DockShown;
 	void UpdateDockingBoard();

@@ -115,7 +115,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | Centre the pitch and roll controls | 5 | |
 | Pushback tug on / off (Q / E steer it) | U | |
 | Landing lights on / off | L | |
-| Chase / nose camera | V | |
+| Chase, flight deck and tower cameras | V | |
 | Autopilot on / off (holds the present heading, altitude and speed) | Z | |
 | Approach to the runway ahead (localizer, glideslope, autoland) | X | |
 | LNAV on / off (flies the `-Route=` waypoints) | N | |
@@ -590,6 +590,13 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   nearest runway and up to three lime yellow airport fire trucks in front. SFO has three stations
   and nine trucks. An airport with a runway of 2,400 m or more and no station mapped gets one of
   its own 250 m beside the longest runway's middle.
+- **Tower camera.** V's third view watches from the nearest airport's control tower cab roof,
+  or from the corner of its tallest building nearest the runways when no tower is mapped (as at
+  SFO). It turns to follow the aircraft and zooms so it stays about the same size on screen.
+  `-TowerCam` starts in it.
+
+![A 777 rotating off 28L, seen from SFO's tower camera](docs/screens/ksfo_tower_view.png)
+
 - **Docking guidance boards.** Each jet bridge stand has a dark board on the centreline ahead of
   the nose, on the terminal wall or on a pole. When the player lines up with a stand, its board
   shows the stand and the aircraft type, then inside 25 m the metres left to the stop mark with

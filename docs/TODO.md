@@ -190,7 +190,7 @@ need a look at the code first, because the feature may already partly exist.
 89. **Landing challenges.** Bring over the web sim's challenges with crosswinds and short runways and
     a score at the end.
 90. **Free camera.** A drone camera the player can fly around the airport.
-91. **Tower camera.** A view from the control tower that follows the aircraft.
+91. *(done)* **Tower camera.** A view from the control tower that follows the aircraft.
 92. **Settings page.** Graphics quality, sound levels and key bindings in one menu, saved between
     runs.
 93. **Joystick setup screen.** *(check)* Show each axis and button as it moves and let the player

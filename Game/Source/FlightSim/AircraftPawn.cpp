@@ -209,12 +209,17 @@ AAircraftPawn::AAircraftPawn()
 	NoseCamera->SetRelativeLocation(FVector(-420.0, -55.0, 620.0));
 	NoseCamera->SetFieldOfView(80.0f);
 	NoseCamera->SetAutoActivate(false);
+	TowerCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("TowerCamera"));
+	TowerCamera->SetupAttachment(Mesh);
+	TowerCamera->SetUsingAbsoluteLocation(true);
+	TowerCamera->SetUsingAbsoluteRotation(true);
+	TowerCamera->SetAutoActivate(false);
 	Cockpit = CreateDefaultSubobject<UCockpitComponent>(TEXT("Cockpit"));
 	Cockpit->SetupAttachment(Mesh);
 
 	// Keep auto-exposure within daylight (EV100 12 to 15). Against a dark backdrop, such as the empty
 	// globe before Cesium's tiles load, it otherwise brightens until the white aircraft burns out.
-	for (UCameraComponent* Camera : {ChaseCamera.Get(), NoseCamera.Get()})
+	for (UCameraComponent* Camera : {ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get()})
 	{
 		FPostProcessSettings& PP = Camera->PostProcessSettings;
 		PP.bOverride_AutoExposureMinBrightness = PP.bOverride_AutoExposureMaxBrightness = true;
@@ -230,8 +235,9 @@ void AAircraftPawn::BeginPlay()
 	Cockpit->SetVisibility(false, true);
 	if (FParse::Param(FCommandLine::Get(), TEXT("Cockpit")))
 	{
-		OnCameraToggle();   // -Cockpit starts on the flight deck
+		SetView(1);   // -Cockpit starts on the flight deck
 	}
+	bWantTowerView = FParse::Param(FCommandLine::Get(), TEXT("TowerCam"));
 	FParse::Value(FCommandLine::Get(), TEXT("CockpitLook="), CockpitYaw);
 	FParse::Value(FCommandLine::Get(), TEXT("CockpitPitch="), CockpitPitch);
 	float Fov = 0;
@@ -408,7 +414,7 @@ void AAircraftPawn::UpdateWind(float DeltaSeconds)
 
 void AAircraftPawn::SetExposureRange(double MinEV, double MaxEV)
 {
-	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get() })
+	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get() })
 	{
 		Camera->PostProcessSettings.AutoExposureMinBrightness = float(MinEV);
 		Camera->PostProcessSettings.AutoExposureMaxBrightness = float(MaxEV);
@@ -804,7 +810,7 @@ void AAircraftPawn::SetLightBrightness(double Brightness)
 	}
 	Windows->SetVisibility(Night > 0.3);
 	// More bloom at night, so the lights glow and bleed a little into the dark around them.
-	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get() })
+	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get() })
 	{
 		Camera->PostProcessSettings.bOverride_BloomIntensity = true;
 		Camera->PostProcessSettings.BloomIntensity = float(FMath::Lerp(0.675, 2.0, Night));
@@ -934,9 +940,18 @@ void AAircraftPawn::ApplyType()
 
 void AAircraftPawn::OnCameraToggle()
 {
-	const bool bNose = !NoseCamera->IsActive();
+	// V goes from the chase view to the flight deck, then the tower if there is one, and back.
+	FVector Eye;
+	const int32 Now = TowerCamera->IsActive() ? 2 : NoseCamera->IsActive() ? 1 : 0;
+	SetView(Now == 0 ? 1 : Now == 1 && AAirportActor::FindTowerEye(GetWorld(), GetActorLocation(), Eye) ? 2 : 0);
+}
+
+void AAircraftPawn::SetView(int32 View)
+{
+	const bool bNose = View == 1;
 	NoseCamera->SetActive(bNose);
-	ChaseCamera->SetActive(!bNose);
+	ChaseCamera->SetActive(View == 0);
+	TowerCamera->SetActive(View == 2);
 	// From an airliner's flight deck only the flight deck shows; the outside model would cover the
 	// windows. A light aircraft keeps it, since its skin faces out (so it vanishes from inside) and
 	// the cowling, propeller, wings and struts are what its pilot sees.
@@ -972,6 +987,21 @@ double AAircraftPawn::ReadProperty(const TCHAR* Name)
 void AAircraftPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	// The tower view: from the cab, turned to the aircraft and zoomed so it stays about the same
+	// size on screen, between 4 and 60 degrees across.
+	FVector TowerEye;
+	if ((TowerCamera->IsActive() || bWantTowerView) && AAirportActor::FindTowerEye(GetWorld(), GetActorLocation(), TowerEye))
+	{
+		if (bWantTowerView)
+		{
+			bWantTowerView = false;
+			SetView(2);
+		}
+		const FVector Target = GetActorLocation() - GetActorForwardVector() * GetType().LengthM() * 50.0;
+		const double Dist = FVector::Dist(TowerEye, Target) / 100.0;
+		TowerCamera->SetWorldLocationAndRotation(TowerEye, (Target - TowerEye).Rotation());
+		TowerCamera->SetFieldOfView(float(FMath::Clamp(FMath::RadiansToDegrees(2.0 * FMath::Atan(GetType().SpanM() * 1.6 / Dist)), 4.0, 60.0)));
+	}
 	FFlightJoystick::Get().Update();   // binds new devices and finishes a Bind from the Controls panel, even when paused
 	UpdateSound(DeltaSeconds);
 	if (DeltaSeconds <= 0.0f)

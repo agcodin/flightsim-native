@@ -1,4 +1,5 @@
 #include "AirportActor.h"
+#include "EngineUtils.h"
 
 #include "CesiumGeoreference.h"
 #include "Camera/PlayerCameraManager.h"
@@ -780,6 +781,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	double TowerTop = 0, TowerRank = 0;
 	bool bTowerMapped = false;
 	FVector2D TowerAt = FVector2D::ZeroVector;
+	TArray<FVector2D> TowerOutline;
 	TArray<FSignSpot> SignSpots;
 	// Runway holding positions, painted once the text helper exists: where the line crosses the
 	// taxiway, the taxiway's direction away from the runway, its half width and the runway's name.
@@ -822,6 +824,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				bTowerMapped = Pv.Use == FPavement::EUse::Tower;
 				TowerTop = Pv.HeightM;
 				TowerAt = FVector2D::ZeroVector;
+				TowerOutline = P;
 				for (const FVector2D& X : P)
 				{
 					TowerAt += X / P.Num();
@@ -2114,6 +2117,30 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 
 	// The airport beacon on the control tower: white and green flashes in turn, one every 2.5 s,
 	// as a beacon turning at 12 rpm shows them.
+	// The tower camera: on the cab roof, or where no tower is mapped at the corner of the tallest
+	// building nearest the runways' middle, 2 m out past its edge so its roof doesn't block the view.
+	TowerEyeLocal = FVector::ZeroVector;
+	if (TowerTop > 0 && bTowerMapped && TowerTop >= 15.0)
+	{
+		TowerEyeLocal = World(TowerAt, TowerTop + 7.0);
+	}
+	else if (TowerTop > 0 && !RunwayAxes.IsEmpty())
+	{
+		FVector2D Middle = FVector2D::ZeroVector;
+		for (const TPair<FVector2D, FVector2D>& Ax : RunwayAxes)
+		{
+			Middle += (Ax.Key + Ax.Value) / 2 / RunwayAxes.Num();
+		}
+		FVector2D Corner = TowerAt;
+		for (const FVector2D& X : TowerOutline)
+		{
+			if (FVector2D::DistSquared(X, Middle) < FVector2D::DistSquared(Corner, Middle))
+			{
+				Corner = X;
+			}
+		}
+		TowerEyeLocal = World(Corner + (Corner - TowerAt).GetSafeNormal() * 2.0, TowerTop + 4.0);
+	}
 	if (TowerTop > 0)
 	{
 		for (const bool bGreen : { false, true })
@@ -2635,4 +2662,25 @@ void AAirportActor::UpdateDockingBoard()
 		DockText->SetText(FText::FromString(Show));
 		DockText->SetTextRenderColor(Go > 0.3 ? FColor(255, 190, 20) : FColor(255, 40, 30));
 	}
+}
+
+bool AAirportActor::FindTowerEye(const UWorld* InWorld, const FVector& Near, FVector& Eye)
+{
+	double Best = FMath::Square(1.5e6);
+	bool bFound = false;
+	for (TActorIterator<AAirportActor> It(InWorld); It; ++It)
+	{
+		if (It->TowerEyeLocal.IsZero())
+		{
+			continue;
+		}
+		const FVector At = It->GetActorTransform().TransformPosition(It->TowerEyeLocal);
+		if (FVector::DistSquared(At, Near) < Best)
+		{
+			Best = FVector::DistSquared(At, Near);
+			Eye = At;
+			bFound = true;
+		}
+	}
+	return bFound;
 }

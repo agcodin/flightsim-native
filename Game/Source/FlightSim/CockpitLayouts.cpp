@@ -192,9 +192,9 @@ void Seat(const FCockpitKit& K, const FEye& E, double Y, double PanX, double Pan
 }
 
 /** A CDU: the case, its dark screen with a few green and white lines, and the key grid under it. */
-void Cdu(const FCockpitKit& K, const FFace& F, double U, double V, double W, double H)
+void Cdu(const FCockpitKit& K, const FFace& F, double U, double V, double W, double H, const FLinearColor& Col = BoeingGrey * 0.9f)
 {
-	F.Block(K.Body, U - W / 2, V - H / 2, U + W / 2, V + H / 2, 0.01, BoeingGrey * 0.9f);
+	F.Block(K.Body, U - W / 2, V - H / 2, U + W / 2, V + H / 2, 0.01, Col);
 	const FFace Top { F.P(0, 0, 0.01), F.Right, F.Up, F.Normal };
 	Top.Rect(K.Body, U - W * 0.38, V + H * 0.08, U + W * 0.38, V + H * 0.45, 0.001, Bezel);
 	for (int32 L = 0; L < 6; ++L)
@@ -446,6 +446,548 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 		}
 	}
 	AftWall(K, E, b777 ? -1.4 : -0.575, Floor);
+}
+
+namespace
+{
+// The 777's warm tan panels, its darker MCP housing and its dark brown glareshield hood, matched by
+// eye to photos of 777-200LR and -300ER flight decks on Wikimedia Commons, as linear colours.
+const FLinearColor Tan777(0.17f, 0.105f, 0.055f), Mcp777(0.11f, 0.075f, 0.045f), Hood777(0.035f, 0.026f, 0.02f),
+	Cream(0.55f, 0.52f, 0.44f), Unlit(0.09f, 0.09f, 0.085f);
+
+/** One control in a panel's spec: its kind letter, its name and what it does. */
+struct FItem
+{
+	TCHAR Kind = TEXT('.');
+	FString Name, Does;
+};
+
+/**
+ * Parses a panel's spec: rows split by '|', controls by ';', each a kind letter, the name, a colon and
+ * what it does, as in "K APU: APU selector, OFF, ON or START". A lone '.' is a gap.
+ */
+TArray<TArray<FItem>> ParseRows(const TCHAR* Rows)
+{
+	TArray<TArray<FItem>> Out;
+	TArray<FString> Lines;
+	FString(Rows).ParseIntoArray(Lines, TEXT("|"));
+	for (const FString& Line : Lines)
+	{
+		TArray<FString> Parts;
+		Line.ParseIntoArray(Parts, TEXT(";"));
+		TArray<FItem>& Row = Out.AddDefaulted_GetRef();
+		for (FString Part : Parts)
+		{
+			Part.TrimStartAndEndInline();
+			FItem I;
+			if (!Part.IsEmpty())
+			{
+				I.Kind = Part[0];
+				const FString Rest = Part.Mid(1).TrimStart();
+				if (!Rest.Split(TEXT(":"), &I.Name, &I.Does))
+				{
+					I.Name = Rest;
+				}
+				I.Name.TrimStartAndEndInline();
+				I.Does.TrimStartAndEndInline();
+			}
+			Row.Add(I);
+		}
+	}
+	return Out;
+}
+
+ECockpitControl KindOf(TCHAR K)
+{
+	switch (K)
+	{
+	case 'K': return ECockpitControl::Knob;
+	case 'T': return ECockpitControl::Toggle;
+	case 'G': return ECockpitControl::Guarded;
+	case 'H': return ECockpitControl::FireHandle;
+	default: return ECockpitControl::Button;
+	}
+}
+
+/**
+ * A sub-panel: a raised block titled Name, filled row by row from its spec (see ParseRows). P is a
+ * square push button with its legend, K a rotary knob, T a toggle switch, G a guarded switch under a
+ * red cover, H a fire handle and D a small readout window. Each control's name is printed under it,
+ * and every control but a readout is tagged as interactive with what it does.
+ */
+void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double U1, double V1, const TCHAR* Name, const TCHAR* Rows, const FLinearColor& Col = Tan777)
+{
+	F.Block(K.Body, U0, V0, U1, V1, 0.006, Col);
+	const FFace Top { F.P(0, 0, 0.006), F.Right, F.Up, F.Normal };
+	const double TitleH = FMath::Clamp((V1 - V0) * 0.1, 0.005, 0.009);
+	K.Label(Top, (U0 + U1) / 2, V1 - TitleH, Name, TitleH * 0.85, 0.0005);
+	const TArray<TArray<FItem>> Lines = ParseRows(Rows);
+	const double TopV = V1 - TitleH * 2.0, H = (TopV - V0) / FMath::Max(1, Lines.Num());
+	for (int32 R = 0; R < Lines.Num(); ++R)
+	{
+		const double W = (U1 - U0) / FMath::Max(1, Lines[R].Num());
+		for (int32 Q = 0; Q < Lines[R].Num(); ++Q)
+		{
+			const FItem& I = Lines[R][Q];
+			if (I.Kind == '.')
+			{
+				continue;
+			}
+			// The control a little above the middle of its cell, its name under it.
+			const double U = U0 + (Q + 0.5) * W, S = FMath::Min(FMath::Min(W, H), 0.045), V = TopV - (R + 0.5) * H + S * 0.12;
+			const double LabelH = FMath::Min(0.0042, W * 1.7 / FMath::Max(6, I.Name.Len()));
+			K.Label(Top, U, V - S * 0.45, *I.Name, LabelH, 0.0005);
+			switch (I.Kind)
+			{
+			case 'P':
+				Top.Block(K.Body, U - S * 0.28, V - S * 0.28, U + S * 0.28, V + S * 0.28, 0.007, Bezel);
+				K.Light(Top, U, V - S * 0.12, S * 0.38, S * 0.1, 0.0075, Unlit);
+				K.Light(Top, U, V + S * 0.1, S * 0.38, S * 0.1, 0.0075, Unlit);
+				break;
+			case 'K':
+				K.Dial(Top, U, V, S * 0.2, Cream);
+				break;
+			case 'T':
+				Top.Block(K.Body, U - S * 0.11, V - S * 0.11, U + S * 0.11, V + S * 0.11, 0.003, Bezel);
+				Top.Block(K.Body, U - 0.0015, V, U + 0.0015, V + S * 0.2, 0.016, Knob * 0.7f);
+				break;
+			case 'G':
+				Top.Block(K.Body, U - S * 0.22, V - S * 0.27, U + S * 0.22, V + S * 0.27, 0.012, Red * 0.35f);
+				break;
+			case 'H':
+				Top.Block(K.Body, U - S * 0.35, V - S * 0.14, U + S * 0.35, V + S * 0.14, 0.03, Cream * 0.8f);
+				K.Light(Top, U, V, S * 0.3, S * 0.12, 0.0305, Red * 0.08f);
+				break;
+			case 'D':
+				Top.Block(K.Body, U - S * 0.45, V - S * 0.2, U + S * 0.45, V + S * 0.2, 0.002, Bezel);
+				K.Light(Top, U, V, S * 0.7, S * 0.12, 0.0025, Amber * 0.08f);
+				break;
+			default:
+				break;
+			}
+			if (I.Kind != 'D')
+			{
+				K.Control(Name, I.Name, KindOf(I.Kind), Top.P(U, V, 0.01), S * 0.3, I.Does);
+			}
+		}
+	}
+}
+
+/**
+ * Push buttons with their legends on the caps, Cols to a row on face F from the top-left corner
+ * (U0, V1), from a one-row spec (see ParseRows), each tagged as a control of Panel.
+ */
+void ButtonGrid(const FCockpitKit& K, const FFace& F, const TCHAR* Panel, double U0, double V1, int32 Cols, double Pitch, const TCHAR* Items)
+{
+	const TArray<TArray<FItem>> Rows = ParseRows(Items);
+	if (Rows.IsEmpty())
+	{
+		return;
+	}
+	for (int32 I = 0; I < Rows[0].Num(); ++I)
+	{
+		const FItem& It = Rows[0][I];
+		if (It.Kind == '.')
+		{
+			continue;
+		}
+		const double U = U0 + (I % Cols + 0.5) * Pitch, V = V1 - (I / Cols + 0.5) * Pitch * 0.8;
+		F.Block(K.Body, U - Pitch * 0.4, V - Pitch * 0.3, U + Pitch * 0.4, V + Pitch * 0.3, 0.006, Bezel);
+		K.Label(F, U, V, *It.Name, FMath::Min(Pitch * 0.16, Pitch * 1.3 / FMath::Max(5, It.Name.Len())), 0.0065);
+		K.Control(Panel, It.Name, ECockpitControl::Button, F.P(U, V, 0.006), Pitch * 0.4, It.Does);
+	}
+}
+
+/** The 777's EFIS control panel: minimums and barometric knobs, the ND mode and range knobs, VOR/ADF switches and the map buttons. */
+void Efis777(const FCockpitKit& K, const FFace& G, double U, double W, double H, const TCHAR* Panel)
+{
+	G.Block(K.Body, U - W / 2, -H / 2, U + W / 2, H / 2, 0.03, Mcp777);
+	const FFace Front { G.P(0, 0, 0.03), G.Right, G.Up, G.Normal };
+	struct FKnob { const TCHAR* Name; const TCHAR* Does; };
+	const FKnob Knobs[] = {
+		{ TEXT("MINS"), TEXT("sets the decision height or altitude; outer ring picks RADIO or BARO, push resets") },
+		{ TEXT("BARO"), TEXT("sets the altimeter setting; outer ring picks IN or HPA, push selects STD") },
+		{ TEXT("MODE"), TEXT("navigation display mode, APP, VOR, MAP or PLN; push for the centred view") },
+		{ TEXT("RANGE"), TEXT("navigation display range, 10 to 640 nm; push for TFC") } };
+	for (int32 I = 0; I < 4; ++I)
+	{
+		const double Ku = U + (I % 2 ? 0.03 : -0.03), Kv = I < 2 ? 0.016 : -0.012;
+		K.Dial(Front, Ku, Kv, 0.0095, Bezel);
+		K.Label(Front, Ku, Kv + 0.015, Knobs[I].Name, 0.004);
+		K.Control(Panel, Knobs[I].Name, ECockpitControl::Knob, Front.P(Ku, Kv, 0.01), 0.012, Knobs[I].Does);
+	}
+	for (const double S : { -1.0, 1.0 })
+	{
+		const double Su = U + S * 0.051;
+		Front.Block(K.Body, Su - 0.002, 0.0, Su + 0.002, 0.008, 0.012, Knob * 0.6f);
+		K.Label(Front, Su, -0.006, S < 0 ? TEXT("VOR L") : TEXT("VOR R"), 0.0028);
+		K.Control(Panel, S < 0 ? TEXT("VOR/ADF L") : TEXT("VOR/ADF R"), ECockpitControl::Toggle, Front.P(Su, 0.004, 0.01), 0.008,
+			TEXT("shows the VOR or ADF pointer on the navigation display, or turns it off"));
+	}
+	ButtonGrid(K, Front, Panel, U - W / 2 + 0.006, -H / 2 + 0.017, 7, (W - 0.012) / 7,
+		TEXT("P WXR: weather radar on the ND;P STA: stations;P WPT: waypoints;P ARPT: airports;P DATA: route data;P POS: position data;P TERR: terrain on the ND"));
+}
+
+/** A clock: a flat round case with a dark dial and white hour marks. */
+void Clock(const FCockpitKit& K, const FFace& F, double U, double V, double R)
+{
+	constexpr int32 Sides = 24;
+	for (int32 I = 0; I < Sides; ++I)
+	{
+		const double A0 = 2 * PI * I / Sides, A1 = 2 * PI * (I + 1) / Sides;
+		auto P = [&](double Rr, double A, double Out) { return F.P(U + Rr * FMath::Cos(A), V + Rr * FMath::Sin(A), Out); };
+		K.Body.Quad(P(R, A0, 0.012), P(R, A1, 0.012), P(R * 0.86, A1, 0.012), P(R * 0.86, A0, 0.012), F.Normal, Bezel * 3.0f);
+		K.Body.Tri(F.P(U, V, 0.01), P(R * 0.86, A0, 0.01), P(R * 0.86, A1, 0.01), F.Normal, F.Normal, F.Normal, Bezel);
+		K.Body.Quad(P(R, A0, 0), P(R, A1, 0), P(R, A1, 0.012), P(R, A0, 0.012), F.Right * FMath::Cos(A0) + F.Up * FMath::Sin(A0), Bezel * 2.0f);
+		if (I % 2 == 0)
+		{
+			K.Light(F, U + R * 0.75 * FMath::Cos(A0), V + R * 0.75 * FMath::Sin(A0), 0.003, 0.003, 0.0105, White * 0.5f);
+		}
+	}
+}
+
+/** A thrust or flap lever standing on the control stand, its grip KnobSize, as part P. */
+void Lever777(const FCockpitKit& K, EPart P, const FVector& Pivot, double Height, const FVector& KnobSize, const FLinearColor& KnobCol)
+{
+	FDeck* D = K.Pivot(P, Pivot);
+	D->Box(Pivot + FVector(-0.01, -0.008, 0), Pivot + FVector(0.01, 0.008, Height), Hood777 * 2.0f);
+	D->Box(Pivot + FVector(-KnobSize.X / 2, -KnobSize.Y / 2, Height - KnobSize.Z / 2), Pivot + FVector(KnobSize.X / 2, KnobSize.Y / 2, Height + KnobSize.Z / 2), KnobCol);
+}
+}
+
+void BuildB777Deck(const FCockpitKit& K)
+{
+	// Laid out from docs/research/cockpit-boeing.md (section 2) and photos of 777-200LR and -300ER
+	// flight decks. The heights follow from two facts: the pilot sees about 21 degrees down over the
+	// glareshield, and the main panel's bottom is about 0.48 m above the floor.
+	const double C = FMath::Abs(K.Spec.Eye.Y);
+	const FEye E { K, C };
+	const double Floor = -1.13;
+	auto Flat = [&](double X, double U, double Z) { return FFace::Flat(E(X, C + U, Z)); };
+
+	// Main panel, leaning back 19 degrees, the five displays in one row at about 30 degrees down.
+	const double DuZ = -0.47, Lean = 19.0, FaceX = 0.80;
+	const FFace Mip = FFace::Panel(E(FaceX, C, DuZ), Lean);
+	Mip.Rect(K.Body, -0.93, -0.19, 0.93, 0.22, 0.0, Tan777);
+	Mip.Rect(K.Body, -0.93, -0.19, 0.93, -0.142, 0.001, Tan777 * 0.85f);   // the strip under the displays
+	const double Case = 0.203, Pic = 0.17;
+	struct FDu { double U; ECockpitDisplay Which; };
+	const FDu Dus[] = { { -0.585, ECockpitDisplay::Pfd }, { -0.355, ECockpitDisplay::Nd }, { 0, ECockpitDisplay::Eicas },
+		{ 0.355, ECockpitDisplay::Nd }, { 0.585, ECockpitDisplay::Pfd } };
+	for (const FDu& D : Dus)
+	{
+		// Each display sits in a raised tan frame, a little deeper at the bottom.
+		Mip.Block(K.Body, D.U - 0.112, -0.125, D.U + 0.112, 0.112, 0.006, Tan777 * 1.1f);
+		K.Display(FFace { Mip.P(0, 0, 0.006), Mip.Right, Mip.Up, Mip.Normal }, D.U, 0, Case, Pic, D.Which);
+	}
+	const FFace Face { Mip.P(0, 0, 0.004), Mip.Right, Mip.Up, Mip.Normal };
+	for (const double S : { -1.0, 1.0 })
+	{
+		// Clock outboard of the PFD, and the inboard display selector under the ND.
+		const TCHAR* Side = S < 0 ? TEXT("CAPTAIN PANEL") : TEXT("FIRST OFFICER PANEL");
+		Clock(K, Face, S * 0.775, 0.02, 0.04);
+		K.Control(Side, TEXT("CLOCK CHR"), ECockpitControl::Button, Face.P(S * 0.775, 0.02, 0.012), 0.04, TEXT("starts, stops and resets the chronograph; ET and date buttons round the dial"));
+		K.Dial(Face, S * 0.355, -0.162, 0.012);
+		K.Label(Face, S * 0.355 - 0.06, -0.162, TEXT("INBOARD DSPL"), 0.006);
+		K.Control(Side, TEXT("INBOARD DSPL"), ECockpitControl::Knob, Face.P(S * 0.355, -0.162, 0.014), 0.014, TEXT("picks what the inboard display shows, ND, NAV, MFD or EICAS"));
+		ButtonGrid(K, Face, Side, S * 0.585 - 0.07, -0.153, 4, 0.035,
+			TEXT("P AIR DATA ATT: switches to the alternate air data and attitude source;P NAV SOURCE: switches the navigation source;P FMC SEL: picks the left or right FMC;P DSPL CTRL: switches display control to the alternate source"));
+	}
+	K.Label(Face, 0, -0.165, TEXT("BOEING 777"), 0.014, 0.001, FColor(205, 200, 185));
+	// Captain-side centre column: a blank cover over the standby display (ISFD).
+	Face.Block(K.Body, -0.223, 0.05, -0.133, 0.11, 0.008, Tan777 * 1.1f);
+	Face.Block(K.Body, -0.226, -0.085, -0.13, 0.035, 0.01, Bezel * 2.0f);
+	K.Light(Face, -0.178, -0.005, 0.07, 0.035, 0.0105, Cyan * 0.6f);
+	K.Light(Face, -0.178, -0.04, 0.07, 0.035, 0.0105, Tan * 3.0f);
+	K.Dial(Face, -0.215, -0.074, 0.006);
+	K.Control(TEXT("STANDBY"), TEXT("ISFD BARO"), ECockpitControl::Knob, Face.P(-0.215, -0.074, 0.01), 0.01, TEXT("sets the standby display's altimeter setting; push for STD"));
+	// First-officer-side centre column: ground proximity buttons, the gear lever and the autobrake.
+	{
+		ButtonGrid(K, Face, TEXT("GND PROX"), 0.123, 0.098, 3, 0.037,
+			TEXT("P FLAP OVRD: silences the too low flaps alert;P GEAR OVRD: silences the too low gear alert;P TERR OVRD: turns off the look-ahead terrain alerts;P ALTN GEAR: lowers the gear by the alternate system;P HDG REF: heading reference NORM or TRUE;P G/S INHB: silences the below glideslope alert"));
+	}
+	const double GearU = 0.20, GearV = -0.02;
+	Face.Rect(K.Body, GearU - 0.012, GearV - 0.06, GearU + 0.012, GearV + 0.06, 0.001, Bezel);
+	K.Label(Face, GearU - 0.04, GearV + 0.04, TEXT("UP"), 0.007);
+	K.Label(Face, GearU - 0.04, GearV - 0.04, TEXT("DN"), 0.007);
+	K.Label(Face, GearU, GearV + 0.072, TEXT("LANDING GEAR"), 0.0055);
+	{
+		const FVector At = Face.P(GearU, GearV, 0.0);
+		FDeck* G = K.Pivot(UCockpitComponent::Gear, At);
+		G->Box(At + FVector(0, -0.007, -0.007), At + FVector(0.09, 0.007, 0.007), Knob * 0.5f);
+		G->Box(At + FVector(0.07, -0.025, -0.025), At + FVector(0.1, 0.025, 0.025), FLinearColor(0.6f, 0.6f, 0.58f));   // the wheel-shaped knob
+		K.Control(TEXT("CENTER PANEL"), TEXT("LANDING GEAR"), ECockpitControl::Lever, At + FVector(0.085, 0, 0), 0.04, TEXT("raises or lowers the landing gear, UP or DN"));
+	}
+	K.Dial(Face, 0.145, -0.1, 0.016);
+	K.Label(Face, 0.145, -0.075, TEXT("AUTOBRAKE"), 0.0055);
+	K.Control(TEXT("CENTER PANEL"), TEXT("AUTOBRAKE"), ECockpitControl::Knob, Face.P(0.145, -0.1, 0.02), 0.02, TEXT("autobrake setting, RTO, OFF, DISARM, 1, 2, 3, 4 or MAX AUTO"));
+
+	// Glareshield: a dark hood whose top runs down to the windshield at about 21 degrees under the
+	// eye, its face carrying the 717 mm strip of EFIS panel, MCP, display select panel and EFIS
+	// panel, with the master WARNING and CAUTION lights at the outboard ends.
+	const double GX = 0.60, GTop = -0.19, GBot = -0.28, GFwdX = 1.3, GFwdZ = -0.51, PanelTopX = FaceX + 0.22 * FMath::Sin(FMath::DegreesToRadians(Lean));
+	auto HoodHalfW = [&](double X, double Z)
+	{
+		double W, Top, Bottom;
+		K.Section(K.Spec.Eye.X - X, W, Top, Bottom);
+		const double Mid = (Top + Bottom) / 2, H = (Top - Bottom) / 2, Zm = K.Spec.Eye.Z + Z;
+		return FMath::Min(0.95, W * FMath::Sqrt(FMath::Max(0.0, 1.0 - FMath::Square((Zm - Mid) / H))) - 0.03);
+	};
+	const double Wa = HoodHalfW(GX, GTop), Wf = HoodHalfW(GFwdX, GFwdZ);
+	K.Body.Quad(E(GX, C - Wa, GTop), E(GFwdX, C - Wf, GFwdZ), E(GFwdX, C + Wf, GFwdZ), E(GX, C + Wa, GTop), FVector(0, 0, 1), Foam);
+	K.Body.Quad(E(GX, C - Wa, GBot), E(GX, C + Wa, GBot), E(GX, C + Wa, GTop), E(GX, C - Wa, GTop), FVector(1, 0, 0), Hood777);
+	K.Body.Quad(E(GX, C - Wa, GBot), E(PanelTopX, C - Wa, GBot), E(PanelTopX, C + Wa, GBot), E(GX, C + Wa, GBot), FVector(0, 0, -1), Tan777 * 0.8f);
+	const FFace Gc { E(GX - 0.001, C, (GTop + GBot) / 2), FVector(0, 1, 0), FVector(0, 0, 1), FVector(1, 0, 0) };
+	// The flood light along the hood's lower lip, orange at night.
+	K.Light(Gc, 0, -(GTop - GBot) / 2 - 0.002, 1.2, 0.004, 0.001, FLinearColor(0.9f, 0.4f, 0.12f) * 0.25f);
+	const double McpW = 0.383, McpH = 0.085, McpU = -0.3585 + 0.122 + McpW / 2;
+	Gc.Rect(K.Body, -0.3585 - 0.01, -McpH / 2 - 0.006, 0.3585 + 0.01, McpH / 2 + 0.006, 0.0005, Tan777);
+	{
+		const FFace M { Gc.P(McpU, 0, 0), Gc.Right, Gc.Up, Gc.Normal };
+		M.Block(K.Body, -McpW / 2, -McpH / 2, McpW / 2, McpH / 2, 0.035, Mcp777);
+		const FFace Front { M.P(0, 0, 0.035), M.Right, M.Up, M.Normal };
+		const double Sw = McpW / 2 - 0.004, StripH = Sw / 5.0, Top = McpH / 2 - 0.005;
+		K.Screens[int32(ECockpitDisplay::Mcp)].Quad(Front.P(-Sw, Top, 0.0005), Front.P(Sw, Top, 0.0005), Front.P(Sw, Top - StripH, 0.0005), Front.P(-Sw, Top - StripH, 0.0005), Front.Normal, FLinearColor::White);
+		// The IAS, heading, vertical speed and altitude knobs under their windows (see the MCP's
+		// drawing in FlightSimHUD.cpp: windows centred at 177, 525, 700 and 815 of 1000).
+		auto At = [&](double X) { return (X / 1000.0 - 0.5) * 2 * Sw; };
+		struct FKnob { double X; const TCHAR* Name; const TCHAR* Does; };
+		const FKnob Knobs[] = {
+			{ 177, TEXT("IAS/MACH"), TEXT("sets the target speed; push to open the speed window in VNAV") },
+			{ 525, TEXT("HDG/TRK"), TEXT("sets the target heading; push for HDG SEL, outer ring is the bank limit") },
+			{ 815, TEXT("ALTITUDE"), TEXT("sets the target altitude; push to step VNAV or level off, outer ring picks 100 or 1000 ft") } };
+		for (const FKnob& Kn : Knobs)
+		{
+			K.Dial(Front, At(Kn.X), -McpH / 2 + 0.017, 0.011, Bezel);
+			K.Control(TEXT("MCP"), Kn.Name, ECockpitControl::Knob, Front.P(At(Kn.X), -McpH / 2 + 0.017, 0.013), 0.013, Kn.Does);
+		}
+		K.Control(TEXT("MCP"), TEXT("V/S WHEEL"), ECockpitControl::Knob, Front.P(At(700), -McpH / 2 + 0.018, 0.009), 0.012, TEXT("sets the vertical speed or flight path angle"));
+		K.Control(TEXT("MCP"), TEXT("A/P DISENGAGE"), ECockpitControl::Lever, Front.P(At(525), -McpH / 2 + 0.003, 0.005), 0.02, TEXT("bar pulled down to disconnect the autopilot and block its engagement"));
+		// The buttons drawn on the MCP's picture, at their places in its 1000 units.
+		struct FBtn { double X; const TCHAR* Name; const TCHAR* Does; };
+		const FBtn Btns[] = {
+			{ 8, TEXT("F/D"), TEXT("flight director switch, ON or OFF") },
+			{ 62, TEXT("A/T"), TEXT("engages the autothrottle in the speed mode") },
+			{ 240, TEXT("LNAV"), TEXT("arms lateral navigation along the FMC route") },
+			{ 295, TEXT("VNAV"), TEXT("arms vertical navigation on the FMC profile") },
+			{ 350, TEXT("FLCH"), TEXT("flight level change, climbs or descends at the set speed") },
+			{ 410, TEXT("A/P"), TEXT("engages the autopilot") },
+			{ 588, TEXT("HOLD"), TEXT("heading or track hold") },
+			{ 878, TEXT("LOC"), TEXT("arms the localizer") },
+			{ 935, TEXT("APP"), TEXT("arms the localizer and glideslope for an approach") } };
+		for (const FBtn& B : Btns)
+		{
+			K.Control(TEXT("MCP"), B.Name, ECockpitControl::Button, Front.P(At(B.X + 25), Top - StripH * 0.55, 0.001), 0.012, B.Does);
+		}
+		Front.Block(K.Body, At(700) - 0.006, -McpH / 2 + 0.006, At(700) + 0.006, -McpH / 2 + 0.03, 0.008, Bezel);   // V/S wheel
+		// The A/P disengage bar under the heading section.
+		Front.Block(K.Body, At(525) - 0.035, -McpH / 2 + 0.001, At(525) + 0.035, -McpH / 2 + 0.005, 0.004, Cream);
+	}
+	Efis777(K, Gc, -0.3585 + 0.061, 0.122, McpH, TEXT("EFIS CONTROL L"));
+	Efis777(K, Gc, 0.3585 - 0.061, 0.122, McpH, TEXT("EFIS CONTROL R"));
+	{
+		// Display select panel for the lower display's pages.
+		const double U0 = McpU + McpW / 2, W = 0.09;
+		Gc.Block(K.Body, U0, -McpH / 2, U0 + W, McpH / 2, 0.03, Mcp777);
+		const FFace Front { Gc.P(0, 0, 0.03), Gc.Right, Gc.Up, Gc.Normal };
+		ButtonGrid(K, Front, TEXT("DISPLAY SELECT"), U0 + 0.003, McpH / 2 - 0.004, 4, 0.021,
+			TEXT("P ENG: secondary engine page;P STAT: status page;P ELEC: electrical synoptic;P HYD: hydraulic synoptic;P FUEL: fuel synoptic;P AIR: air synoptic;P DOOR: door synoptic;P GEAR: gear synoptic;"
+				"P FCTL: flight control synoptic;P CAM: cameras;P CHKL: electronic checklist;P COMM: datalink messages;P NAV: navigation page;P CANC: cancels the cautions on EICAS;P RCL: recalls the cautions;."));
+	}
+	for (const double S : { -1.0, 1.0 })
+	{
+		// Unlit lenses: they light only for a real warning, which the HUD shows for now.
+		const double U = S * 0.41;
+		K.Light(Gc, U, 0.017, 0.032, 0.026, 0.004, Red * 0.05f);
+		K.Light(Gc, U, -0.015, 0.032, 0.026, 0.004, Amber * 0.05f);
+		K.Label(Gc, U, 0.017, TEXT("WARNING"), 0.0045, 0.0045, FColor(150, 40, 30));
+		K.Label(Gc, U, -0.015, TEXT("CAUTION"), 0.0045, 0.0045, FColor(160, 110, 30));
+		K.Control(S < 0 ? TEXT("GLARESHIELD L") : TEXT("GLARESHIELD R"), TEXT("MASTER WARNING"), ECockpitControl::Button, Gc.P(U, 0.017, 0.005), 0.018, TEXT("lit red for a warning; push to silence and reset"));
+		K.Control(S < 0 ? TEXT("GLARESHIELD L") : TEXT("GLARESHIELD R"), TEXT("MASTER CAUTION"), ECockpitControl::Button, Gc.P(U, -0.015, 0.005), 0.018, TEXT("lit amber for a caution; push to silence and reset"));
+	}
+	// The standby compass on the windshield's centre post.
+	K.Body.Box(E(0.76, C - 0.04, 0.2), E(0.7, C + 0.04, 0.27), Hood777 * 1.5f);
+	K.Light(FFace { E(0.699, C, 0.235), FVector(0, 1, 0), FVector(0, 0, 1), FVector(1, 0, 0) }, 0, 0, 0.05, 0.03, 0.0, Cream * 0.3f);
+
+	// Overhead: one long panel curving up into the ceiling, three columns of system panels. The rows
+	// run from the windshield back over the pilots' heads.
+	{
+		const FVector2D Edge[] = { { 0.35, 0.17 }, { -0.25, 0.39 }, { -0.65, 0.46 } };
+		const double HalfW = 0.425, Cl = -0.425, C0 = -0.15, C1 = 0.16, Cr = 0.425;
+		struct FPanel { int32 Seg; double V0, V1; double U0, U1; const TCHAR* Name; const TCHAR* Rows; };
+		// V as a fraction of the segment's length from its forward end.
+		const FPanel Panels[] = {
+			{ 0, 0.0, 0.2, Cl, C0, TEXT("LANDING LIGHTS   WIPER"),
+				TEXT("T LANDING L: left landing light;T LANDING N: nose landing light;T LANDING R: right landing light;T TURNOFF L: left runway turnoff light;T TURNOFF R: right runway turnoff light|"
+					 "K WIPER L: captain's windshield wiper, OFF, INT, LOW or HIGH") },
+			{ 0, 0.0, 0.2, C0, C1, TEXT("PASS SIGNS   PANEL LIGHTS"),
+				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|K PANEL: panel lighting brightness;K FLOOD: flood light brightness;T STORM: all flight deck lights full bright") },
+			{ 0, 0.0, 0.2, C1, Cr, TEXT("EXTERIOR LIGHTS   WIPER"),
+				TEXT("T BEACON: red anti-collision beacons;T NAV: navigation lights;T LOGO: tail logo lights;T WING: wing inspection lights;T STROBE: white strobes;T TAXI: nose gear taxi light|"
+					 "K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH") },
+			{ 0, 0.2, 0.55, Cl, C0, TEXT("EMERGENCY LIGHTS   PASS OXYGEN   EVAC"),
+				TEXT("G EMER LIGHTS: emergency lights, OFF, ARMED or ON;G PASS OXYGEN: drops the cabin oxygen masks|P EVAC COMMAND: sounds the evacuation alarm in the cabin;P EVAC HORN: silences the evacuation horn") },
+			{ 0, 0.2, 0.55, C0, C1, TEXT("ENGINE START"),
+				TEXT("K START L: left engine start selector, START or NORM;K START R: right engine start selector, START or NORM|P AUTOSTART: automatic start sequence on or off;K IGNITION: igniters 1, 2 or BOTH|"
+					 "P EEC MODE L: left engine control, NORM or ALTN;P EEC MODE R: right engine control, NORM or ALTN") },
+			{ 0, 0.2, 0.55, C1, Cr, TEXT("BLEED AIR   ANTI-ICE   WINDOW HEAT"),
+				TEXT("P ENG BLEED L: left engine bleed valve;P ISLN L: left isolation valve;P APU BLEED: APU bleed valve;P ISLN R: right isolation valve;P ENG BLEED R: right engine bleed valve|"
+					 "K ENG ANTI-ICE L: left engine anti-ice, OFF, AUTO or ON;K WING ANTI-ICE: wing anti-ice, OFF, AUTO or ON;K ENG ANTI-ICE R: right engine anti-ice, OFF, AUTO or ON|"
+					 "P WDO HEAT L SIDE: heats the captain's side window;P WDO HEAT L FWD: heats the captain's windshield;P WDO HEAT R FWD: heats the first officer's windshield;P WDO HEAT R SIDE: heats the first officer's side window") },
+			{ 0, 0.55, 1.0, Cl, C0, TEXT("HYDRAULIC"),
+				TEXT("P ENG PUMP L: left engine-driven pump;P ENG PUMP R: right engine-driven pump|P ELEC PUMP C1: centre system electric pump 1;P ELEC PUMP C2: centre system electric pump 2|"
+					 "K DEMAND L: left demand pump, OFF, AUTO or ON;K AIR DEMAND C1: centre air demand pump 1, OFF, AUTO or ON;K AIR DEMAND C2: centre air demand pump 2, OFF, AUTO or ON;K DEMAND R: right demand pump, OFF, AUTO or ON|"
+					 "G RAM AIR TURBINE: deploys the ram air turbine") },
+			{ 0, 0.55, 1.0, C0, C1, TEXT("FUEL"),
+				TEXT("G JETTISON ARM: arms fuel jettison;K NOZZLE L: opens the left jettison nozzle;K NOZZLE R: opens the right jettison nozzle;K FUEL TO REMAIN: sets the fuel left after jettison|"
+					 "P FWD PUMP L: left forward boost pump;P AFT PUMP L: left aft boost pump;P FWD PUMP R: right forward boost pump;P AFT PUMP R: right aft boost pump|"
+					 "P CTR PUMP L: centre tank left pump;P XFEED FWD: forward crossfeed valve;P XFEED AFT: aft crossfeed valve;P CTR PUMP R: centre tank right pump") },
+			{ 0, 0.55, 1.0, C1, Cr, TEXT("AIR CONDITIONING   CARGO FIRE"),
+				TEXT("K TEMP FLT DECK: flight deck temperature;K TEMP CABIN: cabin temperature;K TEMP CARGO: aft cargo temperature|"
+					 "P PACK L: left air conditioning pack;P TRIM AIR L: left trim air;P TRIM AIR R: right trim air;P PACK R: right air conditioning pack|"
+					 "P RECIRC UPPER: upper recirculation fans;P RECIRC LOWER: lower recirculation fans|"
+					 "G CARGO FIRE FWD: arms the forward cargo fire bottles;P CARGO DISCH: discharges the armed cargo fire bottles;G CARGO FIRE AFT: arms the aft cargo fire bottles") },
+			{ 1, 0.0, 1.0, Cl, C0, TEXT("ADIRU   FLIGHT CONTROLS"),
+				TEXT("P ADIRU: powers the air data inertial reference unit|G PRIMARY FLT COMPUTERS: disconnects the flight computers for direct mode|P THRUST ASYM COMP: thrust asymmetry compensation, on or off") },
+			{ 1, 0.0, 1.0, C0, C1, TEXT("ELECTRICAL   APU"),
+				TEXT("P BATTERY: connects the main battery;K APU: APU selector, OFF, ON or START;P EXT PWR PRI: connects primary ground power|"
+					 "P IFE PASS SEATS: power to the cabin entertainment;P CABIN UTILITY: power to galleys and cabin;P BUS TIE L: left bus tie breaker;P BUS TIE R: right bus tie breaker|"
+					 "P APU GEN: APU generator;P GEN CTRL L: left engine generator;P GEN CTRL R: right engine generator;P EXT PWR SEC: connects secondary ground power|"
+					 "P BACKUP GEN L: left backup generator;G DRIVE DISC L: disconnects the left generator drive;G DRIVE DISC R: disconnects the right generator drive;P BACKUP GEN R: right backup generator") },
+			{ 1, 0.0, 1.0, C1, Cr, TEXT("PRESSURIZATION"),
+				TEXT("P OUTFLOW FWD: forward outflow valve, AUTO or MAN;P OUTFLOW AFT: aft outflow valve, AUTO or MAN|K OUTFLOW MAN: drives the outflow valves open or closed in manual|"
+					 "K LANDING ALT: sets the landing altitude by hand, push for AUTO;D LDG ALT: shows the selected landing altitude") },
+		};
+		const FVector Eye = E(0, 0, 0);
+		for (int32 S = 0; S < 2; ++S)
+		{
+			const FVector A = E(Edge[S].X, C, Edge[S].Y), B = E(Edge[S + 1].X, C, Edge[S + 1].Y);
+			// Up runs aft, so the lettering reads the right way up to a pilot looking up at it.
+			const FFace F = FFace::Axes((A + B) / 2, FVector(0, 1, 0), B - A, Eye);
+			const double L = (A - B).Size() / 2;
+			F.Rect(K.Body, -HalfW - 0.03, -L, HalfW + 0.03, L, -0.002, Tan777 * 0.75f);
+			for (const FPanel& P : Panels)
+			{
+				if (P.Seg == S)
+				{
+					// The forward end is V = -L; each panel's title is at its aft edge.
+					SubPanel(K, F, P.U0 + 0.004, -L + 2 * L * P.V0 + 0.004, P.U1 - 0.004, -L + 2 * L * P.V1 - 0.004, P.Name, P.Rows);
+				}
+			}
+		}
+	}
+
+	// Pedestal: the forward aisle stand sloping down from the panel with the two CDUs and the lower
+	// display, the control stand with the levers, and the aft aisle stand with the radios.
+	const double CduW = 0.146, CduH = 0.20;
+	const double StandZ = -0.74;
+	Stand(K, E, 0.83, 0.62, 0.62, -0.60, -0.80, Floor, Tan777 * 0.8f);
+	{
+		const FFace Fwd = StandTop(E, 0.83, 0.62, -0.60, -0.80);
+		Fwd.Rect(K.Body, -0.31, -0.14, 0.31, 0.14, 0.001, Tan777);
+		Fwd.Block(K.Body, -0.112, -0.112, 0.112, 0.112, 0.004, Tan777 * 1.1f);
+		K.Display(FFace { Fwd.P(0, 0, 0.004), Fwd.Right, Fwd.Up, Fwd.Normal }, 0, 0, Case, Pic, ECockpitDisplay::Lower);
+		Cdu(K, Fwd, -0.205, 0, CduW, CduH, Mcp777);
+		Cdu(K, Fwd, 0.205, 0, CduW, CduH, Mcp777);
+		K.Control(TEXT("FORWARD AISLE STAND"), TEXT("CDU L"), ECockpitControl::Keyboard, Fwd.P(-0.205, 0, 0.012), CduW / 2, TEXT("captain's control display unit, the FMC keyboard for the route, performance and radios"));
+		K.Control(TEXT("FORWARD AISLE STAND"), TEXT("CDU R"), ECockpitControl::Keyboard, Fwd.P(0.205, 0, 0.012), CduW / 2, TEXT("first officer's control display unit, the FMC keyboard"));
+	}
+	Stand(K, E, 0.62, 0.22, 0.52, StandZ, StandZ, Floor, Tan777 * 0.75f);
+	Stand(K, E, 0.22, -0.42, 0.52, StandZ - 0.02, StandZ - 0.02, Floor, Tan777 * 0.75f);
+	{
+		const FFace Aft = StandTop(E, 0.22, -0.42, StandZ - 0.02, StandZ - 0.02);
+		const double L = 0.32;
+		const TCHAR* Rtp = TEXT("D FREQ: active and standby frequencies|P VHF L: tunes the left VHF;P VHF C: tunes the centre VHF;P VHF R: tunes the right VHF;P HF: tunes the HF radio|K TUNE: sets the standby frequency;P TRANSFER: swaps active and standby");
+		const TCHAR* Acp = TEXT("P MIC VHF L: transmits on the left VHF;P MIC VHF C: transmits on the centre VHF;P MIC VHF R: transmits on the right VHF;P MIC INT: transmits on the interphone|"
+			"K VOL VHF L: receive volume, left VHF;K VOL VHF C: receive volume, centre VHF;K VOL VHF R: receive volume, right VHF;K VOL INT: interphone volume|P PA: cabin address;P CAB: calls the cabin crew");
+		SubPanel(K, Aft, -0.25, L - 0.15, -0.085, L, TEXT("RADIO TUNING L"), Rtp);
+		SubPanel(K, Aft, -0.08, L - 0.15, 0.08, L, TEXT("ENGINE   APU FIRE"),
+			TEXT("H FIRE L: left engine fire switch, pull to shut off, turn to discharge a bottle;H FIRE APU: APU fire switch, pull to shut off, turn to discharge;H FIRE R: right engine fire switch, pull to shut off, turn to discharge a bottle|"
+				 "P FIRE TEST: tests the fire and overheat warnings"));
+		SubPanel(K, Aft, 0.085, L - 0.15, 0.25, L, TEXT("RADIO TUNING R"), Rtp);
+		SubPanel(K, Aft, -0.25, L - 0.36, -0.085, L - 0.16, TEXT("AUDIO CONTROL L"), Acp);
+		Cdu(K, Aft, 0, L - 0.26, CduW, CduH, Mcp777);
+		K.Control(TEXT("AFT AISLE STAND"), TEXT("CDU C"), ECockpitControl::Keyboard, Aft.P(0, L - 0.26, 0.012), CduW / 2, TEXT("centre control display unit, the backup FMC keyboard and datalink"));
+		SubPanel(K, Aft, 0.085, L - 0.36, 0.25, L - 0.16, TEXT("AUDIO CONTROL R"), Acp);
+		SubPanel(K, Aft, -0.25, -L, -0.085, L - 0.37, TEXT("WEATHER RADAR"),
+			TEXT("K WXR TILT: radar antenna tilt;K WXR GAIN: radar gain;K WXR MODE: WX, WX+T or MAP|P WXR TEST: tests the radar;P WXR SYS: picks the left or right radar"));
+		SubPanel(K, Aft, -0.08, -L, 0.08, L - 0.37, TEXT("TRANSPONDER   TRIM"),
+			TEXT("D CODE: the squawk code|K XPDR CODE: sets the squawk code;K XPDR MODE: STBY, ALT OFF, XPDR, TA ONLY or TA/RA|T AILERON TRIM: aileron trim, both switches together;K RUDDER TRIM: rudder trim, turn left or right, centre button cancels"));
+		SubPanel(K, Aft, 0.085, -L, 0.25, L - 0.37, TEXT("FLIGHT DECK LIGHTS   PRINTER"),
+			TEXT("K FLOOD: flood light brightness;K MAP: map light brightness;K CHART: chart light brightness|P PRINTER: prints datalink messages"));
+	}
+	// Thrust levers with the reverse levers on their fronts, speedbrake and alternate pitch trim on the
+	// left, flap lever on the right; the stabilizer cutout and fuel control switches behind them.
+	const double LeverX = 0.47;
+	for (const double S : { -1.0, 1.0 })
+	{
+		const EPart P = S < 0 ? UCockpitComponent::Throttle1 : UCockpitComponent::Throttle2;
+		const FVector At = E(LeverX, C + S * 0.042, StandZ);
+		Lever777(K, P, At, 0.21, FVector(0.035, 0.07, 0.035), Cream);
+		K.Body.Box(At + FVector(-0.065, -0.004, 0), At + FVector(-0.05, 0.004, 0.12), Hood777 * 3.0f);   // reverse lever
+		K.Body.Quad(E(LeverX + 0.11, C + S * 0.042 - 0.005, StandZ + 0.001), E(LeverX - 0.11, C + S * 0.042 - 0.005, StandZ + 0.001),
+			E(LeverX - 0.11, C + S * 0.042 + 0.005, StandZ + 0.001), E(LeverX + 0.11, C + S * 0.042 + 0.005, StandZ + 0.001), FVector(0, 0, 1), Bezel);
+		// Stabilizer cutout (red, guarded) on the left, fuel control (RUN / CUTOFF) on the right.
+		K.Body.Box(E(0.32, C - 0.06 + S * 0.018 - 0.01, StandZ), E(0.29, C - 0.06 + S * 0.018 + 0.01, StandZ + 0.03), Red * 0.4f);
+		K.Body.Box(E(0.32, C + 0.06 + S * 0.03 - 0.006, StandZ), E(0.29, C + 0.06 + S * 0.03 + 0.006, StandZ + 0.045), Bezel * 3.0f);
+		K.Label(Flat(0.27, 0.06 + S * 0.03, StandZ + 0.001), 0, 0, S < 0 ? TEXT("L") : TEXT("R"), 0.008);
+		const TCHAR* Side = S < 0 ? TEXT(" L") : TEXT(" R");
+		K.Control(TEXT("CONTROL STAND"), FString(TEXT("THRUST LEVER")) + Side, ECockpitControl::Lever, At + FVector(0, 0, 0.21), 0.04, TEXT("sets the engine's thrust, idle to full"));
+		K.Control(TEXT("CONTROL STAND"), FString(TEXT("REVERSE LEVER")) + Side, ECockpitControl::Lever, At + FVector(-0.06, 0, 0.1), 0.02, TEXT("lifted at idle on the ground to deploy the thrust reverser"));
+		K.Control(TEXT("CONTROL STAND"), FString(TEXT("STAB CUTOUT")) + Side, ECockpitControl::Guarded, E(0.305, C - 0.06 + S * 0.018, StandZ + 0.03), 0.015, TEXT("cuts the hydraulic power to the stabilizer trim, NORM or CUTOUT"));
+		K.Control(TEXT("CONTROL STAND"), FString(TEXT("FUEL CONTROL")) + Side, ECockpitControl::Toggle, E(0.305, C + 0.06 + S * 0.03, StandZ + 0.045), 0.015, TEXT("RUN opens the engine's fuel valve and starts it, CUTOFF shuts it down"));
+	}
+	K.Label(Flat(0.34, 0.06, StandZ + 0.001), 0, 0, TEXT("FUEL CONTROL"), 0.0065);
+	K.Label(Flat(0.34, -0.06, StandZ + 0.001), 0, 0, TEXT("STAB"), 0.0065);
+	Lever777(K, UCockpitComponent::Speedbrake, E(0.5, C - 0.16, StandZ), 0.15, FVector(0.02, 0.05, 0.02), Cream);
+	K.Label(Flat(0.41, -0.16, StandZ + 0.001), 0, 0, TEXT("SPEED BRAKE"), 0.007);
+	K.Control(TEXT("CONTROL STAND"), TEXT("SPEED BRAKE"), ECockpitControl::Lever, E(0.5, C - 0.16, StandZ + 0.15), 0.03, TEXT("raises the spoilers in flight; ARMED deploys them on touchdown"));
+	K.Control(TEXT("CONTROL STAND"), TEXT("ALTN PITCH TRIM"), ECockpitControl::Lever, E(0.52, C - 0.105, StandZ + 0.09), 0.025, TEXT("both levers together trim the stabilizer when the normal trim fails"));
+	for (const double S : { -1.0, 1.0 })
+	{
+		K.Body.Box(E(0.53, C - 0.105 + S * 0.012 - 0.005, StandZ), E(0.51, C - 0.105 + S * 0.012 + 0.005, StandZ + 0.09), Cream);   // alternate pitch trim
+	}
+	Lever777(K, UCockpitComponent::Flaps, E(LeverX, C + 0.16, StandZ), 0.12, FVector(0.03, 0.045, 0.025), Cream);
+	{
+		const TCHAR* Detents[] = { TEXT("UP"), TEXT("1"), TEXT("5"), TEXT("15"), TEXT("20"), TEXT("25"), TEXT("30") };
+		for (int32 I = 0; I < 7; ++I)
+		{
+			K.Label(Flat(LeverX + 0.07 - 0.024 * I, 0.215, StandZ + 0.001), 0, 0, Detents[I], 0.008);
+		}
+		K.Label(Flat(LeverX - 0.12, 0.16, StandZ + 0.001), 0, 0, TEXT("FLAPS"), 0.008);
+		K.Control(TEXT("CONTROL STAND"), TEXT("FLAP LEVER"), ECockpitControl::Lever, E(LeverX, C + 0.16, StandZ + 0.12), 0.03, TEXT("flap and slat setting, UP, 1, 5, 15, 20, 25 or 30"));
+	}
+	// Parking brake handle on the left, behind the speedbrake.
+	K.Body.Box(E(0.3, C - 0.2 - 0.02, StandZ), E(0.27, C - 0.2 + 0.02, StandZ + 0.035), Cream * 0.8f);
+	K.Label(Flat(0.25, -0.2, StandZ + 0.001), 0, 0, TEXT("PARKING BRAKE"), 0.0055);
+	K.Control(TEXT("CONTROL STAND"), TEXT("PARKING BRAKE"), ECockpitControl::Lever, E(0.285, C - 0.2, StandZ + 0.035), 0.025, TEXT("pull with the brake pedals pressed to set the parking brake"));
+	for (const double S : { -1.0, 1.0 })
+	{
+		// The cursor control devices with their palm rests, at the aft stand's outboard edges.
+		K.Body.Box(E(0.2, C + S * 0.2 - 0.05, StandZ - 0.02), E(0.08, C + S * 0.2 + 0.05, StandZ + 0.03), Hood777 * 2.0f);
+		K.Light(StandTop(E, 0.2, 0.08, StandZ + 0.03, StandZ + 0.03), S * 0.2, 0.02, 0.06, 0.05, 0.001, Bezel * 2.0f);
+		K.Control(TEXT("AFT AISLE STAND"), S < 0 ? TEXT("CURSOR CONTROL L") : TEXT("CURSOR CONTROL R"), ECockpitControl::Button, E(0.14, C + S * 0.2, StandZ + 0.03), 0.05,
+			TEXT("touch pad and select buttons that move a cursor on the displays"));
+	}
+
+	// Columns, yokes, pedals, tillers, seats and side consoles for both pilots.
+	for (const double S : { 0.0, 1.0 })
+	{
+		const double Y = S * 2 * C, Out = S == 0 ? -1.0 : 1.0;
+		// The hub sits low enough that the yoke's top bar crosses under the PFD and ND from the seat.
+		BoeingYoke(K, S == 0, E(0.52, Y, Floor), E(0.55, Y, -0.58), 0.38, 0.29, 0.195);
+		Pedals(K, S == 0, E(0.92, Y, -0.96), 0.16, 0.15, 0.23);
+		Seat(K, E, Y, -0.10, -0.70, 0.5, 0.10, Tan * 0.6f);
+		K.Body.Box(E(0.55, Y + Out * 0.42, Floor), E(-0.45, Y + Out * 0.72, -0.48), Tan777 * 0.75f);
+		K.Body.Box(E(0.42, Y + Out * 0.47 - 0.05, -0.48), E(0.32, Y + Out * 0.47 + 0.05, -0.455), Hood777 * 2.0f);   // tiller
+		K.Label(FFace::Flat(E(0.30, Y + Out * 0.47, -0.479)), 0, 0, TEXT("TILLER"), 0.007);
+		const TCHAR* Who = S == 0 ? TEXT("CAPTAIN") : TEXT("FIRST OFFICER");
+		K.Control(Who, TEXT("TILLER"), ECockpitControl::Knob, E(0.37, Y + Out * 0.47, -0.455), 0.05, TEXT("steers the nose wheel on the ground, up to 70 degrees"));
+		K.Control(Who, TEXT("A/P DISCONNECT"), ECockpitControl::Button, E(0.55, Y + Out * 0.17, -0.49), 0.02, TEXT("button on the yoke's outer horn, disconnects the autopilot"));
+		K.Control(Who, TEXT("STAB TRIM"), ECockpitControl::Toggle, E(0.55, Y + Out * 0.17, -0.47), 0.02, TEXT("pair of switches on the yoke, trims the nose up or down"));
+		K.Control(Who, TEXT("MIC"), ECockpitControl::Toggle, E(0.55, Y - Out * 0.17, -0.49), 0.02, TEXT("push to talk on the selected radio"));
+	}
+	AftWall(K, E, -1.4, Floor);
 }
 
 void BuildAirbusDeck(const FCockpitKit& K)

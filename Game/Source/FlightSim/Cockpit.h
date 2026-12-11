@@ -16,6 +16,22 @@ class UTextureRenderTarget2D;
 /** Which flight deck to build. */
 enum class ECockpitLayout : uint8 { B777, B737, A320, C172G1000 };
 
+/** What kind of control a pilot works, so the clicks to come know how each one moves. */
+enum class ECockpitControl : uint8 { Button, Knob, Toggle, Guarded, Lever, FireHandle, Keyboard };
+
+/**
+ * A control the pilot can work, tagged where it is built: its panel, its name, what it does and where
+ * it sits (model metres) with a radius to click within. Nothing acts on them yet; they are the list
+ * the cold and dark start's switches will be wired to.
+ */
+struct FCockpitControlTag
+{
+	FString Panel, Name, Does;
+	ECockpitControl Kind = ECockpitControl::Button;
+	FVector At = FVector::ZeroVector;
+	double Radius = 0.01;
+};
+
 struct FCockpitSpec
 {
 	ECockpitLayout Layout = ECockpitLayout::B777;
@@ -59,6 +75,8 @@ public:
 	/** Moves the controls and redraws the screens. Call each frame while the cockpit is seen. */
 	void Update(const AAircraftPawn* Plane, double Night);
 	bool IsBuilt() const { return Shell != nullptr; }
+	/** Every switch, button, knob and lever, tagged with what it does (see FCockpitControlTag). */
+	const TArray<FCockpitControlTag>& GetControls() const { return Controls; }
 
 	/** The moving parts. The wheels (or side-stick grips) hang off the yokes (or stick bases). */
 	enum EPart { YokeL, WheelL, YokeR, WheelR, Throttle1, Throttle2, Speedbrake, Flaps, Gear, PedalLL, PedalLR, PedalRL, PedalRR, NumParts };
@@ -74,6 +92,7 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> LabelMaterial;
 	/** Where each part's pivot sits, relative to this component. */
 	TArray<FVector> PartPivot;
+	TArray<FCockpitControlTag> Controls;
 	int32 NextScreen = 0;
 	bool bSidesticks = false;
 	bool bLight = false;

@@ -354,6 +354,42 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 				DrawRect(Green, (X + 15) * S, 64 * S, 40 * S, 6 * S);
 			}
 		};
+		if (Plane->GetType().Cockpit.Layout == ECockpitLayout::B777)
+		{
+			// The 777's order, left to right (docs/research/cockpit-boeing.md, 2.3), on its tan housing.
+			// The cockpit puts knobs under the IAS, heading and altitude windows and the V/S wheel
+			// under its window, at 177, 525, 815 and 700 of the 1000 units.
+			DrawRect(FLinearColor(0.42f, 0.36f, 0.29f), 0, 0, Size.X, Size.Y);
+			auto Win = [&](double X, const TCHAR* Label, const FString& Value)
+			{
+				Text(Label, FLinearColor(0.95f, 0.95f, 0.9f), (X + 55) * S, 6 * S, Small, true);
+				Frame(FBox2D(FVector2D(X, 30) * S, FVector2D(X + 110, 80) * S), FLinearColor(0.01f, 0.01f, 0.01f));
+				Text(Value, FLinearColor(0.95f, 0.95f, 0.9f), (X + 55) * S, 38 * S, Medium, true);
+			};
+			auto Btn = [&](double X, const TCHAR* Label, bool bOn)
+			{
+				Text(Label, FLinearColor(0.95f, 0.95f, 0.9f), (X + 25) * S, 6 * S, Small, true);
+				Frame(FBox2D(FVector2D(X, 32) * S, FVector2D(X + 50, 78) * S), FLinearColor(0.06f, 0.06f, 0.06f));
+				if (bOn)
+				{
+					DrawRect(Green, (X + 10) * S, 66 * S, 30 * S, 6 * S);
+				}
+			};
+			Btn(8, TEXT("F/D"), true);
+			Btn(62, TEXT("A/T"), AP.bAutoThrottle);
+			Win(122, TEXT("IAS/MACH"), FString::Printf(TEXT("%.0f"), AP.SpeedKts));
+			Btn(240, TEXT("LNAV"), AP.bOn && AP.bLnav);
+			Btn(295, TEXT("VNAV"), AP.bOn && AP.bVnav);
+			Btn(350, TEXT("FLCH"), false);
+			Btn(410, TEXT("A/P"), AP.bOn);
+			Win(470, TEXT("HDG/TRK"), FString::Printf(TEXT("%03.0f"), FMath::Fmod(AP.HeadingDeg + 360.0, 360.0)));
+			Btn(588, TEXT("HOLD"), false);
+			Win(645, TEXT("V/S"), FString(TEXT("")));
+			Win(760, TEXT("ALTITUDE"), FString::Printf(TEXT("%.0f"), AP.AltitudeFt));
+			Btn(878, TEXT("LOC"), AP.bOn && AP.bApproach && !AP.bGlideslope);
+			Btn(935, TEXT("APP"), AP.bOn && AP.bApproach);
+			break;
+		}
 		Button(10, TEXT("A/T"), AP.bAutoThrottle);
 		Window(90, TEXT("IAS"), FString::Printf(TEXT("%.0f"), AP.SpeedKts));
 		Button(220, TEXT("LNAV"), AP.bOn && AP.bLnav);

@@ -181,6 +181,15 @@ struct FCockpitKit
 	TFunction<void(double X, double& HalfW, double& Top, double& Bottom)> Section;
 	/** The panel lettering, made into text by the cockpit component. */
 	TArray<FCockpitLabel>* Labels = nullptr;
+	/** The interactive controls, tagged with what each does. */
+	TArray<FCockpitControlTag>* Controls = nullptr;
+	void Control(const FString& Panel, const FString& Name, ECockpitControl Kind, const FVector& At, double Radius, const FString& Does) const
+	{
+		if (Controls)
+		{
+			Controls->Add({ Panel, Name, Does, Kind, At, Radius });
+		}
+	}
 	/** A point given from the captain's eye: x forward, y right, z up, metres. */
 	FVector E(double X, double Y, double Z) const { return FVector(Spec.Eye.X - X, Spec.Eye.Y + Y, Spec.Eye.Z + Z); }
 	/** A display: its case on Body and its picture on the screen deck for Which. */

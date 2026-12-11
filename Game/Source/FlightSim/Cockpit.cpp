@@ -106,6 +106,8 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		return false;
 	};
 
+	// The 777's lining is the warm beige of its panels' surroundings; the others keep a light grey.
+	const FLinearColor Wall = Spec.Layout == ECockpitLayout::B777 ? FLinearColor(0.33f, 0.24f, 0.15f) : Lining;
 	FDeck Body, Lit;
 	TArray<FDeck> ScreenDecks;
 	ScreenDecks.SetNum(int32(ECockpitDisplay::Count));
@@ -157,15 +159,15 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 			{
 				FVector Na0, Na1, Na2;
 				const FVector P0 = Surface(Poly[0].X, Poly[0].Y, Na0), P1 = Surface(Poly[Q].X, Poly[Q].Y, Na1), P2 = Surface(Poly[Q + 1].X, Poly[Q + 1].Y, Na2);
-				Body.Tri(P0, P1, P2, Na0, Na1, Na2, Lining);
+				Body.Tri(P0, P1, P2, Na0, Na1, Na2, Wall);
 			}
 		}
 	}
-	// The nose end and the aft bulkhead, each closing its end of the shell.
-	for (const bool bAft : { false, true })
+	// The aft bulkhead. The nose end stays open: from the seat it shows through the windshield, where
+	// the pilot should see the ground over the nose instead.
 	{
-		const double X = bAft ? Spec.ShellX1 : Spec.ShellX0;
-		const FVector Facing(bAft ? -1 : 1, 0, 0);
+		const double X = Spec.ShellX1;
+		const FVector Facing(-1, 0, 0);
 		double W, Top, Bottom;
 		Section(X, W, Top, Bottom);
 		const FVector Centre(X, 0, (Top + Bottom) / 2);
@@ -173,7 +175,7 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		{
 			FVector Unused;
 			const FVector A = Surface(X, 2 * PI * K / Na, Unused), B = Surface(X, 2 * PI * (K + 1) / Na, Unused);
-			Body.Tri(Centre, A, B, Facing, Facing, Facing, bAft ? Lining * 0.8f : Glare);
+			Body.Tri(Centre, A, B, Facing, Facing, Facing, Wall * 0.8f);
 		}
 	}
 	// Floor.
@@ -186,14 +188,28 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	PartDecks.SetNum(NumParts);
 	auto Pivot = [&](EPart P, const FVector& At) { PartPivot[P] = At; PartDecks[P].Origin = At; return &PartDecks[P]; };
 	TArray<FCockpitLabel> LabelList;
-	const FCockpitKit Kit { Spec, Body, Lit, ScreenDecks, [&](int32 P, const FVector& At) { return Pivot(EPart(P), At); }, Section, &LabelList };
+	FCockpitKit Kit { Spec, Body, Lit, ScreenDecks, [&](int32 P, const FVector& At) { return Pivot(EPart(P), At); }, Section, &LabelList };
+	Kit.Controls = &Controls;
 	switch (Spec.Layout)
 	{
-	case ECockpitLayout::B777: BuildBoeingDeck(Kit, true); break;
+	case ECockpitLayout::B777: BuildB777Deck(Kit); break;
 	case ECockpitLayout::B737: BuildBoeingDeck(Kit, false); break;
 	case ECockpitLayout::A320: BuildAirbusDeck(Kit); break;
 	case ECockpitLayout::C172G1000: BuildG1000Deck(Kit); break;
 	}
+
+	// -DumpCockpitControls writes the tagged controls to Saved/CockpitControls.csv.
+	if (FParse::Param(FCommandLine::Get(), TEXT("DumpCockpitControls")))
+	{
+		const TCHAR* Kinds[] = { TEXT("button"), TEXT("knob"), TEXT("toggle"), TEXT("guarded"), TEXT("lever"), TEXT("fire handle"), TEXT("keyboard") };
+		FString Csv = TEXT("panel,name,kind,x,y,z,does\n");
+		for (const FCockpitControlTag& T : Controls)
+		{
+			Csv += FString::Printf(TEXT("\"%s\",\"%s\",%s,%.3f,%.3f,%.3f,\"%s\"\n"), *T.Panel, *T.Name, Kinds[int32(T.Kind)], T.At.X, T.At.Y, T.At.Z, *T.Does);
+		}
+		FFileHelper::SaveStringToFile(Csv, *(FPaths::ProjectSavedDir() / TEXT("CockpitControls.csv")));
+	}
+	UE_LOG(LogTemp, Log, TEXT("Cockpit: %d interactive controls tagged"), Controls.Num());
 
 	Shell = NewObject<UProceduralMeshComponent>(this, TEXT("CockpitShell"));
 	Shell->SetupAttachment(this);

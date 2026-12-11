@@ -30,7 +30,12 @@ struct FCockpitControlTag
 	ECockpitControl Kind = ECockpitControl::Button;
 	FVector At = FVector::ZeroVector;
 	double Radius = 0.01;
+	/** For a flight deck light control, which light it works (ECockpitLight), else -1. */
+	int32 Light = -1;
 };
+
+/** The flight deck lights the pilots set with their knobs (and the storm switch). */
+enum class ECockpitLight : uint8 { Dome, MasterBright, GlareFlood, AisleFlood, Map, Chart, Storm, Count };
 
 struct FCockpitSpec
 {
@@ -75,6 +80,15 @@ public:
 	/** Moves the controls and redraws the screens. Call each frame while the cockpit is seen. */
 	void Update(const AAircraftPawn* Plane, double Night);
 	bool IsBuilt() const { return Shell != nullptr; }
+
+	/** The control a ray (world space) points at, nearest along the ray, or INDEX_NONE. */
+	int32 ControlAt(const FVector& Origin, const FVector& Dir) const;
+	/** Works a control Steps clicks (negative turns back); false if it does nothing yet. */
+	bool WorkControl(int32 Index, int32 Steps);
+	/** A control's hover tag: its name, its setting if it has one, and what it does. */
+	FString DescribeControl(int32 Index) const;
+	/** True once a light control has a lamp to work. */
+	bool HasLightControls() const { return !Lamps.IsEmpty(); }
 	/** Every switch, button, knob and lever, tagged with what it does (see FCockpitControlTag). */
 	const TArray<FCockpitControlTag>& GetControls() const { return Controls; }
 
@@ -82,6 +96,7 @@ public:
 	enum EPart { YokeL, WheelL, YokeR, WheelR, Throttle1, Throttle2, Speedbrake, Flaps, Gear, PedalLL, PedalLR, PedalRL, PedalRR, NumParts };
 
 private:
+	void BuildLights(const FCockpitSpec& Spec);
 
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Parts;
@@ -90,6 +105,15 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Structure;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Legends;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> LabelMaterial;
+	/** Soft light standing in for daylight bounced off the panels and floor, so the overhead isn't black. */
+	UPROPERTY() TObjectPtr<class UPointLightComponent> Fill;
+	/** The flight deck lights, each worked by one of the ECockpitLight controls. */
+	UPROPERTY() TArray<TObjectPtr<class ULocalLightComponent>> Lamps;
+	TArray<uint8> LampLight;
+	TArray<float> LampCandela;
+	/** Each light's setting, 0 (off) to 1 (bright), in fifths; the storm switch is 0 or 1. */
+	float LightLevel[int32(ECockpitLight::Count)] = {};
+	bool bLightsSet = false;
 	/** Where each part's pivot sits, relative to this component. */
 	TArray<FVector> PartPivot;
 	TArray<FCockpitControlTag> Controls;

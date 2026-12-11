@@ -94,6 +94,9 @@ public:
 	double GetFlapLeverFraction() const { return FlapDetentsDeg.Num() > 1 ? double(FlapDetent) / (FlapDetentsDeg.Num() - 1) : 0.0; }
 	/** True in the cockpit (nose camera) view. */
 	bool IsCockpitView() const;
+	/** The cockpit control under the mouse cursor, or INDEX_NONE. */
+	int32 GetHoveredControl() const { return HoveredControl; }
+	const class UCockpitComponent* GetCockpit() const { return Cockpit; }
 	/** The aircraft flown (-Aircraft=777, 737, A320 or C172). */
 	const struct FAircraftType& GetType() const;
 	/** Engine E's N1, or for a piston engine its rpm as a share of 2700. */
@@ -296,6 +299,7 @@ private:
 	void OnLook(const FInputActionValue& V);
 	void OnMouseLook(const FInputActionValue& V);
 	void OnLookHold(const FInputActionValue& V) { bLookHeld = V.Get<bool>(); }
+	void OnClick();
 	void OnZoom(const FInputActionValue& V);
 	void OnFlapsDown();
 	void OnFlapsUp();
@@ -442,6 +446,7 @@ private:
 	double CrossRate = 0, LastCross = 0;      // metres a second towards the right of the centreline
 	bool bApFirstTick = false, bNoseDown = false;
 	bool bBrakesHeld = false, bLookHeld = false;
+	int32 HoveredControl = INDEX_NONE;
 	/** Joystick toe brakes (0 to 1), its brake button, its buttons last frame and its throttle lever when it last moved (-2 before the first read). */
 	double JoyBrakeL = 0, JoyBrakeR = 0;
 	bool bJoyBrakes = false;

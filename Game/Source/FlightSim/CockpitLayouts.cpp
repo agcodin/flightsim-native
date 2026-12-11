@@ -142,24 +142,31 @@ void TrimWheel(const FCockpitKit& K, const FVector& Centre, double Dia, double W
 /** Boeing's control column and ram's-horn yoke: the column pitches about Base, the yoke turns about Hub. */
 void BoeingYoke(const FCockpitKit& K, bool bLeft, const FVector& Base, const FVector& Hub, double TopW, double BottomW, double Height)
 {
+	// The column: a rubber boot at the floor, then a round post tapering up to the hub, capped by
+	// the flat-faced housing that carries the checklist clip.
 	FDeck* Col = K.Pivot(bLeft ? UCockpitComponent::YokeL : UCockpitComponent::YokeR, Base);
-	const FVector Mid = (Base + Hub) / 2;
-	Col->Box(FVector(Base.X - 0.04, Base.Y - 0.04, Base.Z), FVector(Mid.X + 0.04, Base.Y + 0.04, Mid.Z), Glare);
-	Col->Box(FVector(Mid.X - 0.035, Base.Y - 0.035, Mid.Z), FVector(Hub.X + 0.035, Base.Y + 0.035, Hub.Z - 0.02), Glare);
-	Col->Box(FVector(Base.X - 0.09, Base.Y - 0.09, Base.Z), FVector(Base.X + 0.09, Base.Y + 0.09, Base.Z + 0.1), Bezel);
+	Col->Tube(Base, Base + FVector(0, 0, 0.12), 0.085, 0.05, Glare * 1.4f, 12);
+	Col->Tube(Base + FVector(0, 0, 0.1), Hub - FVector(0, 0, 0.05), 0.045, 0.034, Glare * 1.8f, 12);
+	Col->Box(Hub + FVector(-0.05, -0.045, -0.07), Hub + FVector(0.0, 0.045, 0.1), Glare * 1.6f);
+	// The wheel: a straight bar under the hub turning up at each end into a grip, the ram's horn
+	// shape of the 777 and 737 yokes. Its own pivot so it turns with the ailerons.
 	FDeck* W = K.Pivot(bLeft ? UCockpitComponent::WheelL : UCockpitComponent::WheelR, Hub);
-	const double G = 0.017, T = TopW / 2, B = BottomW / 2, H = Height / 2;
-	W->Box(Hub + FVector(-0.03, -0.05, -0.04), Hub + FVector(0.02, 0.05, 0.04), Glare);
-	W->Box(Hub + FVector(-0.015, -T, H - G), Hub + FVector(0.015, T, H + G), Glare);
-	W->Box(Hub + FVector(-0.015, -B, -H - G), Hub + FVector(0.015, B, -H + G), Glare);
+	const double Wd = TopW / 2, B = BottomW / 2, H = Height * 0.75, R = 0.016;
+	W->Box(Hub + FVector(-0.02, -0.05, -0.05), Hub + FVector(0.025, 0.05, 0.03), Glare * 1.6f);
 	for (const double S : { -1.0, 1.0 })
 	{
-		// The horns: grips running from the bottom bar's end up to the top bar's.
-		W->Box(Hub + FVector(-0.017, S * B - G, -H), Hub + FVector(0.017, S * B + G, 0), Glare * 2.5f);
-		W->Box(Hub + FVector(-0.017, S * (B + T) / 2 - G, 0), Hub + FVector(0.017, S * (B + T) / 2 + G, H), Glare * 2.5f);
-		W->Box(Hub + FVector(-0.017, S * T - G, H - 0.06), Hub + FVector(0.017, S * T + G, H), Glare * 2.5f);
+		const FVector Pts[] = {
+			Hub + FVector(-0.01, S * 0.04, -0.04),
+			Hub + FVector(-0.012, S * B, -0.05),
+			Hub + FVector(-0.015, S * (Wd - 0.015), -0.025),
+			Hub + FVector(-0.018, S * Wd, H * 0.45),
+			Hub + FVector(-0.02, S * (Wd - 0.01), H) };
+		W->Path(Pts, R, Glare * 2.2f);
+		// The grip's thicker sleeve, with the trim switches and disconnect button on the outer horn.
+		W->Tube(Pts[2] + FVector(0, S * 0.006, 0.01), Pts[4], R * 1.35, R * 1.25, Glare * 2.8f);
+		W->Box(Pts[4] + FVector(-0.012, -0.012, -0.012), Pts[4] + FVector(0.012, 0.012, 0.012), Glare * 2.8f);
 	}
-	W->Box(Hub + FVector(0.0, -0.05, -0.02), Hub + FVector(0.025, 0.05, 0.02), Bezel);   // the checklist clip
+	W->Box(Hub + FVector(-0.03, -0.055, 0.0), Hub + FVector(-0.02, 0.055, 0.045), Bezel);   // the checklist clip
 }
 
 void Pedals(const FCockpitKit& K, bool bLeft, const FVector& Centre, double Spread, double W, double H)
@@ -820,8 +827,8 @@ void BuildB777Deck(const FCockpitKit& K)
 			{ 0, 0.0, 0.2, Cl, C0, TEXT("LANDING LIGHTS   WIPER"),
 				TEXT("T LANDING L: left landing light;T LANDING N: nose landing light;T LANDING R: right landing light;T TURNOFF L: left runway turnoff light;T TURNOFF R: right runway turnoff light|"
 					 "K WIPER L: captain's windshield wiper, OFF, INT, LOW or HIGH") },
-			{ 0, 0.0, 0.2, C0, C1, TEXT("PASS SIGNS   PANEL LIGHTS"),
-				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|K PANEL: panel lighting brightness;K FLOOD: flood light brightness;T STORM: all flight deck lights full bright") },
+			{ 0, 0.0, 0.2, C0, C1, TEXT("PASS SIGNS   FLIGHT DECK LIGHTS"),
+				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|K DOME: dome light, OFF to BRIGHT;K MASTER BRIGHT: backlighting of every panel;K GLARESHIELD FLOOD: floods the main instrument panel;T STORM: all flight deck lights full bright") },
 			{ 0, 0.0, 0.2, C1, Cr, TEXT("EXTERIOR LIGHTS   WIPER"),
 				TEXT("T BEACON: red anti-collision beacons;T NAV: navigation lights;T LOGO: tail logo lights;T WING: wing inspection lights;T STROBE: white strobes;T TAXI: nose gear taxi light|"
 					 "K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH") },
@@ -914,7 +921,7 @@ void BuildB777Deck(const FCockpitKit& K)
 		SubPanel(K, Aft, -0.08, -L, 0.08, L - 0.37, TEXT("TRANSPONDER   TRIM"),
 			TEXT("D CODE: the squawk code|K XPDR CODE: sets the squawk code;K XPDR MODE: STBY, ALT OFF, XPDR, TA ONLY or TA/RA|T AILERON TRIM: aileron trim, both switches together;K RUDDER TRIM: rudder trim, turn left or right, centre button cancels"));
 		SubPanel(K, Aft, 0.085, -L, 0.25, L - 0.37, TEXT("FLIGHT DECK LIGHTS   PRINTER"),
-			TEXT("K FLOOD: flood light brightness;K MAP: map light brightness;K CHART: chart light brightness|P PRINTER: prints datalink messages"));
+			TEXT("K AISLE FLOOD: floods the aisle stand;K MAP: the pilots' map lights;K CHART: the chart lights by the side windows|P PRINTER: prints datalink messages"));
 	}
 	// Thrust levers with the reverse levers on their fronts, speedbrake and alternate pitch trim on the
 	// left, flap lever on the right; the stabilizer cutout and fuel control switches behind them.

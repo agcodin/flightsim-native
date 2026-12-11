@@ -41,6 +41,38 @@ void AFlightSimHUD::DrawHUD()
 	// In the cockpit the instruments are on the cockpit's own screens; the warnings, radio and the
 	// rest still show.
 	const bool bFlat = !Plane->IsCockpitView();
+	// The hover tag of the cockpit control under the cursor: its name, setting and what it does.
+	if (!bFlat && Plane->GetHoveredControl() != INDEX_NONE && Plane->GetCockpit())
+	{
+		float Mx, My;
+		if (const APlayerController* PC = GetOwningPlayerController(); PC && PC->GetMousePosition(Mx, My))
+		{
+			TArray<FString> Lines;
+			Plane->GetCockpit()->DescribeControl(Plane->GetHoveredControl()).ParseIntoArrayLines(Lines);
+			const UFont* Font = GEngine->GetSmallFont();
+			float W = 0, H = 0;
+			for (const FString& L : Lines)
+			{
+				float Lw, Lh;
+				Canvas->StrLen(Font, L, Lw, Lh);
+				W = FMath::Max(W, Lw);
+				H += Lh;
+			}
+			const float X = Mx + 18, Y = My + 18;
+			FCanvasTileItem Back(FVector2D(X - 6, Y - 4), FVector2D(W + 12, H + 8), FLinearColor(0.f, 0.f, 0.f, 0.7f));
+			Back.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Back);
+			float Ty = Y;
+			for (int32 K = 0; K < Lines.Num(); ++K)
+			{
+				float Lw, Lh;
+				Canvas->StrLen(Font, Lines[K], Lw, Lh);
+				Canvas->SetDrawColor(K == 0 ? FColor(255, 200, 90) : FColor(230, 230, 230));
+				Canvas->DrawText(Font, Lines[K], X, Ty);
+				Ty += Lh;
+			}
+		}
+	}
 	// Attitude window with the tapes either side and the heading tape below it.
 	const FVector2D C(330.0 * S, Canvas->ClipY - 330.0 * S);
 	const FBox2D Att(C - FVector2D(170, 150) * S, C + FVector2D(170, 150) * S);

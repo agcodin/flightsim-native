@@ -1,4 +1,6 @@
 #include "Cockpit.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/TextRenderComponent.h"
 
 #include "AircraftPawn.h"
@@ -216,6 +218,16 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	Shell->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Shell->bCastShadowAsTwoSided = true;
 	Shell->RegisterComponent();
+	Fill = NewObject<UPointLightComponent>(this, TEXT("CockpitFill"));
+	Fill->SetupAttachment(this);
+	Fill->SetRelativeLocation(ToUe(FVector(Spec.Eye.X + 0.35, 0, Spec.Eye.Z - 0.35)));
+	Fill->SetIntensityUnits(ELightUnits::Candelas);
+	Fill->SetAttenuationRadius(250.f);
+	Fill->SetSourceRadius(40.f);
+	Fill->SetCastShadows(false);
+	Fill->SetLightColor(FLinearColor(1.0f, 0.9f, 0.78f));
+	Fill->RegisterComponent();
+	BuildLights(Spec);
 	Body.To(Shell, 0);
 	Lit.To(Shell, 1);
 	UMaterialInterface* SignLit = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_SignLit.M_SignLit"));
@@ -291,6 +303,11 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	}
 }
 
+// -CockpitLamps=N scales the flight deck lights, for tuning.
+static const double LampScale = [] { double V = 0.4; FParse::Value(FCommandLine::Get(), TEXT("CockpitLamps="), V); return V; }();
+// -CockpitFill=N sets the daylight fill in candelas, for tuning.
+static const double FillCandela = [] { double V = 20000.0; FParse::Value(FCommandLine::Get(), TEXT("CockpitFill="), V); return V; }();
+
 void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 {
 	if (!Shell || !Plane || !Plane->FDM)
@@ -339,17 +356,50 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		Turn(Gear, FRotator(Plane->FDM->Commands.GearDown > 0.5 ? 25.0 : -25.0, 0, 0));
 	}
 
+	if (Fill)
+	{
+		Fill->SetIntensity(float(FillCandela * (1.0 - Night)));
+	}
+	// The light knobs start where a crew would leave them: off by day, the backlighting and a
+	// little flood at night. From then on only the knobs change them.
+	if (!bLightsSet)
+	{
+		bLightsSet = true;
+		const bool bDark = Night > 0.3;
+		LightLevel[int32(ECockpitLight::MasterBright)] = bDark ? 0.8f : 0.0f;
+		LightLevel[int32(ECockpitLight::GlareFlood)] = bDark ? 0.4f : 0.0f;
+		LightLevel[int32(ECockpitLight::AisleFlood)] = bDark ? 0.4f : 0.0f;
+		// -CockpitLightsAll=N (0 to 5) sets every light knob, for screenshots.
+		int32 All = -1;
+		if (FParse::Value(FCommandLine::Get(), TEXT("CockpitLightsAll="), All))
+		{
+			for (int32 K = 0; K < int32(ECockpitLight::Storm); ++K)
+			{
+				LightLevel[K] = FMath::Clamp(All, 0, 5) / 5.f;
+			}
+		}
+	}
+	const bool bStorm = LightLevel[int32(ECockpitLight::Storm)] > 0.5f;
+	auto Level = [&](ECockpitLight L) { return bStorm ? 1.0 : double(LightLevel[int32(L)]); };
+	for (int32 K = 0; K < Lamps.Num(); ++K)
+	{
+		// A dimmer's curve: each click is a bigger step in light, so the low settings stay dim even
+		// after the eye (the night exposure) adjusts.
+		Lamps[K]->SetIntensity(float(LampCandela[K] * LampScale * FMath::Pow(Level(ECockpitLight(LampLight[K])), 2.5)));
+	}
 	if (Legends)
 	{
-		Legends->SetScalarParameterValue(TEXT("Glow"), float(0.1 + 1.2 * Night));
+		// The backlighting glows with MASTER BRIGHT, but by day sunlight drowns most of it.
+		const double Back = Level(ECockpitLight::MasterBright) * FMath::Lerp(0.3, 1.0, Night);
+		Legends->SetScalarParameterValue(TEXT("Glow"), float(0.1 * (1.0 - Night) + 0.01 + 1.2 * Back));
 		if (LabelMaterial)
 		{
-			LabelMaterial->SetScalarParameterValue(TEXT("Glow"), float(0.15 + 0.8 * Night));
+			LabelMaterial->SetScalarParameterValue(TEXT("Glow"), float(0.15 * (1.0 - Night) + 0.02 + 0.8 * Back));
 		}
 	}
 	if (Structure)
 	{
-		Structure->SetScalarParameterValue(TEXT("Glow"), float(0.04 * Night));   // the dim flood lights
+		Structure->SetScalarParameterValue(TEXT("Glow"), float(0.04 * Night * Level(ECockpitLight::GlareFlood)));   // the flood's spill
 	}
 	for (UMaterialInstanceDynamic* M : ScreenMaterials)
 	{
@@ -373,4 +423,135 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		Hud->DrawDisplay(ECockpitDisplay(K), Canvas, Size);
 		UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Context);
 	}
+}
+
+void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
+{
+	// The light controls, found by name among the tagged controls.
+	struct FName2 { const TCHAR* Name; ECockpitLight Light; };
+	const FName2 Names[] = { { TEXT("DOME"), ECockpitLight::Dome }, { TEXT("MASTER BRIGHT"), ECockpitLight::MasterBright },
+		{ TEXT("GLARESHIELD FLOOD"), ECockpitLight::GlareFlood }, { TEXT("AISLE FLOOD"), ECockpitLight::AisleFlood },
+		{ TEXT("MAP"), ECockpitLight::Map }, { TEXT("CHART"), ECockpitLight::Chart }, { TEXT("STORM"), ECockpitLight::Storm } };
+	bool bAny = false;
+	for (FCockpitControlTag& T : Controls)
+	{
+		for (const FName2& N : Names)
+		{
+			if (T.Name == N.Name && T.Panel.Contains(TEXT("LIGHTS")))
+			{
+				T.Light = int32(N.Light);
+				bAny = true;
+			}
+		}
+	}
+	if (!bAny)
+	{
+		return;
+	}
+	// The lamps, in model metres from the captain's eye: the dome in the ceiling, the floods under
+	// the glareshield's lip and over the aisle stand, a map light over each pilot's lap and a chart
+	// light by each side window.
+	const FVector Eye = Spec.Eye;
+	const double C = FMath::Abs(Eye.Y);
+	auto Add = [&](ULocalLightComponent* L, ECockpitLight Which, const FVector& At, double Candela, double RadiusM, const FLinearColor& Col)
+	{
+		L->SetupAttachment(this);
+		L->SetRelativeLocation(ToUe(Eye + At));
+		L->SetIntensityUnits(ELightUnits::Candelas);
+		L->SetIntensity(0.f);
+		L->SetAttenuationRadius(float(RadiusM * 100.0));
+		L->SetLightColor(Col);
+		L->SetCastShadows(false);
+		L->RegisterComponent();
+		Lamps.Add(L);
+		LampLight.Add(uint8(Which));
+		LampCandela.Add(Candela);
+	};
+	auto Spot = [&](ECockpitLight Which, const FVector& At, const FVector& Aim, double Cone, double Candela, double RadiusM)
+	{
+		USpotLightComponent* L = NewObject<USpotLightComponent>(this);
+		L->SetRelativeRotation(FRotationMatrix::MakeFromX(NormalToUe(Aim)).Rotator());
+		L->SetOuterConeAngle(float(Cone));
+		L->SetInnerConeAngle(float(Cone * 0.6));
+		Add(L, Which, At, Candela, RadiusM, FLinearColor(1.0f, 0.88f, 0.7f));
+	};
+	UPointLightComponent* Dome = NewObject<UPointLightComponent>(this);
+	Dome->SetSourceRadius(15.f);
+	Add(Dome, ECockpitLight::Dome, FVector(-0.35, C, 0.5), 25.0, 3.0, FLinearColor(1.0f, 0.95f, 0.85f));
+	for (const double S : { -1.0, 1.0 })
+	{
+		Spot(ECockpitLight::GlareFlood, FVector(0.58, C + S * 0.35, -0.27), FVector(0.35, 0, -1), 55.0, 6.0, 1.0);
+		Spot(ECockpitLight::Map, FVector(-0.05, C + S * C, 0.4), FVector(0.45, 0, -1), 22.0, 12.0, 1.6);
+		UPointLightComponent* Chart = NewObject<UPointLightComponent>(this);
+		Add(Chart, ECockpitLight::Chart, FVector(0.1, C + S * (C + 0.62), 0.05), 3.0, 0.8, FLinearColor(1.0f, 0.9f, 0.75f));
+	}
+	Spot(ECockpitLight::AisleFlood, FVector(0.15, C, 0.42), FVector(0.25, 0, -1), 40.0, 10.0, 1.8);
+}
+
+int32 UCockpitComponent::ControlAt(const FVector& Origin, const FVector& Dir) const
+{
+	// Into this component's space (UE centimetres), where the tags sit at ToUe of their model metres.
+	const FTransform& Xf = GetComponentTransform();
+	const FVector O = Xf.InverseTransformPosition(Origin), D = Xf.InverseTransformVectorNoScale(Dir).GetSafeNormal();
+	int32 Best = INDEX_NONE;
+	double BestT = 1e9;
+	for (int32 K = 0; K < Controls.Num(); ++K)
+	{
+		const FVector P = ToUe(Controls[K].At);
+		const double T = FVector::DotProduct(P - O, D);
+		// Ignore controls behind the eye and anything farther than an arm's reach and a half.
+		if (T < 5.0 || T > 250.0)
+		{
+			continue;
+		}
+		const double Miss = FVector::Dist(O + D * T, P), R = FMath::Max(Controls[K].Radius * 100.0, 0.6);
+		if (Miss < R && T < BestT)
+		{
+			Best = K;
+			BestT = T;
+		}
+	}
+	return Best;
+}
+
+bool UCockpitComponent::WorkControl(int32 Index, int32 Steps)
+{
+	if (!Controls.IsValidIndex(Index) || Controls[Index].Light < 0 || Steps == 0)
+	{
+		return false;
+	}
+	float& L = LightLevel[Controls[Index].Light];
+	if (Controls[Index].Light == int32(ECockpitLight::Storm))
+	{
+		L = L > 0.5f ? 0.f : 1.f;   // a switch: every click flips it
+	}
+	else
+	{
+		L = FMath::Clamp(FMath::RoundToFloat(L * 5.f + Steps) / 5.f, 0.f, 1.f);
+	}
+	return true;
+}
+
+FString UCockpitComponent::DescribeControl(int32 Index) const
+{
+	if (!Controls.IsValidIndex(Index))
+	{
+		return FString();
+	}
+	const FCockpitControlTag& T = Controls[Index];
+	FString Head = T.Name;
+	if (T.Light == int32(ECockpitLight::Storm))
+	{
+		Head += LightLevel[T.Light] > 0.5f ? TEXT("  ON") : TEXT("  OFF");
+	}
+	else if (T.Light >= 0)
+	{
+		const int32 Step = FMath::RoundToInt(LightLevel[T.Light] * 5.f);
+		Head += Step == 0 ? FString(TEXT("  OFF")) : Step == 5 ? FString(TEXT("  BRIGHT")) : FString::Printf(TEXT("  %d/5"), Step);
+	}
+	else
+	{
+		Head += TEXT("  (not wired yet)");
+	}
+	return Head + TEXT("\n") + T.Does;
 }

@@ -68,6 +68,35 @@ struct FDeck
 	}
 
 	/**
+	 * A round tube from A (radius Ra) to B (radius Rb), Sides facets with smooth normals, open at
+	 * the ends: for yoke horns, columns and handles, where boxes look blocky.
+	 */
+	void Tube(const FVector& A, const FVector& B, double Ra, double Rb, const FLinearColor& Col, int32 Sides = 10)
+	{
+		const FVector Axis = (B - A).GetSafeNormal();
+		const FVector Ux = FVector::CrossProduct(Axis, FMath::Abs(Axis.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+		const FVector Vy = FVector::CrossProduct(Axis, Ux);
+		for (int32 K = 0; K < Sides; ++K)
+		{
+			const double A0 = 2 * PI * K / Sides, A1 = 2 * PI * (K + 1) / Sides;
+			const FVector N0 = Ux * FMath::Cos(A0) + Vy * FMath::Sin(A0), N1 = Ux * FMath::Cos(A1) + Vy * FMath::Sin(A1);
+			Tri(A + N0 * Ra, B + N0 * Rb, B + N1 * Rb, N0, N0, N1, Col, FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1));
+			Tri(A + N0 * Ra, B + N1 * Rb, A + N1 * Ra, N0, N1, N1, Col, FVector2D(0, 0), FVector2D(1, 1), FVector2D(0, 1));
+		}
+	}
+
+	/** Tubes of radius R through the points in turn, with a ball-like joint at each bend. */
+	void Path(TArrayView<const FVector> Points, double R, const FLinearColor& Col)
+	{
+		for (int32 J = 0; J + 1 < Points.Num(); ++J)
+		{
+			// Each run overlaps the next by its radius so the bends close up.
+			const FVector Dir = (Points[J + 1] - Points[J]).GetSafeNormal();
+			Tube(Points[J] - Dir * (J ? R * 0.6 : 0.0), Points[J + 1] + Dir * (J + 2 < Points.Num() ? R * 0.6 : 0.0), R, R, Col);
+		}
+	}
+
+	/**
 	 * A grid of push buttons on a face (Corner, then Cols along Right and Rows along Up, Pitch metres
 	 * apart): dark caps on Body and a lit legend bar on each in Lit, white, amber or green.
 	 */

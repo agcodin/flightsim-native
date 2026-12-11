@@ -2,6 +2,7 @@
 #include "FlightSound.h"
 #include "FlightJoystick.h"
 #include "Cockpit.h"
+#include "CockpitDeck.h"
 #include "AircraftTypes.h"
 
 #include "Animation/AnimSequence.h"
@@ -451,6 +452,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["MouseLook"], ETriggerEvent::Triggered, this, &AAircraftPawn::OnMouseLook);
 	Axis("LookHold", &AAircraftPawn::OnLookHold);
 	Input->BindAction(Actions["Zoom"], ETriggerEvent::Triggered, this, &AAircraftPawn::OnZoom);
+	Input->BindAction(Actions["Click"], ETriggerEvent::Started, this, &AAircraftPawn::OnClick);
 	Input->BindAction(Actions["FlapsDown"], ETriggerEvent::Started, this, &AAircraftPawn::OnFlapsDown);
 	Input->BindAction(Actions["FlapsUp"], ETriggerEvent::Started, this, &AAircraftPawn::OnFlapsUp);
 	Input->BindAction(Actions["Gear"], ETriggerEvent::Started, this, &AAircraftPawn::OnGearToggle);
@@ -554,6 +556,8 @@ void AAircraftPawn::BuildInput()
 	Map(Action("LookHold", EV::Boolean), EKeys::RightMouseButton);
 	Map(Action("Look", EV::Axis2D), EKeys::Gamepad_Right2D);
 	Map(Action("Zoom", EV::Axis1D), EKeys::MouseWheelAxis);
+	// A left click works the cockpit control under the cursor; shift-click turns it back.
+	Map(Action("Click", EV::Boolean), EKeys::LeftMouseButton);
 
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
@@ -585,10 +589,25 @@ void AAircraftPawn::OnMouseLook(const FInputActionValue& V)
 	}
 }
 
+void AAircraftPawn::OnClick()
+{
+	if (IsCockpitView() && HoveredControl != INDEX_NONE)
+	{
+		const APlayerController* PC = Cast<APlayerController>(GetController());
+		const bool bBack = PC && (PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::RightShift));
+		Cockpit->WorkControl(HoveredControl, bBack ? -1 : 1);
+	}
+}
+
 void AAircraftPawn::OnZoom(const FInputActionValue& V)
 {
 	if (IsCockpitView())
 	{
+		// The wheel turns a light knob under the cursor, and zooms everywhere else.
+		if (HoveredControl != INDEX_NONE && Cockpit->WorkControl(HoveredControl, V.Get<float>() > 0 ? 1 : -1))
+		{
+			return;
+		}
 		NoseCamera->SetFieldOfView(FMath::Clamp(NoseCamera->FieldOfView * (1.0f - 0.08f * V.Get<float>()), 35.0f, 100.0f));
 		return;
 	}
@@ -1056,6 +1075,40 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	{
 		NoseCamera->SetRelativeRotation(FRotator(CockpitPitch, CockpitYaw, 0.0));
 		Cockpit->Update(this, FMath::Clamp((400.0 - LightBrightness) / (400.0 - 2.5), 0.0, 1.0));
+		// The control under the cursor, for its hover tag and the clicks.
+		HoveredControl = INDEX_NONE;
+		// -CockpitPoke=NAME (flight tests): turns the camera to that control, picks it along the
+		// view's centre line as the mouse would, and clicks it up to full, logging what it hit.
+		static FString Poke = [] { FString V; FParse::Value(FCommandLine::Get(), TEXT("CockpitPoke="), V); return V.Replace(TEXT("_"), TEXT(" ")); }();
+		if (bFlightTest && !Poke.IsEmpty())
+		{
+			const int32 Want = Cockpit->GetControls().IndexOfByPredicate([&](const FCockpitControlTag& T) { return T.Name == Poke; });
+			if (Want != INDEX_NONE)
+			{
+				const FVector Eye = NoseCamera->GetComponentLocation();
+				const FVector To = Cockpit->GetComponentTransform().TransformPosition(CockpitDeck::ToUe(Cockpit->GetControls()[Want].At)) - Eye;
+				const FRotator Look = GetActorTransform().InverseTransformVectorNoScale(To).Rotation();
+				CockpitPitch = Look.Pitch;
+				CockpitYaw = Look.Yaw;
+				const int32 Hit = Cockpit->ControlAt(Eye, NoseCamera->GetForwardVector());
+				static int32 Clicks = 0;
+				if (Hit != INDEX_NONE && Clicks < 5 && GetWorld()->GetTimeSeconds() > 4.0 + Clicks * 0.3)
+				{
+					Cockpit->WorkControl(Hit, 1);
+					++Clicks;
+					UE_LOG(LogTemp, Log, TEXT("CockpitPoke: %s"), *Cockpit->DescribeControl(Hit).Replace(TEXT("\n"), TEXT(" | ")));
+				}
+			}
+		}
+		FVector At, Dir;
+		if (const APlayerController* PC = Cast<APlayerController>(GetController()); PC && !bLookHeld && PC->DeprojectMousePositionToWorld(At, Dir))
+		{
+			HoveredControl = Cockpit->ControlAt(At, Dir);
+		}
+	}
+	else
+	{
+		HoveredControl = INDEX_NONE;
 	}
 }
 

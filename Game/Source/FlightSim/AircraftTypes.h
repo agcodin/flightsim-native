@@ -25,6 +25,7 @@ struct FAircraftType
 	double FanRpmAtFull = 2355;      // fan (or propeller) rpm at 100% N1 (or full rpm)
 	int32 FanBlades = 22;
 	double RotateKts = 155, ApproachKts = 160;
+	double TailStrikeDeg = 11;       // pitch at which the tail touches with the main gear on the ground (approximate)
 	double ChaseArmCm = 9000;
 	/** Nav left, right, tail, strobe left, right, tail, beacon top, bottom (the pawn's EExtLight order). */
 	TArray<FVector> Lights;

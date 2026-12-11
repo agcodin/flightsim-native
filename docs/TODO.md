@@ -124,7 +124,7 @@ need a look at the code first, because the feature may already partly exist.
     warning if they're too hot.
 55. **Better ground handling.** Tune nosewheel steering and tyre friction for each type, and add
     skidding on wet runways.
-56. **Tail strikes and hard landings.** Detect them, show a message, and add them to the flight log.
+56. *(done)* **Tail strikes and hard landings.** Detect them, show a message, and add them to the flight log.
 57. **Autopilot modes.** *(check)* Add V/S, FLCH or OP CLB, and an approach mode that captures the
     localizer before the glideslope.
 58. **Holding patterns.** Let LNAV fly a published hold at a fix, entering it the right way.

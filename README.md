@@ -345,7 +345,10 @@ ceiling broken 1500, altimeter 2992. Landing and departing runway 28L."
 Every touchdown shows its landing rate at the top for 15 s, which is the sink rate in the last
 frame before the main gear touched. It is green below 360 fpm, amber below 600 and red above, with
 the speed and, on a runway, how far past the threshold and off the centreline the aircraft landed.
-Each take-off and landing is also added to `Game/Saved/FlightLog.csv` with the time, runway,
+At 600 fpm or more it reads HARD LANDING, the rate at which airliner makers call for an
+inspection. A main wheel on the ground with the pitch past the type's tail strike angle (about
+8.5 degrees for the 777-300ER, 11 for the 737-800, 11.5 for the A320 and 14 for the Cessna) shows
+TAIL STRIKE for 10 s. Each take-off, landing, hard landing and tail strike is also added to `Game/Saved/FlightLog.csv` with the time, runway,
 position, sink rate and speed. Measured this way the autoland touched down at about 480 fpm, which
 led to the softer flare described above. The flight test's TOUCHDOWN line reads the sink rate one
 frame after contact, when the gear has already slowed it, so it shows less than the readout.

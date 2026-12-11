@@ -20,6 +20,7 @@ TArray<FAircraftType> MakeTypes()
 		T.FlapDetentsDeg = { 0, 1, 5, 15, 20, 25, 30 };
 		T.ClipFlapDeg = 30;
 		T.FanRpmAtFull = 2355;
+		T.TailStrikeDeg = 8.5;
 		T.RotateKts = 155;
 		T.ApproachKts = 160;
 		T.ChaseArmCm = 9000;
@@ -55,6 +56,7 @@ TArray<FAircraftType> MakeTypes()
 		T.ClipFlapDeg = 40;
 		T.FanRpmAtFull = 5380;   // CFM56-7B, 24 fan blades
 		T.FanBlades = 24;
+		T.TailStrikeDeg = 11.0;
 		T.RotateKts = 145;
 		T.ApproachKts = 145;
 		T.ChaseArmCm = 5200;
@@ -94,6 +96,7 @@ TArray<FAircraftType> MakeTypes()
 		T.ClipFlapDeg = 40;
 		T.FanRpmAtFull = 5000;   // CFM56-5B, 36 fan blades
 		T.FanBlades = 36;
+		T.TailStrikeDeg = 11.5;
 		T.RotateKts = 145;
 		T.ApproachKts = 140;
 		T.ChaseArmCm = 5000;
@@ -135,6 +138,7 @@ TArray<FAircraftType> MakeTypes()
 		T.bPiston = true;
 		T.FanRpmAtFull = 2700;
 		T.FanBlades = 2;
+		T.TailStrikeDeg = 14.0;
 		T.RotateKts = 55;
 		T.ApproachKts = 65;
 		T.ChaseArmCm = 1500;

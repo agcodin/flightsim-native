@@ -250,6 +250,8 @@ public:
 		bool bOnRunway = false;
 	};
 	const FLanding& GetLastLanding() const { return LastLanding; }
+	/** Game time of the last tail strike, or -1. */
+	double GetTailStrikeTime() const { return TailStrikeTime; }
 	/** How many times I has asked for the ATIS; the HUD plays it when this changes. */
 	int32 GetAtisRequests() const { return AtisRequests; }
 	/** How many times C (call ATC with the next request) has been pressed; the HUD answers each. */
@@ -317,6 +319,8 @@ private:
 	 */
 	void UpdateFlightLog(float DeltaSeconds);
 	FLanding LastLanding;
+	double TailStrikeTime = -1;
+	void AppendFlightLog(const FString& Event, const FString& Runway, double SinkFpm, double Kts, double Along, double Cross);
 	/** The engines, wind, wheels and motors; none with -nosound. */
 	UPROPERTY(Transient)
 	TObjectPtr<class UFlightSoundComponent> Sound;

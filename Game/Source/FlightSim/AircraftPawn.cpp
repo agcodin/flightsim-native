@@ -1641,6 +1641,17 @@ void AAircraftPawn::UpdateFlightLog(float DeltaSeconds)
 	// The landing rate is the sink rate of the last frame before the wheels touched.
 	const double SinkBefore = LastSinkFpm;
 	LastSinkFpm = -S.AltitudeRateFtps * 60.0;
+	// A tail strike: the pitch passes the type's limit with a main wheel on the ground. One per
+	// 10 s, so a long scrape counts once. -TailStrikeDeg= overrides the limit, for tests.
+	double TailLimit = GetType().TailStrikeDeg;
+	FParse::Value(FCommandLine::Get(), TEXT("TailStrikeDeg="), TailLimit);
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (bMainsOn && S.LocalEulerAngles.Pitch > TailLimit && (TailStrikeTime < 0 || Now - TailStrikeTime > 10.0))
+	{
+		TailStrikeTime = Now;
+		UE_LOG(LogAircraft, Display, TEXT("Tail strike at %.1f degrees pitch, %.0f kt"), S.LocalEulerAngles.Pitch, S.CalibratedAirSpeedKts);
+		AppendFlightLog(TEXT("tailstrike"), Approach.bValid ? Approach.Name : FString(), LastSinkFpm, S.CalibratedAirSpeedKts, 0, 0);
+	}
 	// A change only counts once the old state has lasted 5 s, so bounces and the start don't log.
 	if (bMainsOn == !bLogAirborne)
 	{
@@ -1658,8 +1669,6 @@ void AAircraftPawn::UpdateFlightLog(float DeltaSeconds)
 	{
 		return;
 	}
-	FString Row;
-	const FString When = FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M:%S"));
 	if (bMainsOn)
 	{
 		LastLanding.Fpm = SinkBefore;
@@ -1670,14 +1679,27 @@ void AAircraftPawn::UpdateFlightLog(float DeltaSeconds)
 		LastLanding.Along = P.Along;
 		LastLanding.Cross = P.Cross;
 		LastLanding.bOnRunway = Approach.bValid && P.Along > -50.0 && P.Along < Approach.LengthM;
-		UE_LOG(LogAircraft, Display, TEXT("Landed%s at %.0f fpm, %.0f kt"), LastLanding.bOnRunway ? *(TEXT(" on ") + LastLanding.Runway) : TEXT(""), LastLanding.Fpm, LastLanding.Kts);
-		Row = FString::Printf(TEXT("%s,landing,%s,%.6f,%.6f,%.0f,%.0f,%.0f,%.1f\n"), *When, LastLanding.bOnRunway ? *LastLanding.Runway : TEXT(""),
-			S.Latitude, S.Longitude, LastLanding.Fpm, LastLanding.Kts, LastLanding.bOnRunway ? P.Along : 0.0, LastLanding.bOnRunway ? P.Cross : 0.0);
+		// 600 fpm (10 ft/s) is where airliner makers call for a hard landing inspection.
+		const bool bHard = LastLanding.Fpm >= 600.0;
+		UE_LOG(LogAircraft, Display, TEXT("Landed%s at %.0f fpm, %.0f kt%s"), LastLanding.bOnRunway ? *(TEXT(" on ") + LastLanding.Runway) : TEXT(""), LastLanding.Fpm, LastLanding.Kts,
+			bHard ? TEXT(", a hard landing") : TEXT(""));
+		AppendFlightLog(bHard ? TEXT("hardlanding") : TEXT("landing"), LastLanding.bOnRunway ? LastLanding.Runway : FString(), LastLanding.Fpm, LastLanding.Kts,
+			LastLanding.bOnRunway ? P.Along : 0.0, LastLanding.bOnRunway ? P.Cross : 0.0);
 	}
 	else
 	{
-		Row = FString::Printf(TEXT("%s,takeoff,%s,%.6f,%.6f,,%.0f,,\n"), *When, Approach.bValid ? *Approach.Name : TEXT(""), S.Latitude, S.Longitude, S.CalibratedAirSpeedKts);
+		AppendFlightLog(TEXT("takeoff"), Approach.bValid ? Approach.Name : FString(), -1, S.CalibratedAirSpeedKts, 0, 0);
 	}
+}
+
+void AAircraftPawn::AppendFlightLog(const FString& Event, const FString& Runway, double SinkFpm, double Kts, double Along, double Cross)
+{
+	const FAircraftState& S = FDM->AircraftState;
+	const FString When = FDateTime::Now().ToString(TEXT("%Y-%m-%d %H:%M:%S"));
+	const bool bLanding = Event != TEXT("takeoff") && Event != TEXT("tailstrike");
+	const FString Row = FString::Printf(TEXT("%s,%s,%s,%.6f,%.6f,%s,%.0f,%s,%s\n"), *When, *Event, *Runway, S.Latitude, S.Longitude,
+		SinkFpm >= 0 && Event != TEXT("takeoff") ? *FString::Printf(TEXT("%.0f"), SinkFpm) : TEXT(""), Kts,
+		bLanding ? *FString::Printf(TEXT("%.0f"), Along) : TEXT(""), bLanding ? *FString::Printf(TEXT("%.1f"), Cross) : TEXT(""));
 	const FString Path = FPaths::ProjectSavedDir() / TEXT("FlightLog.csv");
 	if (!FPaths::FileExists(Path))
 	{

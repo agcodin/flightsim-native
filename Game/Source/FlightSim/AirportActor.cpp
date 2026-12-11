@@ -1181,6 +1181,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		Info.Fwd = FVector2D(FMath::Sin(H), FMath::Cos(H));
 		Info.Code = St.Code;
 		Info.Pitch = St.PitchM;
+		Info.Ref = St.Ref;
 		Info.Frame = FrameAt(Info.Nose);
 		if (!St.bHasGate || St.Code == 'A')
 		{
@@ -1385,6 +1386,17 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				const FVector2D Corner = Mid - Dir * Len / 2 - Across * Wid / 2;
 				Lines.Band(Corner + Dir * U0 + Across * (U0 - Cc), Corner + Dir * U1 + Across * (U1 - Cc), 0.18, -0.04, (int32(Cc / 1.4) & 1) ? StandRed : RoadWhite);
 			}
+		}
+		if (St.bHasGate && !S.Bridges.IsEmpty())
+		{
+			// A docking guidance board on the centreline ahead of the nose: on the terminal wall
+			// where the gate is ahead, or on a pole 15 m out where the terminal is beside the stand.
+			const double GateAhead = FVector2D::DotProduct(Geo::ToLocal(Airport.Lat, Airport.Lon, St.GateLat, St.GateLon) - S.Nose, F);
+			FStandInfo& Si = StandInfo[K];
+			Si.Board = S.Nose + F * (GateAhead > 8.0 ? FMath::Min(GateAhead - 1.0, 45.0) : 15.0);
+			Si.BoardZ = S.Code >= 'E' ? 8.0 : 6.0;
+			AddBox(Roofs, Si.Board, R, 3.4, 0.4, Si.BoardZ - 1.3, Si.BoardZ + 1.3, FLinearColor(0.012f, 0.012f, 0.014f));
+			AddBox(Roofs, Si.Board + F * 0.35, R, 0.25, 0.25, -1.0, Si.BoardZ - 1.3, FLinearColor(0.25f, 0.25f, 0.25f));
 		}
 		if (St.bHasGate)
 		{
@@ -2157,6 +2169,24 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 	SignTexts.Reset();
+	if (DockText)
+	{
+		DockText->DestroyComponent();
+	}
+	DockText = NewObject<UTextRenderComponent>(this);
+	DockText->SetupAttachment(Mesh);
+	DockText->SetHorizontalAlignment(EHTA_Center);
+	DockText->SetVerticalAlignment(EVRTA_TextCenter);
+	DockText->SetWorldSize(float(0.8 * M));
+	if (SignTextMaterial)
+	{
+		DockText->SetTextMaterial(SignTextMaterial);
+	}
+	DockText->SetCastShadow(false);
+	DockText->SetVisibility(false);
+	DockText->RegisterComponent();
+	DockStand = -1;
+	DockShown.Reset();
 	constexpr double SignBottom = 0.55, SignTop = 1.65, Glyph = 0.75;
 	// The boards go in their own section, which glows at night (M_SignLit).
 	FMeshBuilder SignBoards;
@@ -2510,6 +2540,7 @@ void AAirportActor::StepTurnarounds(double Dt)
 			Movers.RemoveAt(K);
 		}
 	}
+	UpdateDockingBoard();
 	// The player's stand: the turnaround ends as soon as they call the tug or start to roll
 	// (moving at walking pace or more for a second, near the stand, so the spawn doesn't count).
 	if (PlayerStand >= 0 && StandInfo[PlayerStand].bServed)
@@ -2530,5 +2561,78 @@ void AAirportActor::StepTurnarounds(double Dt)
 				UE_LOG(LogTemp, Log, TEXT("%s: turnaround at the player's stand ended, bridge pulling back"), *Icao);
 			}
 		}
+	}
+}
+
+void AAirportActor::UpdateDockingBoard()
+{
+	if (!DockText)
+	{
+		return;
+	}
+	// Find the stand the player is lined up with: nose within 70 m short of its stop mark, 6 m
+	// of its centreline and facing in.
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const AAircraftPawn* Pawn = PC ? Cast<AAircraftPawn>(PC->GetPawn()) : nullptr;
+	int32 Best = -1;
+	double Go = 0, Side = 0;
+	if (Pawn)
+	{
+		// In the actor's own frame, which the stands' frames are in.
+		const FVector Rel = GetActorTransform().InverseTransformPosition(Pawn->GetActorLocation()), Ahead = GetActorTransform().InverseTransformVector(Pawn->GetActorForwardVector());
+		for (int32 K = 0; K < StandInfo.Num(); ++K)
+		{
+			const FStandInfo& S = StandInfo[K];
+			const FVector D = Rel - S.Frame.Origin;
+			if (S.BoardZ <= 0 || D.SizeSquared() > FMath::Square(9000.0))
+			{
+				continue;
+			}
+			const FVector2D L(FVector::DotProduct(D, S.Frame.East) / 100.0, FVector::DotProduct(D, S.Frame.North) / 100.0);
+			const FVector2D Facing = FVector2D(FVector::DotProduct(Ahead, S.Frame.East), FVector::DotProduct(Ahead, S.Frame.North)).GetSafeNormal();
+			const double ThisGo = -FVector2D::DotProduct(L, S.Fwd), ThisSide = FVector2D::DotProduct(L, FVector2D(S.Fwd.Y, -S.Fwd.X));
+			if (ThisGo > -3.0 && ThisGo < 70.0 && FMath::Abs(ThisSide) < 6.0 && FVector2D::DotProduct(Facing, S.Fwd) > 0.9
+				&& (Best < 0 || FMath::Abs(ThisGo) < FMath::Abs(Go)))
+			{
+				Best = K;
+				Go = ThisGo;
+				Side = ThisSide;
+			}
+		}
+	}
+	if (Best != DockStand)
+	{
+		DockStand = Best;
+		DockText->SetVisibility(Best >= 0);
+		if (Best >= 0)
+		{
+			const FStandInfo& S = StandInfo[Best];
+			const FFlatFrame& Fr = S.Frame;
+			const FVector2D At = S.Board - S.Fwd * 0.22 - Fr.Ref;
+			const FVector Out = -(Fr.East * S.Fwd.X + Fr.North * S.Fwd.Y).GetSafeNormal2D();
+			DockText->SetRelativeLocationAndRotation(Fr.Origin + (Fr.East * At.X + Fr.North * At.Y + Fr.Up * S.BoardZ) * 100.0, Out.Rotation());
+		}
+	}
+	if (Best < 0)
+	{
+		return;
+	}
+	// Far out: the stand and the type it expects. Inside 25 m: metres to go and which way to steer.
+	FString TypeId = TEXT("777");
+	FParse::Value(FCommandLine::Get(), TEXT("Aircraft="), TypeId);
+	const FString Steer = Side > 0.5 ? TEXT("<<") : Side < -0.5 ? TEXT(">>") : TEXT("|");
+	const FString Show = Go > 25.0 ? StandInfo[Best].Ref.ToUpper() + TEXT("\n") + TypeId
+		: Go > 0.3 ? FString::Printf(TEXT("%s\n%.1f m"), *Steer, Go)
+		: Go > -0.5 ? FString(TEXT("STOP"))
+		: FString(TEXT("TOO FAR"));
+	if (Show != DockShown)
+	{
+		if (FParse::Param(FCommandLine::Get(), TEXT("LogDock")))
+		{
+			UE_LOG(LogTemp, Log, TEXT("%s: docking board at stand %s shows %s"), *Icao, *StandInfo[Best].Ref, *Show.Replace(TEXT("\n"), TEXT(" ")));
+		}
+		DockShown = Show;
+		DockText->SetText(FText::FromString(Show));
+		DockText->SetTextRenderColor(Go > 0.3 ? FColor(255, 190, 20) : FColor(255, 40, 30));
 	}
 }

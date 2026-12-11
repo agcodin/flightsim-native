@@ -406,7 +406,7 @@ void AFlightSimGameMode::SetUpWorld()
 		City->SetLightBrightness(LightBrightness);
 	}
 
-	// Line the aircraft up 70 m in from the runway end, so all of it is on the pavement, or with
+	// Line the aircraft's nose up its length plus 15 m in from the runway end, so all of it is on the pavement, or with
 	// -Approach=N on a 3 degree glide path N nautical miles out, its main gear (37 m behind the
 	// nose) aimed at the point 305 m past the threshold.
 	if (TActorIterator<AAircraftPawn> It(World); It)
@@ -470,9 +470,14 @@ void AFlightSimGameMode::SetUpWorld()
 			// parking brake set. U calls the pushback tug.
 			if (const FStand* Stand = Airport->FindStand(GateRef))
 			{
-				double AheadLat, AheadLon;
-				Geo::Offset(Stand->Lat, Stand->Lon, Stand->HeadingDeg, 20.0, AheadLat, AheadLon);
-				const FVector Nose = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(Stand->Lon, Stand->Lat, Airport->SurfaceHeight(Stand->Lat, Stand->Lon)));
+				// -GateBack=M starts M metres short of the stop mark, to test the docking board.
+				double Back = 0, StartLat = Stand->Lat, StartLon = Stand->Lon, AheadLat, AheadLon;
+				if (FParse::Value(FCommandLine::Get(), TEXT("GateBack="), Back) && Back > 0)
+				{
+					Geo::Offset(Stand->Lat, Stand->Lon, Stand->HeadingDeg + 180.0, Back, StartLat, StartLon);
+				}
+				Geo::Offset(StartLat, StartLon, Stand->HeadingDeg, 20.0, AheadLat, AheadLon);
+				const FVector Nose = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(StartLon, StartLat, Airport->SurfaceHeight(StartLat, StartLon)));
 				const FVector Ahead = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(AheadLon, AheadLat, Airport->SurfaceHeight(AheadLat, AheadLon)));
 				Pawn->SetActorLocationAndRotation(Nose, FRotator(0, (Ahead - Nose).Rotation().Yaw, 0));
 				Pawn->SetParkedAtGate();
@@ -495,12 +500,12 @@ void AFlightSimGameMode::SetUpWorld()
 				Refs.Sort();
 				UE_LOG(LogFlightSimWorld, Warning, TEXT("%s has no stand %s in OpenStreetMap; it has %s. Starting on the runway."), *Airport->Icao, *GateRef,
 					Refs.IsEmpty() ? TEXT("none") : *FString::Join(Refs, TEXT(" ")));
-				Pawn->SetActorLocationAndRotation(AAirportActor::RunwayPoint(*Rwy, End, 70, 0, 0, Geo), Facing);
+				Pawn->SetActorLocationAndRotation(AAirportActor::RunwayPoint(*Rwy, End, Pawn->GetType().LengthM() + 15.0, 0, 0, Geo), Facing);
 			}
 		}
 		else
 		{
-			Pawn->SetActorLocationAndRotation(AAirportActor::RunwayPoint(*Rwy, End, 70, 0, 0, Geo), Facing);
+			Pawn->SetActorLocationAndRotation(AAirportActor::RunwayPoint(*Rwy, End, Pawn->GetType().LengthM() + 15.0, 0, 0, Geo), Facing);
 			UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft on %s runway %s (%.6f, %.6f, %.1f m), heading %.1f"), *Airport->Icao,
 				*Start.Ident, Start.Lat, Start.Lon, StartH, HeadingDeg);
 		}

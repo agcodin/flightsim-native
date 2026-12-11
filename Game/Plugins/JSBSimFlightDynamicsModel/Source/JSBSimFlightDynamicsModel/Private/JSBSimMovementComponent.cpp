@@ -531,6 +531,12 @@ void UJSBSimMovementComponent::PrepareJSBSim()
   // Reset the current Aircraft State
   AircraftState.Reset();
 
+  // FlightSim: work out the real centre of gravity before it places the CG from the actor's
+  // position. Until the models have run once, JSBSim reports it at the structural origin, so the
+  // aircraft jumped forward by the origin-to-CG distance (15 m in the 737) on its first step.
+  Exec->RunIC();
+  UpdateLocalTransforms();
+
   // First, consider the aircraft Transform in UE to define the Location and Orientation in JSBSim
   FGeographicCoordinates GeographicCoordinates;
   if (Parent)

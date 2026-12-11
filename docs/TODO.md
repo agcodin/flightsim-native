@@ -40,7 +40,7 @@ need a look at the code first, because the feature may already partly exist.
     centreline lights go red and white and then red near the end (research item 13).
 15. *(done)* **Stand numbers on the ground.** Paint each stand's name from OSM in yellow at the lead-in line
     so it can be read from the flight deck while turning in.
-16. **Parking guidance boards.** A board on the terminal wall in front of each jet bridge stand
+16. *(done)* **Parking guidance boards.** A board on the terminal wall in front of each jet bridge stand
     counts down the distance to the stop bar for the player and shows STOP at the right spot.
 17. **Stand data.** Keep radius, allowed types, jet bridge link and stop positions per stand
     (research item 20), and use it for parking, the guidance boards and traffic.
@@ -84,7 +84,7 @@ need a look at the code first, because the feature may already partly exist.
     hide it from the cockpit camera.
 36. **Clickable switches.** Let the mouse flip the gear lever, flaps, lights and autopilot buttons,
     with a small highlight on what's under the cursor.
-37. **Moving levers.** Make the throttles, flap lever, speedbrake and gear handle move with the
+37. *(already there)* **Moving levers.** Make the throttles, flap lever, speedbrake and gear handle move with the
     controls, the way the outside model's surfaces already do.
 38. **An overhead panel.** Add a simple overhead with lights, fuel pumps, APU and engine start
     switches on the airliners.
@@ -94,7 +94,7 @@ need a look at the code first, because the feature may already partly exist.
     screens with the warnings and cautions they would show.
 41. **Real Airbus displays.** Give the A320 its own PFD and ND look rather than reusing the
     Boeing-style drawing.
-42. **A yoke and stick that move.** Animate the yokes, side sticks and rudder pedals from the
+42. *(already there)* **A yoke and stick that move.** Animate the yokes, side sticks and rudder pedals from the
     player's inputs.
 43. **Cockpit lights at night.** Add flood and dome lights the player can turn up and down, and
     panel backlighting on the switches.

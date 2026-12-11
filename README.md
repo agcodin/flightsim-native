@@ -363,8 +363,8 @@ threshold, and the test adds reversers to 60 kt and the brakes to a stop.
 `-ApproachOffset=-2000` starts 2 km left of the centreline instead, 300 m below the glideslope
 and turned 30 degrees towards it, which tests the intercept and the capture.
 It logs `LAND` once a second and then `TOUCHDOWN` and `LANDED` lines. On 28L at SFO the main
-gear touches down about 360 m past the threshold at roughly 230 fpm, 158 kt and 6 degrees of
-pitch, 0.4 m off the centreline. The aircraft stops about 1,240 m later with 1,780 m of runway
+gear touches down about 390 m past the threshold at roughly 100 fpm, 157 kt and 6 degrees of
+pitch, 0.5 m off the centreline. The aircraft stops about 1,150 m later with 1,840 m of runway
 left. From the offset start it rolls out on the localizer within about 70 s, captures the
 glideslope 12.9 km out and touches down 0.5 m off the centreline.
 
@@ -587,6 +587,11 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   nearest runway and up to three lime yellow airport fire trucks in front. SFO has three stations
   and nine trucks. An airport with a runway of 2,400 m or more and no station mapped gets one of
   its own 250 m beside the longest runway's middle.
+- **Docking guidance boards.** Each jet bridge stand has a dark board on the centreline ahead of
+  the nose, on the terminal wall or on a pole. When the player lines up with a stand, its board
+  shows the stand and the aircraft type, then inside 25 m the metres left to the stop mark with
+  arrows to steer by, then STOP, or TOO FAR in red. `-GateBack=M` starts M metres short of the
+  stop mark to try it.
 - **Control tower cabs.** A mapped tower 15 m or taller gets an eight-sided glass cab on top of its
   shaft, wider than the shaft, with a frame below, an overhanging roof and an antenna mast.
 - **Painted taxiway names.** Where a junction gets its location sign, the taxiway's name is also

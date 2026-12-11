@@ -188,7 +188,15 @@ private:
 		FFlatFrame Frame;
 		TArray<int32> Bridges;
 		bool bServed = false;
+		FVector2D Board = FVector2D::ZeroVector;   // the docking guidance board, if BoardZ > 0
+		double BoardZ = 0;
+		FString Ref;
 	};
+	/** The board's display, moved to whichever stand the player is pulling into. */
+	TObjectPtr<class UTextRenderComponent> DockText;
+	int32 DockStand = -1;
+	FString DockShown;
+	void UpdateDockingBoard();
 	TArray<FStandInfo> StandInfo;
 	/** A service vehicle driving to or from a stand, or parked at it. */
 	struct FMover

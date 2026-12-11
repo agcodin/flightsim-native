@@ -31,13 +31,10 @@ Written 2026-12-11 when work paused for the night.
 
 ## Next steps, in order
 
-1. **Test by hand.** The mouse itself still needs a hand test, because the game window was on another desktop Space and background clicks didn't reach it. In the game, press V for the cockpit view, hover over the overhead light knobs and click them.
-   - Confirm that the hover tag follows the cursor.
-   - Confirm that right-drag looking still works.
-   - Confirm that the scroll wheel still zooms away from the knobs.
-2. **STORM switch lever.** Make the STORM toggle's lever flip with the switch, the way the knob pointers turn.
-3. **Seat and sun.** The seats read pale in full sun. Try a darker leather, or check the sun angle through the side window.
-4. **Later, after the user's OK.** Wire the cold and dark switches (battery, APU, fuel pumps, engine start) using the tags in docs/777-cockpit-controls.md.
+1. **Cold and dark, after the user's OK.** Wire the cold and dark switches using the tags in docs/777-cockpit-controls.md. That means an electrical model (battery, external power, APU generator, buses) that powers the displays and lights, the APU start, the fuel pumps, and the engine start sequence (START selector, then FUEL CONTROL to RUN).
+2. **Seats in sun.** The seats read pale only where direct sun lands on them. Their leather is already near-black (5%), so this is the lighting, not the colour.
+
+Done on 2026-12-12: the STORM switch's lever flips with the switch, forward (toward the panel's top) for ON.
 
 ## Deferred by the user (exterior)
 

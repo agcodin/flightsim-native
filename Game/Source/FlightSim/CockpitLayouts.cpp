@@ -574,13 +574,14 @@ ECockpitControl KindOf(TCHAR K)
 	case 'T': return ECockpitControl::Toggle;
 	case 'G': return ECockpitControl::Guarded;
 	case 'H': return ECockpitControl::FireHandle;
+	case 'Y': return ECockpitControl::Toggle;
 	default: return ECockpitControl::Button;
 	}
 }
 
 /**
  * A sub-panel: a raised block titled Name, filled row by row from its spec (see ParseRows). P is a
- * square push button with its legend, K a rotary knob, L a light knob (whose pointer turns), T a toggle switch, G a guarded switch under a
+ * square push button with its legend, K a rotary knob, L a light knob (whose pointer turns), Y a light switch (whose lever flips), T a toggle switch, G a guarded switch under a
  * red cover, H a fire handle and D a small readout window. Each control's name is printed under it,
  * and every control but a readout is tagged as interactive with what it does.
  */
@@ -623,6 +624,10 @@ void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double
 			case 'T':
 				Top.Block(K.Body, U - S * 0.11, V - S * 0.11, U + S * 0.11, V + S * 0.11, 0.003, Bezel);
 				Top.Block(K.Body, U - 0.0015, V, U + 0.0015, V + S * 0.2, 0.016, Knob * 0.7f);
+				break;
+			case 'Y':
+				// A light switch: only its base here, its lever is a part that flips with the switch.
+				Top.Block(K.Body, U - S * 0.11, V - S * 0.11, U + S * 0.11, V + S * 0.11, 0.003, Bezel);
 				break;
 			case 'G':
 				Top.Block(K.Body, U - S * 0.22, V - S * 0.27, U + S * 0.22, V + S * 0.27, 0.012, Red * 0.35f);
@@ -927,7 +932,7 @@ void BuildB777Deck(const FCockpitKit& K)
 				TEXT("T LANDING L: left landing light;T LANDING N: nose landing light;T LANDING R: right landing light;T TURNOFF L: left runway turnoff light;T TURNOFF R: right runway turnoff light|"
 					 "K WIPER L: captain's windshield wiper, OFF, INT, LOW or HIGH") },
 			{ 0, 0.0, 0.2, C0, C1, TEXT("PASS SIGNS   FLIGHT DECK LIGHTS"),
-				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|L DOME: dome light, OFF to BRIGHT;L MASTER BRIGHT: backlighting of every panel;L GLARESHIELD FLOOD: floods the main instrument panel;T STORM: all flight deck lights full bright") },
+				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|L DOME: dome light, OFF to BRIGHT;L MASTER BRIGHT: backlighting of every panel;L GLARESHIELD FLOOD: floods the main instrument panel;Y STORM: all flight deck lights full bright") },
 			{ 0, 0.0, 0.2, C1, Cr, TEXT("EXTERIOR LIGHTS   WIPER"),
 				TEXT("T BEACON: red anti-collision beacons;T NAV: navigation lights;T LOGO: tail logo lights;T WING: wing inspection lights;T STROBE: white strobes;T TAXI: nose gear taxi light|"
 					 "K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH") },

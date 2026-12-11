@@ -116,6 +116,9 @@ private:
 	/** The light knobs' pointers, turned to each knob's setting. */
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Pointers;
 	TArray<int32> PointerControl;
+	/** The light switches' levers, flipped to each switch's state. */
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Levers;
+	TArray<int32> LeverControl;
 	/** Each light's setting, 0 (off) to 1 (bright), in fifths; the storm switch is 0 or 1. */
 	float LightLevel[int32(ECockpitLight::Count)] = {};
 	bool bLightsSet = false;

@@ -1136,7 +1136,8 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 					Hit = Cockpit->ControlAt(RayAt, RayDir);
 				}
 				static int32 Clicks = 0;
-				if (Hit != INDEX_NONE && Clicks < 5 && GetWorld()->GetTimeSeconds() > 4.0 + Clicks * 0.3)
+				static const int32 MaxClicks = [] { int32 V = 5; FParse::Value(FCommandLine::Get(), TEXT("CockpitPokeClicks="), V); return V; }();
+				if (Hit != INDEX_NONE && Clicks < MaxClicks && GetWorld()->GetTimeSeconds() > 4.0 + Clicks * 0.3)
 				{
 					Cockpit->WorkControl(Hit, 1);
 					++Clicks;

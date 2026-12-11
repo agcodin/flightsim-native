@@ -388,6 +388,13 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		// after the eye (the night exposure) adjusts.
 		Lamps[K]->SetIntensity(float(LampCandela[K] * LampScale * FMath::Pow(Level(ECockpitLight(LampLight[K])), 2.5)));
 	}
+	for (int32 K = 0; K < Levers.Num(); ++K)
+	{
+		// Up (towards the face's top) when on, down when off, 25 degrees each way.
+		const FCockpitControlTag& T = Controls[LeverControl[K]];
+		const FVector Right = FVector::CrossProduct(T.Up, T.Normal);
+		Levers[K]->SetRelativeRotation(FQuat(NormalToUe(Right), FMath::DegreesToRadians(LightLevel[T.Light] > 0.5f ? 25.0 : -25.0)));
+	}
 	for (int32 K = 0; K < Pointers.Num(); ++K)
 	{
 		// OFF at seven o'clock, turning clockwise to BRIGHT at five o'clock.
@@ -484,6 +491,41 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 	if (!bAny)
 	{
 		return;
+	}
+	// A lever for each light switch: a bar standing off the face, its own mesh pivoting at the face
+	// so it can flip up (on) and down (off).
+	for (int32 K = 0; K < Controls.Num(); ++K)
+	{
+		const FCockpitControlTag& T = Controls[K];
+		if (T.Light < 0 || T.Kind != ECockpitControl::Toggle || T.Normal.IsZero())
+		{
+			continue;
+		}
+		const FVector Right = FVector::CrossProduct(T.Up, T.Normal), Base = T.At - T.Normal * 0.01 + T.Normal * 0.003;
+		const double H = 0.017, W = 0.0016;
+		FDeck D;
+		D.Origin = Base;
+		const FLinearColor Col = Knob * 0.7f;
+		const FVector C0 = Base, C1 = Base + T.Normal * H;
+		for (int32 Side = 0; Side < 4; ++Side)
+		{
+			const FVector A = Side % 2 ? Right : T.Up, Sgn = A * (Side < 2 ? W : -W), Other = (Side % 2 ? T.Up : Right) * W;
+			D.Quad(C0 + Sgn - Other, C0 + Sgn + Other, C1 + Sgn + Other, C1 + Sgn - Other, Sgn.GetSafeNormal(), Col);
+		}
+		D.Quad(C1 - Right * W - T.Up * W, C1 + Right * W - T.Up * W, C1 + Right * W + T.Up * W, C1 - Right * W + T.Up * W, T.Normal, Col * 1.3f);
+		UProceduralMeshComponent* M = NewObject<UProceduralMeshComponent>(this);
+		M->SetupAttachment(this);
+		M->SetRelativeLocation(ToUe(Base));
+		M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		M->SetCastShadow(false);
+		M->RegisterComponent();
+		D.To(M, 0);
+		if (Structure)
+		{
+			M->SetMaterial(0, Structure);
+		}
+		Levers.Add(M);
+		LeverControl.Add(K);
 	}
 	// A pointer for each light knob: a white bar on the cap, its own mesh so it can turn.
 	for (int32 K = 0; K < Controls.Num(); ++K)

@@ -90,7 +90,7 @@ public:
 	bool bBuiltWithOsm = false;
 
 private:
-	enum ELight : int32 { White, Green, Red, Amber, NumColours };
+	enum ELight : int32 { White, Green, Red, Amber, Blue, NumColours };
 	/** One PAPI box: white above its angle, red below. Both instances exist; one is shrunk to nothing. */
 	struct FPapi
 	{

@@ -30,25 +30,25 @@ need a look at the code first, because the feature may already partly exist.
 
 ## Airports
 
-11. **Fire station and perimeter road.** Place the station near the runway midpoint from OSM when
+11. *(station done, road not yet)* **Fire station and perimeter road.** Place the station near the runway midpoint from OSM when
     mapped, or a plain generated one, with a road just inside the fence (research item 16).
-12. **Blast fences.** Take them from OSM where mapped, and place them behind runway ends that have
+12. *(done)* **Blast fences.** Take them from OSM where mapped, and place them behind runway ends that have
     a road close behind.
-13. **A windsock at mid-runway.** Long runways have a third windsock near the middle (research
+13. *(done)* **A windsock at mid-runway.** Long runways have a third windsock near the middle (research
     item 14), placed with the same spot search as the end windsocks.
-14. **Runway light colours.** *(check)* Edge lights turn yellow for the last 2,000 ft, and
+14. *(already there)* **Runway light colours.** Edge lights turn yellow for the last 2,000 ft, and
     centreline lights go red and white and then red near the end (research item 13).
-15. **Stand numbers on the ground.** Paint each stand's name from OSM in yellow at the lead-in line
+15. *(done)* **Stand numbers on the ground.** Paint each stand's name from OSM in yellow at the lead-in line
     so it can be read from the flight deck while turning in.
 16. **Parking guidance boards.** A board on the terminal wall in front of each jet bridge stand
     counts down the distance to the stop bar for the player and shows STOP at the right spot.
 17. **Stand data.** Keep radius, allowed types, jet bridge link and stop positions per stand
     (research item 20), and use it for parking, the guidance boards and traffic.
-18. **Runway end and touchdown zone lights.** *(check)* Make sure every precision runway has its
+18. *(already there)* **Runway end and touchdown zone lights.** Make sure every precision runway has its
     green threshold bar, red end bar and the white touchdown zone rows.
-19. **Taxiway edge lights in blue.** *(check)* Add blue edge lights on taxiways that have no
+19. *(done)* **Taxiway edge lights in blue.** Add blue edge lights on taxiways that have no
     centreline lights, which is most of them at small airports.
-20. **Taxiway direction and location signs.** Yellow signs at junctions that point to each taxiway,
+20. *(already there)* **Taxiway direction and location signs.** Yellow signs at junctions that point to each taxiway,
     and black location signs naming the one you're on, built from the OSM taxi graph.
 21. **Runway exit signs.** Signs before each high-speed exit naming the taxiway, on the side it
     turns to.

@@ -642,6 +642,7 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 				: Aeroway == TEXT("hangar") || Building == TEXT("hangar") ? FPavement::EUse::Hangar
 				: Aeroway == TEXT("control_tower") || Building == TEXT("control_tower") || Str((*Tags), TEXT("man_made")) == TEXT("tower") ? FPavement::EUse::Tower
 				: Building == TEXT("parking") || Str((*Tags), TEXT("amenity")) == TEXT("parking") ? FPavement::EUse::Parking
+				: Str((*Tags), TEXT("amenity")) == TEXT("fire_station") || Building == TEXT("fire_station") || Str((*Tags), TEXT("emergency")) == TEXT("fire_station") ? FPavement::EUse::FireStation
 				: FPavement::EUse::Other;
 			// "12", "12 m", "40 ft" or "40'"; else 3.2 m a storey; else a guess by use.
 			auto Metres = [&](const TCHAR* Field)

@@ -62,6 +62,7 @@ double LengthOf(EKind Kind)
 	case EKind::ContainerLoader: return 9.0;
 	case EKind::CartTrain:
 	case EKind::UldTrain: return 15.0;
+	case EKind::FireTruck: return 12.0;
 	default: return 0.6;
 	}
 }
@@ -75,6 +76,27 @@ void AddVehicle(FPavedBuilder& B, const FSpot& S)
 	};
 	switch (S.Kind)
 	{
+	case EKind::FireTruck:
+	{
+		// An airport fire truck (ARFF): a long three-axle body in lime yellow, the cab ahead with its
+		// wide windscreen, the roof turret behind the cab and the bumper turret low in front.
+		const FLinearColor Lime(0.55f, 0.6f, 0.02f);
+		Box(-1.0, 0, 9.6, 2.9, 0.7, 3.0, Lime);
+		Box(4.6, 0, 2.4, 3.0, 0.7, 3.4, Lime);
+		Box(5.75, 0, 0.12, 2.6, 2.0, 3.1, Glass);
+		Box(4.6, 1.52, 1.6, 0.06, 2.1, 3.0, Glass);
+		Box(4.6, -1.52, 1.6, 0.06, 2.1, 3.0, Glass);
+		Box(-1.0, 0, 9.62, 2.92, 1.5, 1.7, White);
+		Box(3.0, 0, 0.5, 0.5, 3.0, 3.5, Steel);
+		Box(3.4, 0, 1.4, 0.18, 3.3, 3.45, Steel);
+		Box(6.0, 0, 0.5, 0.4, 0.8, 1.1, Steel);
+		Box(4.6, 0, 1.6, 2.0, 3.4, 3.55, Red);
+		for (const double A : { 4.0, -1.8, -3.8 })
+		{
+			Wheels(B, C + F * A, F, 0.01, 2.9, 1.4);
+		}
+		break;
+	}
 	case EKind::Tug:
 		// A low towbarless tug: a long flat body with the driver's cab at the back.
 		Box(0.4, 0, 5.0, 2.9, 0.35, 1.25, Yellow);

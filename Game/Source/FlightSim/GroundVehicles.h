@@ -19,7 +19,7 @@ struct FAircraftType;
  */
 namespace FlightGse
 {
-enum class EKind : uint8 { Tug, Gpu, BeltLoader, Catering, Fuel, ContainerLoader, CartTrain, UldTrain, Cone, Chocks };
+enum class EKind : uint8 { Tug, Gpu, BeltLoader, Catering, Fuel, ContainerLoader, CartTrain, UldTrain, Cone, Chocks, FireTruck };
 
 struct FSpot
 {

@@ -574,9 +574,22 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   white number every 1,000 ft along the left side, giving the thousands of feet left. The back face
   gives the count for the other direction. None stands where a taxiway joins. SFO gets 31.
 - **Windsocks and beacon.** An orange and white windsock stands 150 m in from each runway end and
-  110 m to the side. It blows downwind and hangs lower in light wind, from the `-Wind=` setting, and
-  has a light on top. The beacon flashes white and green in turn on top of the tower, or on the
+  110 m to the side, with a third near the middle of runways of 2,400 m or more. It blows downwind
+  and hangs lower in light wind, from the `-Wind=` setting, and has a light on top. The beacon flashes white and green in turn on top of the tower, or on the
   tallest building if the tower isn't mapped (as at SFO).
+- **Stand names.** Each stand's name from OpenStreetMap is painted in yellow on a black box across
+  its lead-in line, where a pilot turns in from the taxilane. The painted font now covers the whole
+  alphabet as well as the digits.
+- **Blue taxiway edge lights.** Airports without a runway of 2,400 m or more get blue edge lights
+  1 m outside each taxiway every 30 m instead of green centreline lights, left out at junctions,
+  on aprons and near runways. Half Moon Bay gets 535 of them.
+- **Fire stations.** Buildings mapped as fire stations get red bay doors on the wall facing the
+  nearest runway and up to three lime yellow airport fire trucks in front. SFO has three stations
+  and nine trucks. An airport with a runway of 2,400 m or more and no station mapped gets one of
+  its own 250 m beside the longest runway's middle.
+- **Blast fences.** Runway ends of runways 1,500 m or longer whose airport boundary lies within
+  320 m behind them get a 3.6 m screen of stepped panels 20 m inside the boundary, as wide as the
+  runway plus 20 m each side. SFO gets six and JFK two.
 - **Perimeter fence.** A third small Overpass query per airport fetches its `aeroway=aerodrome`
   outline, cached in `<ICAO>.boundary.json`. A fence of 2.4 m posts every 3 m, with a top rail and
   three strands, runs along it, left open where it crosses a runway strip or a taxiway. SFO gets
@@ -635,6 +648,12 @@ pushes them back. AI arrivals are met by the bridge and the vehicles, which driv
 `-TrafficGate=B14` sends the first AI departure to that stand to watch it.
 
 ![An A320 mid-turnaround at B12, with 737s and A320s on the stands beyond](docs/screens/ksfo_stands_turnaround.png) Taxiway signs follow FAA colours. A red runway holding position sign such
+
+![Stand names on the lead-in lines at SFO's B gates](docs/screens/ksfo_stand_names.png)
+
+![An SFO fire station with its bay doors and three airport fire trucks](docs/screens/ksfo_fire_station.png)
+
+![Blue taxiway edge lights at Half Moon Bay at night](docs/screens/khaf_blue_taxi_lights.png)
 as `10R-28L` stands 9 m to the left of the taxiway at every hold-short line, naming first the
 runway end whose threshold is to the pilot's left, with the black and yellow location sign for the
 taxiway outboard of it. Thirty metres before each junction of differently named taxiways a sign

@@ -38,7 +38,7 @@ struct FRunway
 struct FPavement
 {
 	enum class EKind : uint8 { Taxiway, TaxiwayArea, Apron, Building };
-	enum class EUse : uint8 { Other, Terminal, Hangar, Tower, Parking };
+	enum class EUse : uint8 { Other, Terminal, Hangar, Tower, Parking, FireStation };
 	EKind Kind = EKind::Taxiway;
 	double WidthM = 0;               // taxiways only
 	double HeightM = 0, MinHeightM = 0;  // buildings only: roof and underside above the ground

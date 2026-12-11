@@ -12,6 +12,8 @@ struct FFlightSetup
 	FString Runway = TEXT("28L"), Gate = TEXT("B12"), FinalNm = TEXT("5");
 	FString Time = TEXT("13"), Wind, Gust, Clouds, Visibility, Route, Cruise;
 	bool bTraffic = true, bParked = true;
+	/** Fill the weather the fields leave empty from the airport's latest METAR. */
+	bool bLiveWeather = false;
 
 	/** Reads the flags already on the command line, so the menu shows what the last flight used. */
 	static FFlightSetup FromCommandLine(const TCHAR* CommandLine);

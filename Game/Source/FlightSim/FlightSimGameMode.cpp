@@ -1,4 +1,5 @@
 #include "FlightSimGameMode.h"
+#include "Metar.h"
 
 #include "AircraftPawn.h"
 #include "AircraftTypes.h"
@@ -83,7 +84,8 @@ namespace
 	{
 		static const TCHAR* Flags[] = { TEXT("-Aircraft="), TEXT("-Airport="), TEXT("-Runway="), TEXT("-Gate="), TEXT("-Approach="), TEXT("-Time="), TEXT("-Wind="),
 			TEXT("-Gust="), TEXT("-Clouds="), TEXT("-Visibility="), TEXT("-Route="), TEXT("-Cruise="), TEXT("-NoTraffic"), TEXT("-NoParked"),
-			TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly") };
+			TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly"),
+			TEXT("-LiveWeather"), TEXT("-Altimeter="), TEXT("-Temperature="), TEXT("-Precip=") };
 		TArray<FString> Parts;
 		Cmd.ParseIntoArray(Parts, TEXT(" "));
 		FString Out;
@@ -110,7 +112,7 @@ void AFlightSimGameMode::ShowMenu()
 	{
 		return;
 	}
-	const FFlightSetup Setup = LastSetup.IsSet() ? LastSetup.GetValue() : FFlightSetup::FromCommandLine(FCommandLine::Get());
+	const FFlightSetup Setup = LastSetup.IsSet() ? LastSetup.GetValue() : FFlightSetup::FromCommandLine(*LiveWeather::UserCommandLine());
 	const TSharedRef<SFlightStartMenu> Widget = SNew(SFlightStartMenu)
 		.Setup(Setup)
 		.OnFly(TDelegate<void(const FFlightSetup&)>::CreateUObject(this, &AFlightSimGameMode::Fly));
@@ -198,7 +200,7 @@ void AFlightSimGameMode::ReturnToMenu()
 	}
 	if (!LastSetup.IsSet())
 	{
-		LastSetup = FFlightSetup::FromCommandLine(FCommandLine::Get());
+		LastSetup = FFlightSetup::FromCommandLine(*LiveWeather::UserCommandLine());
 	}
 	FCommandLine::Set(*(BaseCommandLine + TEXT(" -ShowMenu")));
 	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
@@ -317,6 +319,12 @@ void AFlightSimGameMode::SetUpWorld()
 		UE_LOG(LogFlightSimWorld, Error, TEXT("No airport data or no georeference; leaving the level as it is"));
 		return;
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("MetarTest")))
+	{
+		LiveWeather::SelfTest();
+	}
+	// -LiveWeather adds the airport's METAR as -Wind=, -Clouds= and so on, before anything reads them.
+	LiveWeather::ApplyToCommandLine(Airport->Icao);
 	FRunway* Rwy = nullptr;
 	int32 End = 0;
 	for (FRunway& R : Airport->Runways)

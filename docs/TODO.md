@@ -131,7 +131,7 @@ need a look at the code first, because the feature may already partly exist.
 
 ## Weather and the world
 
-59. **Live weather from METAR.** Fetch the departure airport's report at start and set the wind,
+59. *(done)* **Live weather from METAR.** Fetch the departure airport's report at start and set the wind,
     cloud and visibility from it, with the ATIS reading it out.
 60. **Rain and wet runways.** Rain on the windscreen, shiny wet paint and longer braking distances.
 61. **Snow.** White ground near the airport, snowy runway edges and lower braking friction.

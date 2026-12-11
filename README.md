@@ -411,6 +411,17 @@ dark at night.
 | --- | --- |
 | ![](docs/screens/ksfo_28L_fog_sct.png) | ![](docs/screens/ksfo_28L_ovc005.png) |
 
+`-LiveWeather` (or the Live weather box on the start menu) fetches the departure airport's latest
+METAR from aviationweather.gov and fills in the wind, gusts, cloud, visibility, altimeter and
+temperature the command line or the menu leaves empty, so anything typed still wins. Reports are
+cached in `Game/Saved/MetarCache` for 30 minutes, and a stale one up to six hours old is used if
+the fetch fails. Only one cloud layer is drawn, so the sim takes the ceiling (the lowest broken or
+overcast layer) or else the lowest layer. The ATIS reads the report's temperature and altimeter.
+`-MetarTest` logs the parse of seven sample reports, with variable winds, miles and metres, CAVOK,
+an obscured sky and gusts.
+
+![SFO's real broken layer at 3,200 ft from its METAR](docs/screens/ksfo_live_metar.png)
+
 `-Gate=B12` starts at a stand instead of on the runway, with the nose on the stop mark, the
 engines idling and the parking brake set. It lists the stands it knows if the ref isn't one.
 U connects the pushback tug, which releases the parking brake and pushes on the nose gear

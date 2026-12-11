@@ -44,6 +44,7 @@ FFlightSetup FFlightSetup::FromCommandLine(const TCHAR* Cmd)
 	FParse::Value(Cmd, TEXT("Cruise="), S.Cruise);
 	S.bTraffic = !FParse::Param(Cmd, TEXT("NoTraffic"));
 	S.bParked = !FParse::Param(Cmd, TEXT("NoParked"));
+	S.bLiveWeather = FParse::Param(Cmd, TEXT("LiveWeather"));
 	return S;
 }
 
@@ -76,6 +77,7 @@ FString FFlightSetup::ToArgs() const
 	Add(TEXT("Cruise"), Cruise.ToUpper());
 	A += bTraffic ? TEXT("") : TEXT(" -NoTraffic");
 	A += bParked ? TEXT("") : TEXT(" -NoParked");
+	A += bLiveWeather ? TEXT(" -LiveWeather") : TEXT("");
 	return A;
 }
 
@@ -277,9 +279,13 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 				[
 					Field(LOCTEXT("Clouds", "Clouds"), Setup.Clouds, LOCTEXT("CloudsHint", "BKN015"), 100.0f)
 				]
-				+ SHorizontalBox::Slot().AutoWidth()
+				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
 				[
 					Field(LOCTEXT("Visibility", "Visibility (m)"), Setup.Visibility, LOCTEXT("VisHint", "10 sm"), 100.0f)
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0, 0, 0, 4)
+				[
+					Check(LOCTEXT("LiveWeather", "Live weather (METAR)"), &Setup.bLiveWeather)
 				]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6) [ Heading(LOCTEXT("Plan", "Flight plan")) ]

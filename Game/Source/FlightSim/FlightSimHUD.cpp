@@ -769,7 +769,11 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 				TEXT("Yankee"), TEXT("Zulu") };
 			const FString Info = Alpha[Letter - 'A'];
 			FString Clouds;
-			double VisM = 0;
+			double VisM = 0, Altimeter = 29.92, TempC = -100;
+			FParse::Value(FCommandLine::Get(), TEXT("Altimeter="), Altimeter);
+			FParse::Value(FCommandLine::Get(), TEXT("Temperature="), TempC);
+			const FString AltText = FString::Printf(TEXT("%04.0f"), Altimeter * 100.0);
+			const FString TempText = TempC > -99 ? FString::Printf(TEXT("temperature %s%.0f, "), TempC < 0 ? TEXT("minus ") : TEXT(""), FMath::Abs(TempC)) : FString();
 			FParse::Value(FCommandLine::Get(), TEXT("Clouds="), Clouds);
 			FParse::Value(FCommandLine::Get(), TEXT("Visibility="), VisM);
 			Clouds = Clouds.ToUpper();
@@ -795,10 +799,10 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			const FString Place = Near->City.IsEmpty() ? Near->Name : Near->City;
 			const FString Time = Utc.ToString(TEXT("%H%M"));
 			Transmit(Near->Icao + TEXT(" ATIS"),
-				FString::Printf(TEXT("%s information %s, %sZ. %s, visibility %s, %s, altimeter 2992. Landing and departing runway %s. Advise you have %s."),
-					*Place, *Info, *Time, *(WindText.Left(1).ToUpper() + WindText.Mid(1)), *VisText, *SkyText, *Rwy, *Info),
-				FString::Printf(TEXT("%s information %s, %s zulu. %s, visibility %s, %s, altimeter two niner niner two. Landing and departing runway %s. Advise on initial contact you have information %s."),
-					*Place, *Info, *Digits(Time), *WindSpoken, *(VisSm >= 10.0 ? FString(TEXT("one zero")) : VisText), *SkySpoken, *Digits(Rwy), *Info));
+				FString::Printf(TEXT("%s information %s, %sZ. %s, visibility %s, %s, %saltimeter %s. Landing and departing runway %s. Advise you have %s."),
+					*Place, *Info, *Time, *(WindText.Left(1).ToUpper() + WindText.Mid(1)), *VisText, *SkyText, *TempText, *AltText, *Rwy, *Info),
+				FString::Printf(TEXT("%s information %s, %s zulu. %s, visibility %s, %s, %saltimeter %s. Landing and departing runway %s. Advise on initial contact you have information %s."),
+					*Place, *Info, *Digits(Time), *WindSpoken, *(VisSm >= 10.0 ? FString(TEXT("one zero")) : VisText), *SkySpoken, *TempText, *Digits(AltText), *Digits(Rwy), *Info));
 		}
 	}
 

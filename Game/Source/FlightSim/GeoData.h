@@ -88,6 +88,10 @@ struct FAirport
 
 	enum class EOsm : uint8 { NotLoaded, Loading, Loaded };
 	EOsm Osm = EOsm::NotLoaded;
+	/** The last OpenStreetMap request found no server; it is tried again at OsmRetryAt (FPlatformTime seconds). */
+	bool bOsmFailed = false;
+	int32 OsmFailures = 0;
+	double OsmRetryAt = 0;
 	TArray<FPavement> Pavements;
 	TArray<FStand> Stands;
 	/** The aerodrome's mapped outline, as lon/lat rings, for the perimeter fence. */

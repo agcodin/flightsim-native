@@ -471,7 +471,10 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 			return;
 		}
 		TArray<uint64> Missing = Keys.FilterByPredicate([&](uint64 K) { return !Self->Tiles.Contains(K); });
-		TArray<FAirport*> NoOsm = Paved.FilterByPredicate([](const FAirport* A) { return A->Osm != FAirport::EOsm::Loaded; });
+		// Airports whose map data failed and wait for a retry are served without it, or this would
+		// ask for them again at once, forever.
+		const double Now = FPlatformTime::Seconds();
+		TArray<FAirport*> NoOsm = Paved.FilterByPredicate([Now](const FAirport* A) { return A->Osm != FAirport::EOsm::Loaded && !(A->bOsmFailed && Now < A->OsmRetryAt); });
 		if (!Missing.IsEmpty() || !NoOsm.IsEmpty())
 		{
 			TSharedRef<int32> Left = MakeShared<int32>(Missing.Num() + NoOsm.Num());
@@ -730,6 +733,12 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 		OnReady();
 		return;
 	}
+	// After a failure, callers go ahead without the map data until the retry time comes round.
+	if (A.bOsmFailed && A.Osm == FAirport::EOsm::NotLoaded && FPlatformTime::Seconds() < A.OsmRetryAt)
+	{
+		OnReady();
+		return;
+	}
 	OsmWaiting.FindOrAdd(&A).Add(MoveTemp(OnReady));
 	if (A.Osm == FAirport::EOsm::Loading)
 	{
@@ -752,19 +761,20 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 				Self2->GetOsmPart(Ap, 2, [Weak, Ap, Main = MoveTemp(Main), StandsJson = MoveTemp(StandsJson)](FString&& BoundaryJson) mutable
 				{
 					const double Width = Ap->DefaultTaxiwayWidthM();
-					Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, Main = MoveTemp(Main), StandsJson = MoveTemp(StandsJson), BoundaryJson = MoveTemp(BoundaryJson)]
+					const bool bFailed = Main.IsEmpty();   // a real answer, even for an empty area, is JSON
+					Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, bFailed, Main = MoveTemp(Main), StandsJson = MoveTemp(StandsJson), BoundaryJson = MoveTemp(BoundaryJson)]
 					{
 						TArray<FPavement> P = FAirport::ParseOverpass(Main, Width);
 						TArray<FStand> St = FAirport::ParseStands(StandsJson);
 						TArray<TArray<FVector2D>> Bd = FAirport::ParseBoundary(BoundaryJson);
 						TArray<FVector2D> Heli = FAirport::ParseHelipads(BoundaryJson);
-						AsyncTask(ENamedThreads::GameThread, [Weak, Ap, P = MoveTemp(P), St = MoveTemp(St), Bd = MoveTemp(Bd), Heli = MoveTemp(Heli)]() mutable
+						AsyncTask(ENamedThreads::GameThread, [Weak, Ap, bFailed, P = MoveTemp(P), St = MoveTemp(St), Bd = MoveTemp(Bd), Heli = MoveTemp(Heli)]() mutable
 						{
 							if (const TSharedPtr<FOpenTerrainServer> Self3 = Weak.Pin())
 							{
 								Ap->Boundary = MoveTemp(Bd);
 								Ap->Helipads = MoveTemp(Heli);
-								Self3->FinishOsm(Ap, MoveTemp(P), MoveTemp(St));
+								Self3->FinishOsm(Ap, MoveTemp(P), MoveTemp(St), bFailed);
 							}
 						});
 					});
@@ -799,9 +809,18 @@ void FOpenTerrainServer::GetOsmPart(FAirport* A, int32 Part, TFunction<void(FStr
 	GetOsm(OsmCachePath(*A, Part), Query, A->Icao + (Part == 0 ? TEXT(" pavements") : Part == 1 ? TEXT(" stands") : TEXT(" boundary")), 0, MoveTemp(Done));
 }
 
+// -OverpassOfflineFor=S: act as if no server answers, and nothing is cached, for the first S
+// seconds, to test the retry.
+static bool OverpassOffline()
+{
+	static const double Started = FPlatformTime::Seconds();
+	double Offline = 0;
+	return FParse::Value(FCommandLine::Get(), TEXT("OverpassOfflineFor="), Offline) && FPlatformTime::Seconds() - Started < Offline;
+}
+
 void FOpenTerrainServer::GetOsm(const FString& File, const FString& Query, const FString& Label, int32 Priority, TFunction<void(FString&&)> Done)
 {
-	if (IFileManager::Get().FileExists(*File))
+	if (IFileManager::Get().FileExists(*File) && !OverpassOffline())
 	{
 		Async(EAsyncExecution::ThreadPool, [File, Done = MoveTemp(Done)]() mutable
 		{
@@ -856,6 +875,10 @@ void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, con
 			return false;
 		}), 5.0f * (Round + 1));
 		return;
+	}
+	if (OverpassOffline())
+	{
+		Mirror = UE_ARRAY_COUNT(OverpassMirrors);
 	}
 	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors))
 	{
@@ -937,8 +960,27 @@ void FOpenTerrainServer::RequestTerrain(double South, double West, double North,
 	}
 }
 
-void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands)
+void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands, bool bFailed)
 {
+	if (bFailed)
+	{
+		// No server answered: build without the map data for now and try again after 1, 2, 4 and
+		// then every 10 minutes. The game mode rebuilds the airport when a retry succeeds.
+		A->bOsmFailed = true;
+		++A->OsmFailures;
+		A->OsmRetryAt = FPlatformTime::Seconds() + FMath::Min(60.0 * FMath::Pow(2.0, A->OsmFailures - 1.0), 600.0);
+		A->Osm = FAirport::EOsm::NotLoaded;
+		UE_LOG(LogOpenTerrain, Warning, TEXT("%s: OpenStreetMap data didn't load (attempt %d); trying again in %.0f s"), *A->Icao, A->OsmFailures, A->OsmRetryAt - FPlatformTime::Seconds());
+		TArray<TFunction<void()>> Callers;
+		OsmWaiting.RemoveAndCopyValue(A, Callers);
+		for (TFunction<void()>& F : Callers)
+		{
+			F();
+		}
+		return;
+	}
+	A->bOsmFailed = false;
+	A->OsmFailures = 0;
 	A->Pavements = MoveTemp(Pavements);
 	A->Stands = MoveTemp(Stands);
 	// A concrete pad under each stand, 70 m wide from 5 m ahead of the nose to 85 m behind it.

@@ -852,6 +852,15 @@ void AFlightSimGameMode::UpdateAirports()
 			It.RemoveCurrent();
 		}
 	}
+	// Airports whose map data failed to load are asked for again once their retry time comes.
+	for (const auto& Pair : Airports)
+	{
+		FAirport* A = FAirportDatabase::Get().Find(Pair.Key);
+		if (A && A->bOsmFailed && A->Osm == FAirport::EOsm::NotLoaded && FPlatformTime::Seconds() >= A->OsmRetryAt)
+		{
+			Terrain->RequestOsm(*A, [] {});
+		}
+	}
 	// Airports built before OpenStreetMap answered get their taxiways now.
 	for (const auto& Pair : Airports)
 	{

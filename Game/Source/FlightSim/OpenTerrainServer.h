@@ -104,7 +104,7 @@ private:
 	void GetOsm(const FString& File, const FString& Query, const FString& Label, int32 Priority, TFunction<void(FString&&)> Done);
 	void NextOsm();
 	void FetchOsm(const FString& File, const FString& Query, const FString& Label, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done);
-	void FinishOsm(FAirport* Airport, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands);
+	void FinishOsm(FAirport* Airport, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands, bool bFailed = false);
 	FString OsmCachePath(const FAirport& Airport, int32 Part) const;
 	TMap<FAirport*, TArray<TFunction<void()>>> OsmWaiting;
 	TArray<TPair<int32, TFunction<void()>>> OsmQueue;   // Overpass queries waiting their turn, with their priority

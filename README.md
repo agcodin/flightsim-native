@@ -504,7 +504,11 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   through the Overpass API, one query at a time. The game tries two public servers and two
   fallbacks, goes round them again up to three times when they are busy (502 and 504 are common),
   and caches each answer in `Game/Saved/OsmCache/<ICAO>.json`. A big airport is 0.4 to 0.6 MB and
-  can take 10 to 45 s the first time. Taxiways become asphalt bands at their OSM width (else 23, 15
+  can take 10 to 45 s the first time. When no server answers at all, the airport is built without
+  them and a note along the bottom of the screen says so. The game asks again after 1, 2 and 4
+  minutes and then every 10, and rebuilds the airport once an answer comes. `-OverpassOfflineFor=S`
+  acts as if the servers and the cache are gone for the first S seconds, which is how this was
+  tested. At SFO the retry came 60 s in and brought back all 115 stands. Taxiways become asphalt bands at their OSM width (else 23, 15
   or 10.5 m by the longest runway) with yellow centrelines and hold-short lines 76 m (60 m on narrow
   runways) from any runway they cross. Each hold-short line has a red stop bar of in-pavement lights
   just before it and a pair of raised amber runway guard lights either side of the taxiway, which

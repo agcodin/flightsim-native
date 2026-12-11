@@ -23,7 +23,7 @@ need a look at the code first, because the feature may already partly exist.
    taxiways, buildings and stands, and move the slow parts off the game thread.
 8. **Limit memory at long sessions.** Fly for an hour across several airports and check that
    airports left behind are freed and memory doesn't keep climbing.
-9. **Handle Overpass failures cleanly.** Show the player a short note when an airport's map data
+9. *(done)* **Handle Overpass failures cleanly.** Show the player a short note when an airport's map data
    couldn't load, and retry in the background, so they don't just see a bare runway.
 10. **Test on a slower Mac.** Find the settings that keep 60 fps on a base M-series laptop, and add
     a low preset that turns off the fence, vehicles and far floodlights.

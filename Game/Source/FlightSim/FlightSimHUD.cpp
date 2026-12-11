@@ -129,6 +129,19 @@ void AFlightSimHUD::DrawHUD()
 	{
 		Text(TEXT("H shows the keys, and the buttons on the left open the panels"), FLinearColor(1, 1, 1, 0.8f), 96 * S, 24 * S, GEngine->GetSmallFont());
 	}
+	// A note while the nearest airport's map data has failed to load and is waiting for a retry.
+	{
+		const FAircraftState& Ac = Plane->FDM->AircraftState;
+		for (const FAirport* A : FAirportDatabase::Get().Near(Ac.Latitude, Ac.Longitude, 8000.0))
+		{
+			if (A->bOsmFailed && A->Osm != FAirport::EOsm::Loaded)
+			{
+				Text(FString::Printf(TEXT("The map servers didn't answer for %s, so its taxiways and buildings are missing. Trying again in the background."), *A->Icao),
+					FLinearColor(1.0f, 0.75f, 0.2f), Canvas->ClipX / 2, Canvas->ClipY - 66 * S, GEngine->GetSmallFont(), true);
+				break;
+			}
+		}
+	}
 	// The landing rate for 15 s after each touchdown, green when gentle, amber when firm, red when hard.
 	const AAircraftPawn::FLanding& Landing = Plane->GetLastLanding();
 	if (Landing.Time >= 0 && GetWorld()->GetTimeSeconds() - Landing.Time < 15.0)

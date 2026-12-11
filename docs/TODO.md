@@ -140,7 +140,7 @@ need a look at the code first, because the feature may already partly exist.
 63. **Several cloud layers.** Allow two or three layers at once, as a real METAR can report.
 64. **Wind that changes with height.** Stronger wind aloft turning with altitude, so the approach
     has to correct as it comes down.
-65. **Time of day from the clock.** Start at the real local time at the airport by default, with
+65. *(done)* **Time of day from the clock.** Start at the real local time at the airport by default, with
     `-Time=` still overriding it.
 66. **Seasons.** Change tree and grass colour by the month and the latitude.
 67. **Water with waves.** Add moving waves and sun glare on the water around SFO and other coastal

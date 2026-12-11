@@ -673,11 +673,33 @@ bool AFlightSimGameMode::PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D
 
 void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 {
+	// -Time=H is local solar time in hours; -Time=now is the real time at the airport today.
 	double Hour = -1;
-	FParse::Value(FCommandLine::Get(), TEXT("Time="), Hour);
+	FString TimeText;
+	FDateTime Today;
+	bool bNow = false;
+	if (FParse::Value(FCommandLine::Get(), TEXT("Time="), TimeText))
+	{
+		bNow = TimeText.Equals(TEXT("now"), ESearchCase::IgnoreCase);
+		if (bNow)
+		{
+			Today = FDateTime::UtcNow() + FTimespan::FromHours(Lon / 15.0);
+			Hour = Today.GetHour() + Today.GetMinute() / 60.0;
+		}
+		else if (TimeText.IsNumeric())
+		{
+			Hour = FCString::Atod(*TimeText);
+		}
+	}
 	double SunElevation = 45;
 	for (TActorIterator<ACesiumSunSky> It(GetWorld()); It; ++It)
 	{
+		if (bNow)
+		{
+			It->Day = Today.GetDay();
+			It->Month = Today.GetMonth();
+			It->Year = Today.GetYear();
+		}
 		if (Hour >= 0)
 		{
 			// Local solar time: a time zone of one hour per 15 degrees and no daylight saving.
@@ -708,6 +730,10 @@ void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 	LightBrightness = FMath::Lerp(400.0, 2.5, Night);
 	ExposureMin = FMath::Lerp(12.0, -1.0, Night);
 	ExposureMax = FMath::Lerp(15.0, 1.0, Night);
+	if (bNow)
+	{
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Real time at the airport: %s, %.2f h local solar time"), *Today.ToString(TEXT("%Y-%m-%d")), Hour);
+	}
 	UE_LOG(LogFlightSimWorld, Log, TEXT("Sun %.1f degrees up; lights at %.0f, exposure EV %.1f to %.1f"), SunElevation, LightBrightness, ExposureMin, ExposureMax);
 }
 

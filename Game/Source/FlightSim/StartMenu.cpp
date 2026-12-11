@@ -68,7 +68,7 @@ FString FFlightSetup::ToArgs() const
 			A += FString::Printf(TEXT(" -%s=%s"), Flag, *T);
 		}
 	};
-	Add(TEXT("Time"), Time);
+	Add(TEXT("Time"), Time.TrimStartAndEnd().IsEmpty() ? FString(TEXT("now")) : Time);   // blank: the real time there
 	Add(TEXT("Wind"), Wind);
 	Add(TEXT("Gust"), Gust);
 	Add(TEXT("Clouds"), Clouds.ToUpper());
@@ -106,10 +106,11 @@ FString FFlightSetup::Problem() const
 	{
 		return TEXT("Start between 1 and 20 nm out on final.");
 	}
-	const double Hour = FCString::Atod(*Time);
-	if (!Time.TrimStartAndEnd().IsEmpty() && (Hour < 0.0 || Hour >= 24.0))
+	const FString TimeText = Time.TrimStartAndEnd();
+	const double Hour = FCString::Atod(*TimeText);
+	if (!TimeText.IsEmpty() && !TimeText.Equals(TEXT("now"), ESearchCase::IgnoreCase) && (!TimeText.IsNumeric() || Hour < 0.0 || Hour >= 24.0))
 	{
-		return TEXT("The time is in hours from 0 to 23.9, local solar time.");
+		return TEXT("The time is in hours from 0 to 23.9, local solar time, or now.");
 	}
 	return FString();
 }
@@ -265,7 +266,7 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 				SNew(SHorizontalBox)
 				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
 				[
-					Field(LOCTEXT("Time", "Time (hours)"), Setup.Time, LOCTEXT("TimeHint", "13"), 90.0f)
+					Field(LOCTEXT("Time", "Time (hours)"), Setup.Time, LOCTEXT("TimeHint", "now"), 90.0f)
 				]
 				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
 				[

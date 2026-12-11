@@ -411,6 +411,9 @@ dark at night.
 | --- | --- |
 | ![](docs/screens/ksfo_28L_fog_sct.png) | ![](docs/screens/ksfo_28L_ovc005.png) |
 
+`-Time=H` sets the local solar time in hours, and `-Time=now` uses the real time and date at the
+departure airport, with its sun. The start menu uses now when the time box is left blank.
+
 `-LiveWeather` (or the Live weather box on the start menu) fetches the departure airport's latest
 METAR from aviationweather.gov and fills in the wind, gusts, cloud, visibility, altimeter and
 temperature the command line or the menu leaves empty, so anything typed still wins. Reports are

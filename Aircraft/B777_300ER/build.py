@@ -682,8 +682,11 @@ def paint_textures():
     for _, dx, dw, dh, sill in P['cargo_doors']:
         m = outline(dx - dw / 2, dx + dw / 2, sill, sill + dh) & (side > 0)
         col[m] = col[m] * 0.5
-    # Flight-deck windows in side view (x, z): windscreen on the nose curve (x 1.15-1.9), then two
-    # side windows at x 1.9-2.5 and 2.5-3.05 with sills at z 6.15 and tops at 6.75.
+    # Flight-deck windows. The two front panes face forward, so they are drawn as seen from ahead
+    # (y, z): each from a 0.14 m centre post out to an outer edge that leans in towards the top,
+    # sill at z 6.12, top at 6.74. Painted from a side view they came out as thin slanted slivers.
+    # The side windows face sideways and stay in side view (x, z); the first one starts 0.10 m
+    # (measured across, in y) past the front pane's outer edge, which leaves the post between them.
     def quad(pts):
         """Pixels inside a convex polygon in (x, z)."""
         inside = np.ones_like(X, bool)
@@ -692,13 +695,12 @@ def paint_textures():
             (x0, z0), (x1, z1) = pts[i], pts[(i + 1) % n]
             inside &= ((x1 - x0) * (Z - z0) - (z1 - z0) * (X - x0)) >= 0
         return inside
-    panes = [
-        [(1.18, 6.08), (1.86, 6.12), (1.86, 6.84), (1.5, 6.64)],     # windscreen
-        [(1.95, 6.13), (2.46, 6.15), (2.46, 6.76), (1.95, 6.86)],    # first side window
-        [(2.55, 6.15), (3.05, 6.17), (2.98, 6.66), (2.55, 6.75)],    # second side window
-    ]
-    for pts in panes:
-        m = quad(pts) & (np.abs(Y) > 0.06)
+    AY = np.abs(Y)
+    edge = 0.98 - 0.30 * np.clip((Z - 6.12) / 0.62, 0, 1)      # front pane's outer edge, |y|
+    front = (X < 2.3) & (AY > 0.07) & (AY < edge) & (Z > 6.12) & (Z < 6.74 - 0.03 * AY)
+    side1 = quad([(1.0, 6.13), (2.46, 6.15), (2.46, 6.76), (1.0, 6.80)]) & (AY > edge + 0.10)
+    side2 = quad([(2.55, 6.15), (3.05, 6.17), (2.98, 6.66), (2.55, 6.75)])
+    for m in (front, side1, side2):
         col[m] = (0.04, 0.05, 0.07); orm[m, 1] = 0.05; orm[m, 2] = 0.75
     # Nose radome a touch greyer.
     rad = X < 1.6

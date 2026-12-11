@@ -193,6 +193,8 @@ private:
 		FVector2D Board = FVector2D::ZeroVector;   // the docking guidance board, if BoardZ > 0
 		double BoardZ = 0;
 		FString Ref;
+		/** Its gate stands clear of every building: a stand left on the map after its terminal was torn down. */
+		bool bOrphan = false;
 	};
 	/** The board's display, moved to whichever stand the player is pulling into. */
 	TObjectPtr<class UTextRenderComponent> DockText;

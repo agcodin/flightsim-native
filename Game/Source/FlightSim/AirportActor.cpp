@@ -1199,7 +1199,28 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		Info.Pitch = St.PitchM;
 		Info.Ref = St.Ref;
 		Info.Frame = FrameAt(Info.Nose);
-		if (!St.bHasGate || St.Code == 'A')
+		{
+			// The map keeps some stands whose terminal is gone (JFK's Terminal 7 among them), which
+			// would leave lead-in lines and stop bars on an empty apron. A gate is in a terminal
+			// wall, so a stand whose gate is 35 m from every building is skipped, unless the player
+			// starts there.
+			FString StartGate;
+			FParse::Value(FCommandLine::Get(), TEXT("Gate="), StartGate);
+			const FVector2D G = St.bHasGate ? Geo::ToLocal(Airport.Lat, Airport.Lon, St.GateLat, St.GateLon) : Info.Nose;
+			auto Near = [&](const TArray<FVector2D>& Poly)
+			{
+				for (int32 I = 0, J = Poly.Num() - 1; I < Poly.Num(); J = I++)
+				{
+					if (FMath::PointDistToSegment(FVector(G, 0), FVector(Poly[J], 0), FVector(Poly[I], 0)) < 35.0)
+					{
+						return true;
+					}
+				}
+				return false;
+			};
+			Info.bOrphan = !BuildingOutlines.IsEmpty() && !St.Ref.Equals(StartGate, ESearchCase::IgnoreCase) && !BuildingOutlines.ContainsByPredicate(Near);
+		}
+		if (!St.bHasGate || St.Code == 'A' || Info.bOrphan)
 		{
 			continue;
 		}
@@ -1348,6 +1369,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	{
 		const FStandInfo& S = StandInfo[K];
 		const FStand& St = Airport.Stands[K];
+		if (S.bOrphan)
+		{
+			continue;
+		}
 		const FVector2D F = S.Fwd, R(F.Y, -F.X);
 		auto P = [&](double X, double Y) { return S.Nose - F * X + R * Y; };
 		const double CL = FStand::CodeLengthM(S.Code), CS = FStand::CodeSpanM(S.Code);
@@ -1449,7 +1474,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		for (int32 K = 0; K < StandInfo.Num() && Floods.Num() < 80; K += 2)
 		{
 			const FStandInfo& S = StandInfo[K];
-			if (!Airport.Stands[K].bHasGate || S.Code == 'A')
+			if (!Airport.Stands[K].bHasGate || S.Code == 'A' || S.bOrphan)
 			{
 				continue;
 			}
@@ -1521,6 +1546,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	{
 		const FStand& St = Airport.Stands[K];
 		const FStandInfo& S = StandInfo[K];
+		if (S.bOrphan)
+		{
+			continue;
+		}
 		const uint32 Hash = GetTypeHash(St.Ref);
 		if (!IsStandTaken(Airport, St))
 		{

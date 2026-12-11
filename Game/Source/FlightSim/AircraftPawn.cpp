@@ -1317,6 +1317,25 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 		{
 			Elevator = FMath::Clamp(Elevator - PitchInput * 0.5 * DeltaSeconds, -1.0, 1.0);
 			Aileron = FMath::Clamp(Aileron + RollInput * 0.75 * DeltaSeconds, -1.0, 1.0);
+			// Let go of A or D and the ailerons ease back to centre over 0.3 s, slowing into it.
+			if (RollInput != 0.0f)
+			{
+				RollReleaseT = -1.0;
+			}
+			else if (!bJRoll && !bStickRoll)
+			{
+				if (RollReleaseT < 0.0 && Aileron != 0.0)
+				{
+					RollReleaseT = 0.0;
+					RollReleaseFrom = Aileron;
+				}
+				if (RollReleaseT >= 0.0)
+				{
+					RollReleaseT = FMath::Min(RollReleaseT + DeltaSeconds / 0.3, 1.0);
+					Aileron = RollReleaseFrom * (1.0 - FMath::SmoothStep(0.0, 1.0, RollReleaseT));
+					RollReleaseT = RollReleaseT >= 1.0 ? -1.0 : RollReleaseT;
+				}
+			}
 			// The rudder and nosewheel are pedals: they centre themselves when the key is let go.
 			Rudder = FMath::FInterpConstantTo(Rudder, YawInput, DeltaSeconds, 1.5);
 			if (bStickPitch) { Elevator = -FFlightJoystick::Shape(StickPitch, PB.Deadzone, PB.Curve); }

@@ -320,6 +320,8 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> WindowMaterial;
 	double LightBrightness = 400, LightClock = 0;
 	bool bLandingLights = false;
+	/** The keyboard roll's return to centre: how far along (0 to 1, -1 when a key is held) and where it began. */
+	double RollReleaseT = -1.0, RollReleaseFrom = 0.0;
 	FAircraftSystems Systems;
 	/** The flight deck's switches work the systems (the 777's do). */
 	bool bSystems = false;

@@ -712,12 +712,19 @@ void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 		{
 			// The light shines along its forward vector; the world's up is +Z at the origin.
 			SunElevation = FMath::RadiansToDegrees(FMath::Asin(-It->DirectionalLight->GetForwardVector().Z));
-			// A sun below the horizon still lights every face turned down towards it (buildings,
-			// jet bridges, the aircraft's belly), and the night exposure turns that into a white
-			// glare, so fade it out as it sets.
-			const double SunUp = FMath::SmoothStep(-4.0, 0.0, SunElevation);
-			It->DirectionalLight->SetIntensity(It->DirectionalLight->Intensity * float(SunUp));
-			if (SunUp <= 0.0)
+			// The sun lights the sky as well as the ground, so after it sets the light stays on (fading
+			// out by 4 degrees below) to keep the dusk sky. But it still lights every face turned
+			// towards it (buildings, jet bridges, the aircraft), and as the exposure opens up for dusk
+			// that turns into a white glare. So its light on surfaces dims with the exposure (each EV
+			// the exposure drops halves it, as the low sun's long path through the air would) and is
+			// gone 1 degree below the horizon.
+			const double SkyUp = FMath::SmoothStep(-4.0, 0.0, SunElevation);
+			const double DuskNight = 1.0 - FMath::SmoothStep(-6.0, 4.0, SunElevation);
+			const float OnSurfaces = float(FMath::Pow(2.0, -13.0 * DuskNight) * FMath::SmoothStep(-1.0, 0.5, SunElevation));
+			It->DirectionalLight->SetIntensity(It->DirectionalLight->Intensity * float(SkyUp));
+			It->DirectionalLight->SetDiffuseScale(OnSurfaces);
+			It->DirectionalLight->SetSpecularScale(OnSurfaces);
+			if (SkyUp <= 0.0)
 			{
 				It->DirectionalLight->SetVisibility(false);
 			}

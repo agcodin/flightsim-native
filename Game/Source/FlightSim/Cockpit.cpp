@@ -333,7 +333,7 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	}
 	if (Structure)
 	{
-		Structure->SetScalarParameterValue(TEXT("Glow"), float(0.12 * Night));   // the dim flood lights
+		Structure->SetScalarParameterValue(TEXT("Glow"), float(0.04 * Night));   // the dim flood lights
 	}
 	for (UMaterialInstanceDynamic* M : ScreenMaterials)
 	{

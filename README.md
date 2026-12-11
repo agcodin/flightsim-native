@@ -741,6 +741,13 @@ the menu and presses Fly by itself, which is how it was tested.
 
 ## Cockpit
 
+At night the flight decks stay dark apart from the screens, the panel legends and a dim flood
+light. The fire, master warning and caution lenses are unlit until the HUD has a real warning to
+show. From inside, the aircraft's own beacons and strobes light the outside at a tenth, because at
+full strength the Cessna's beacon flooded its cabin red.
+
+![The 737 flight deck at night on 28L](docs/screens/b737_cockpit_night.png)
+
 V switches to the cockpit, a flight deck built in code (`Cockpit.*`) round the nose camera from the
 same fuselage table the exterior model uses. The shell is inset from the skin, and the windshield and
 side windows are cut from it by direction from each pilot's eye, with the edges found by bisection so

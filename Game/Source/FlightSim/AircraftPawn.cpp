@@ -837,10 +837,13 @@ void AAircraftPawn::UpdateLights(float DeltaSeconds)
 	ExtLights[BeaconTop]->SetVisibility(bTopNow);
 	ExtLights[BeaconBottom]->SetVisibility(bBottomNow);
 	const double Night = FMath::Clamp((400.0 - LightBrightness) / (400.0 - 2.5), 0.0, 1.0);
-	FlashLights[0]->SetIntensity(bStrobeNow ? 800.0f * Night : 0.0f);
-	FlashLights[1]->SetIntensity(bStrobeNow ? 800.0f * Night : 0.0f);
-	FlashLights[2]->SetIntensity(bTopNow ? 60.0f * Night : 0.0f);
-	FlashLights[3]->SetIntensity(bBottomNow ? 60.0f * Night : 0.0f);
+	// From the flight deck they would flood the cabin (the Cessna's beacon is just behind it), so
+	// there they light the outside at a tenth.
+	const float Inside = IsCockpitView() ? 0.1f : 1.0f;
+	FlashLights[0]->SetIntensity(bStrobeNow ? 800.0f * Night * Inside : 0.0f);
+	FlashLights[1]->SetIntensity(bStrobeNow ? 800.0f * Night * Inside : 0.0f);
+	FlashLights[2]->SetIntensity(bTopNow ? 60.0f * Night * Inside : 0.0f);
+	FlashLights[3]->SetIntensity(bBottomNow ? 60.0f * Night * Inside : 0.0f);
 	for (USpotLightComponent* L : LandingLights)
 	{
 		L->SetIntensity(bLandingLights ? 300000.0f : 0.0f);

@@ -9,7 +9,7 @@ need a look at the code first, because the feature may already partly exist.
 1. **Test the new airport work at other airports.** Stands, runway extras, ILS holds and the fence
    were only checked at SFO. Fly a small field (KHAF), an odd layout (KJFK) and a foreign airport
    (EGLL), with screenshots and a log check at each one.
-2. **Check all four cockpits at night.** Run `-Time=21` in every flight deck and make sure the
+2. *(done)* **Check all four cockpits at night.** Run `-Time=21` in every flight deck and make sure the
    lettering is readable without glowing too much, and that the screens don't drown it.
 3. **Measure what the new scenery costs.** Run `-benchmark` at SFO with and without the fence,
    vehicles and turnarounds, and merge meshes or add distance cut-offs if something is slow.

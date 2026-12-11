@@ -115,10 +115,11 @@ void Efis(const FCockpitKit& K, const FFace& G, double U, double W, double H, co
 /** Master warning and caution lights, one above the other. */
 void Warnings(const FCockpitKit& K, const FFace& G, double U, double S)
 {
-	K.Light(G, U, S * 0.6, S, S * 0.9, 0.004, Red);
-	K.Light(G, U, -S * 0.6, S, S * 0.9, 0.004, Amber);
-	K.Label(G, U, S * 0.6, TEXT("WARN"), S * 0.22, 0.0045, FColor(20, 20, 20));
-	K.Label(G, U, -S * 0.6, TEXT("CAUT"), S * 0.22, 0.0045, FColor(20, 20, 20));
+	// Unlit lenses: they only light up for a real warning, which the HUD shows for now.
+	K.Light(G, U, S * 0.6, S, S * 0.9, 0.004, Red * 0.05f);
+	K.Light(G, U, -S * 0.6, S, S * 0.9, 0.004, Amber * 0.05f);
+	K.Label(G, U, S * 0.6, TEXT("WARN"), S * 0.22, 0.0045, FColor(150, 40, 30));
+	K.Label(G, U, -S * 0.6, TEXT("CAUT"), S * 0.22, 0.0045, FColor(160, 110, 30));
 }
 
 /** A lever on the pedestal: a stem from Pivot up Height with a knob, as part P. */
@@ -330,13 +331,13 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 		const double WarnU = FMath::Min(b777 ? 0.52 : 0.46, Gw - 0.05);
 		Efis(K, Gc, S * FMath::Min(b777 ? 0.36 : 0.30, WarnU - 0.11), b777 ? 0.15 : 0.115, b777 ? 0.085 : 0.062, Grey);
 		// Fire warning and master caution side by side, the six-pack annunciator under them on the 737.
-		K.Light(Gc, S * WarnU - 0.022, 0.018, 0.035, 0.03, 0.004, Red);
-		K.Light(Gc, S * WarnU + 0.022, 0.018, 0.035, 0.03, 0.004, Amber);
-		K.Label(Gc, S * WarnU - 0.022, 0.018, TEXT("FIRE"), 0.007, 0.0045, FColor(20, 20, 20));
-		K.Label(Gc, S * WarnU + 0.022, 0.018, TEXT("CAUTION"), 0.0045, 0.0045, FColor(20, 20, 20));
+		K.Light(Gc, S * WarnU - 0.022, 0.018, 0.035, 0.03, 0.004, Red * 0.05f);   // unlit lenses
+		K.Light(Gc, S * WarnU + 0.022, 0.018, 0.035, 0.03, 0.004, Amber * 0.05f);
+		K.Label(Gc, S * WarnU - 0.022, 0.018, TEXT("FIRE"), 0.007, 0.0045, FColor(150, 40, 30));
+		K.Label(Gc, S * WarnU + 0.022, 0.018, TEXT("CAUTION"), 0.0045, 0.0045, FColor(160, 110, 30));
 		if (!b777)
 		{
-			K.Light(Gc, S * WarnU, -0.02, 0.08, 0.03, 0.004, Amber * 0.25f);
+			K.Light(Gc, S * WarnU, -0.02, 0.08, 0.03, 0.004, Amber * 0.03f);
 		}
 	}
 

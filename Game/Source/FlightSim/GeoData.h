@@ -92,6 +92,8 @@ struct FAirport
 	TArray<FStand> Stands;
 	/** The aerodrome's mapped outline, as lon/lat rings, for the perimeter fence. */
 	TArray<TArray<FVector2D>> Boundary;
+	/** Helipad centres, longitude and latitude. */
+	TArray<FVector2D> Helipads;
 	/** The stand with this ref (case ignored), or null. */
 	const FStand* FindStand(const FString& Ref) const;
 	/**
@@ -119,6 +121,8 @@ struct FAirport
 	static TArray<FStand> ParseStands(const FString& Json);
 	/** The aerodrome outlines (aeroway=aerodrome ways and the outer ways of relations) as lon/lat rings. Any thread. */
 	static TArray<TArray<FVector2D>> ParseBoundary(const FString& Json);
+	/** The helipads in the same answer: nodes, or the middle of a mapped outline. */
+	static TArray<FVector2D> ParseHelipads(const FString& Json);
 };
 
 /**

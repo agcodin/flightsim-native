@@ -352,7 +352,9 @@ TArray<TArray<FVector2D>> FAirport::ParseBoundary(const FString& Json)
 	for (const TSharedPtr<FJsonValue>& V : *Elements)
 	{
 		const TSharedPtr<FJsonObject> E = V->AsObject();
-		if (!E)
+		const TSharedPtr<FJsonObject>* Tags;
+		FString Aeroway;
+		if (!E || (E->TryGetObjectField(TEXT("tags"), Tags) && (*Tags)->TryGetStringField(TEXT("aeroway"), Aeroway) && Aeroway == TEXT("helipad")))
 		{
 			continue;
 		}
@@ -372,6 +374,50 @@ TArray<TArray<FVector2D>> FAirport::ParseBoundary(const FString& Json)
 				{
 					Ring(*Geometry);
 				}
+			}
+		}
+	}
+	return Out;
+}
+
+TArray<FVector2D> FAirport::ParseHelipads(const FString& Json)
+{
+	TArray<FVector2D> Out;
+	TSharedPtr<FJsonObject> Root;
+	const TArray<TSharedPtr<FJsonValue>>* Elements;
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root || !Root->TryGetArrayField(TEXT("elements"), Elements))
+	{
+		return Out;
+	}
+	for (const TSharedPtr<FJsonValue>& V : *Elements)
+	{
+		const TSharedPtr<FJsonObject> E = V->AsObject();
+		const TSharedPtr<FJsonObject>* Tags;
+		FString Aeroway;
+		if (!E || !E->TryGetObjectField(TEXT("tags"), Tags) || !(*Tags)->TryGetStringField(TEXT("aeroway"), Aeroway) || Aeroway != TEXT("helipad"))
+		{
+			continue;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Geometry;
+		if (E->HasField(TEXT("lat")))
+		{
+			Out.Add(FVector2D(E->GetNumberField(TEXT("lon")), E->GetNumberField(TEXT("lat"))));
+		}
+		else if (E->TryGetArrayField(TEXT("geometry"), Geometry) && Geometry->Num())
+		{
+			FVector2D Sum = FVector2D::ZeroVector;
+			int32 N = 0;
+			for (const TSharedPtr<FJsonValue>& G : *Geometry)
+			{
+				if (const TSharedPtr<FJsonObject> O = G->AsObject(); O && O->HasField(TEXT("lat")))
+				{
+					Sum += FVector2D(O->GetNumberField(TEXT("lon")), O->GetNumberField(TEXT("lat")));
+					++N;
+				}
+			}
+			if (N)
+			{
+				Out.Add(Sum / N);
 			}
 		}
 	}

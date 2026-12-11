@@ -720,7 +720,7 @@ FString FOpenTerrainServer::OsmCachePath(const FAirport& A, int32 Part) const
 {
 	// Part 0, pavements and buildings (v2 added buildings to the query); part 1, stands and gates;
 	// part 2, the aerodrome's outline.
-	return FPaths::ProjectSavedDir() / TEXT("OsmCache") / (A.Icao + (Part == 0 ? TEXT(".v2.json") : Part == 1 ? TEXT(".stands.json") : TEXT(".boundary.json")));
+	return FPaths::ProjectSavedDir() / TEXT("OsmCache") / (A.Icao + (Part == 0 ? TEXT(".v2.json") : Part == 1 ? TEXT(".stands.json") : TEXT(".boundary2.json")));
 }
 
 void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
@@ -757,11 +757,13 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 						TArray<FPavement> P = FAirport::ParseOverpass(Main, Width);
 						TArray<FStand> St = FAirport::ParseStands(StandsJson);
 						TArray<TArray<FVector2D>> Bd = FAirport::ParseBoundary(BoundaryJson);
-						AsyncTask(ENamedThreads::GameThread, [Weak, Ap, P = MoveTemp(P), St = MoveTemp(St), Bd = MoveTemp(Bd)]() mutable
+						TArray<FVector2D> Heli = FAirport::ParseHelipads(BoundaryJson);
+						AsyncTask(ENamedThreads::GameThread, [Weak, Ap, P = MoveTemp(P), St = MoveTemp(St), Bd = MoveTemp(Bd), Heli = MoveTemp(Heli)]() mutable
 						{
 							if (const TSharedPtr<FOpenTerrainServer> Self3 = Weak.Pin())
 							{
 								Ap->Boundary = MoveTemp(Bd);
+								Ap->Helipads = MoveTemp(Heli);
 								Self3->FinishOsm(Ap, MoveTemp(P), MoveTemp(St));
 							}
 						});
@@ -780,9 +782,10 @@ void FOpenTerrainServer::GetOsmPart(FAirport* A, int32 Part, TFunction<void(FStr
 		A->Bounds.Min.Y - MLat, A->Bounds.Min.X - MLon, A->Bounds.Max.Y + MLat, A->Bounds.Max.X + MLon);
 	// Part 0: pavements in the box, and the buildings inside any aerodrome outline in it.
 	// Part 1: stands (points or lead-in lines) and the gates on the terminals.
-	// Part 2: the aerodrome outline itself, for the perimeter fence.
+	// Part 2: the aerodrome outline itself, for the perimeter fence, and the helipads.
 	const FString Query = Part == 2
-		? FString::Printf(TEXT("[out:json][timeout:60];(way[\"aeroway\"=\"aerodrome\"](%s);relation[\"aeroway\"=\"aerodrome\"](%s););out geom;"), *Box, *Box)
+		? FString::Printf(TEXT("[out:json][timeout:60];(way[\"aeroway\"=\"aerodrome\"](%s);relation[\"aeroway\"=\"aerodrome\"](%s);"
+			"node[\"aeroway\"=\"helipad\"](%s);way[\"aeroway\"=\"helipad\"](%s););out geom;"), *Box, *Box, *Box, *Box)
 		: Part == 0
 		? FString::Printf(TEXT("[out:json][timeout:80];"
 			"(way[\"aeroway\"~\"^(taxiway|taxilane|apron)$\"](%s);relation[\"aeroway\"=\"apron\"](%s);)->.paved;"

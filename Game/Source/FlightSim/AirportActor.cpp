@@ -797,6 +797,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	TArray<TArray<FVector2D>> ApronOutlines;
 	struct FFireStation { TArray<FVector2D> Outline; double HeightM; };
 	TArray<FFireStation> FireStations;
+	TArray<TArray<FVector2D>> BuildingOutlines;
 	for (const FPavement& Pv : Airport.Pavements)
 	{
 		TArray<FVector2D> P;
@@ -806,6 +807,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 		if (Pv.Kind == FPavement::EKind::Building)
 		{
+			BuildingOutlines.Add(P);
 			if (Pv.Use == FPavement::EUse::FireStation && P.Num() >= 3)
 			{
 				FireStations.Add({ P, FMath::Max(Pv.HeightM, 6.0) });
@@ -1644,6 +1646,47 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				}
 			}
 		}
+	}
+
+	// Helipads: a 22 m concrete disc with a white ring and a white H facing north, and green lights
+	// round the edge. Pads inside a building's outline are on its roof, so they are left out.
+	int32 NumHelipads = 0;
+	for (const FVector2D& LL : Airport.Helipads)
+	{
+		const FVector2D C = Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X);
+		const bool bOnRoof = BuildingOutlines.ContainsByPredicate([&](const TArray<FVector2D>& Poly)
+		{
+			bool bIn = false;
+			for (int32 I = 0, J = Poly.Num() - 1; I < Poly.Num(); J = I++)
+			{
+				if ((Poly[I].Y > C.Y) != (Poly[J].Y > C.Y) && C.X < (Poly[J].X - Poly[I].X) * (C.Y - Poly[I].Y) / (Poly[J].Y - Poly[I].Y) + Poly[I].X)
+				{
+					bIn = !bIn;
+				}
+			}
+			return bIn;
+		});
+		if (bOnRoof)
+		{
+			continue;
+		}
+		Surface.Disc(C, 11.0, -0.07, ApronConcrete);
+		for (int32 K = 0; K < 36; ++K)
+		{
+			const double A0 = K * UE_DOUBLE_TWO_PI / 36, A1 = (K + 1) * UE_DOUBLE_TWO_PI / 36;
+			Lines.Band(C + FVector2D(FMath::Cos(A0), FMath::Sin(A0)) * 9.0, C + FVector2D(FMath::Cos(A1), FMath::Sin(A1)) * 9.0, 0.25, -0.04, RoadWhite);
+		}
+		PaintText(TEXT("H"), C, FVector2D(0, 1), 6.0, 0.9, RoadWhite);
+		for (int32 K = 0; K < 8; ++K)
+		{
+			const double A = K * UE_DOUBLE_TWO_PI / 8;
+			Light(Green, World(C + FVector2D(FMath::Cos(A), FMath::Sin(A)) * 10.5, 0.25), 0.18);
+		}
+		++NumHelipads;
+	}
+	if (Airport.Helipads.Num())
+	{
+		UE_LOG(LogTemp, Log, TEXT("%s: %d helipads (%d on roofs left out)"), *Icao, NumHelipads, Airport.Helipads.Num() - NumHelipads);
 	}
 
 	// Blast fences behind runway ends that sit close to the airport's boundary, where jet blast

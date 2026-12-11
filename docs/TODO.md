@@ -64,7 +64,7 @@ need a look at the code first, because the feature may already partly exist.
     moving cars on the kerbside road.
 27. **Cargo aprons.** Park cargo 777s and 737s at cargo stands with container loaders instead of
     jet bridges.
-28. **Helipads.** Paint the H and the circle on OSM helipads, with green edge lights.
+28. *(done)* **Helipads.** Paint the H and the circle on OSM helipads, with green edge lights.
 29. **Small airport details.** Tie-down rows, fuel pumps and hangars at general aviation fields,
     with Cessnas parked on the grass or ramp.
 30. **Grass and dirt runways.** Draw unpaved runways as mown strips with edge markers, and give

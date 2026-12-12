@@ -112,5 +112,8 @@ private:
 	FString OsmCachePath(const FAirport& Airport, int32 Part) const;
 	TMap<FAirport*, TArray<TFunction<void()>>> OsmWaiting;
 	TArray<TPair<int32, TFunction<void()>>> OsmQueue;   // Overpass queries waiting their turn, with their priority
-	bool bOsmBusy = false;
+	/** Overpass queries in flight, at most MaxOsmActive, each started on a different mirror. */
+	int32 OsmActive = 0, OsmJobs = 0;
+	static constexpr int32 MaxOsmActive = 3;
+	int32 FirstMirror(const FString& Label) const;
 };

@@ -871,14 +871,23 @@ void FOpenTerrainServer::GetOsm(const FString& File, const FString& Query, const
 
 void FOpenTerrainServer::NextOsm()
 {
-	// Overpass allows a client only a couple of queries at once, so they go one at a time.
-	if (!bOsmBusy && !OsmQueue.IsEmpty())
+	// Overpass allows a client only a couple of queries at once per server, so up to three go at a
+	// time, each starting on a different mirror. One at a time, the city tiles waited minutes behind
+	// a busy server and places away from the prebuilt NYC, SF and Seattle tiles showed no buildings.
+	while (OsmActive < MaxOsmActive && !OsmQueue.IsEmpty())
 	{
-		bOsmBusy = true;
+		++OsmActive;
+		++OsmJobs;
 		TFunction<void()> Job = MoveTemp(OsmQueue[0].Value);
 		OsmQueue.RemoveAt(0);
 		Job();
 	}
+}
+
+int32 FOpenTerrainServer::FirstMirror(const FString& Label) const
+{
+	// Spread by the query's name, so one query keeps its order through the mirrors on retries.
+	return int32(GetTypeHash(Label) % uint32(UE_ARRAY_COUNT(OverpassMirrors)));
 }
 
 void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, const FString& Label, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done)
@@ -905,13 +914,14 @@ void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, con
 	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors))
 	{
 		UE_LOG(LogOpenTerrain, Warning, TEXT("No Overpass mirror answered for %s"), *Label);
-		bOsmBusy = false;
+		--OsmActive;
 		Done(FString());
 		NextOsm();
 		return;
 	}
 	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Http = FHttpModule::Get().CreateRequest();
-	Http->SetURL(FString(OverpassMirrors[Mirror]) + TEXT("?data=") + FGenericPlatformHttp::UrlEncode(Query));
+	const int32 Server = (FirstMirror(Label) + Mirror) % UE_ARRAY_COUNT(OverpassMirrors);
+	Http->SetURL(FString(OverpassMirrors[Server]) + TEXT("?data=") + FGenericPlatformHttp::UrlEncode(Query));
 	Http->SetVerb(TEXT("GET"));
 	Http->SetHeader(TEXT("User-Agent"), TEXT("FlightSim/0.1 (desktop flight simulator)"));
 	// Busy Overpass servers take 40 s or more for a big airport, past the default 30 s idle limit.
@@ -944,7 +954,7 @@ void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, con
 		{
 			FFileHelper::SaveStringToFile(Json, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 		});
-		Self->bOsmBusy = false;
+		--Self->OsmActive;
 		Done(MoveTemp(Json));
 		Self->NextOsm();
 	});

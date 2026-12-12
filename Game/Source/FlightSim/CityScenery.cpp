@@ -1,4 +1,5 @@
 #include "CityScenery.h"
+#include "VectorTiles.h"
 
 #include "CesiumGeoreference.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -284,7 +285,43 @@ void ACityScenery::Load(int32 LatI, int32 LonI)
 	};
 	if (!Prebuilt.Contains(K))
 	{
-		T->RequestCityTile(LatI, LonI, false, [FromOverpass](FString&& Json) { FromOverpass(MoveTemp(Json), true); });
+		// OpenFreeMap's vector tiles first: a CDN that answers in a second, where Overpass often
+		// timed out and left the city empty. Overpass only if the tiles can't be had.
+		TWeakPtr<FOpenTerrainServer> WeakT = T;
+		VectorTiles::Request(S, W, S + TileDeg, W + TileDeg, [Weak, K, S, W, TileDeg, WeakT, LatI, LonI, FromOverpass](TSharedRef<FVectorCity> V)
+		{
+			ACityScenery* Self = Weak.Get();
+			if (!Self || !Self->Tiles.Contains(K))
+			{
+				if (Self)
+				{
+					--Self->Pending;
+				}
+				return;
+			}
+			if (!V->bOk)
+			{
+				if (const TSharedPtr<FOpenTerrainServer> T2 = WeakT.Pin())
+				{
+					T2->RequestCityTile(LatI, LonI, false, [FromOverpass](FString&& Json) { FromOverpass(MoveTemp(Json), true); });
+				}
+				return;
+			}
+			--Self->Pending;
+			TSharedRef<FCityParsed> P = MakeShared<FCityParsed>();
+			for (FPavement& B : V->Buildings)
+			{
+				// Outlines crossing a tile edge come in both tiles; the one holding the first corner keeps it.
+				const FVector2D& C = B.LonLat[0];
+				if (C.Y >= S && C.Y < S + TileDeg && C.X >= W && C.X < W + TileDeg)
+				{
+					P->Buildings.Add(MoveTemp(B));
+				}
+			}
+			P->Woods = MoveTemp(V->Woods);
+			P->Parks = MoveTemp(V->Parks);
+			Self->Place(K, P);
+		});
 		return;
 	}
 	// The Overture tile at once, then OpenStreetMap's woods, parks and trees when Overpass answers.

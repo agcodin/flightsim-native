@@ -509,27 +509,47 @@ void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
 	Column(3, AP.bOn ? TEXT("AP") : FString(), FString(), AP.bOn && AP.bApproach ? Plane->GetApproachRunway().Name : FString());
 }
 
+// The sound slider's volume, kept by DrawAtc each frame for the static callouts.
+static float GSpeechVolume = 1.0f;
+
 void AFlightSimHUD::Say(const FString& Words, const TCHAR* Voice)
 {
-	FProcHandle Proc = Speak(Words, Voice ? FString(Voice) : FString());
+	FProcHandle Proc = Speak(Words, Voice ? FString(Voice) : FString(), GSpeechVolume);
 	if (Proc.IsValid())
 	{
 		FPlatformProcess::CloseProc(Proc);
 	}
 }
 
-FProcHandle AFlightSimHUD::Speak(const FString& Words, const FString& Voice)
+FProcHandle AFlightSimHUD::Speak(const FString& Words, const FString& Voice, float Volume, double Rate)
 {
 #if PLATFORM_MAC
 	static const bool bSilent = FApp::IsUnattended() || FParse::Param(FCommandLine::Get(), TEXT("nosound")) || FParse::Param(FCommandLine::Get(), TEXT("FlightTest"))
 		|| FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"));
-	if (!bSilent)
+	if (bSilent || Volume <= 0.01f)
 	{
-		const FString Args = (Voice.IsEmpty() ? FString() : FString::Printf(TEXT("-v \"%s\" "), *Voice)) + TEXT("\"") + Words.Replace(TEXT("\""), TEXT("")) + TEXT("\"");
-		return FPlatformProcess::CreateProc(TEXT("/usr/bin/say"), *Args, true, true, true, nullptr, 0, nullptr, nullptr);
+		return FProcHandle();
 	}
-#endif
+	// say has no volume setting and plays straight to the speakers, which is why the radio ignored
+	// the sound slider. It writes a file instead, and afplay plays that at the slider's volume.
+	FString Clean;
+	for (const TCHAR Ch : Words)
+	{
+		Clean.AppendChar(FChar::IsAlnum(Ch) || FCString::Strchr(TEXT(" .,-?!:/"), Ch) ? Ch : TEXT(' '));
+	}
+	static int32 Counter = 0;
+	const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Speech"));
+	IFileManager::Get().MakeDirectory(*Dir, true);
+	const FString File = Dir / FString::Printf(TEXT("radio%d.aiff"), Counter++ % 8);
+	const int32 Wpm = FMath::RoundToInt(185.0 * FMath::Clamp(Rate, 0.5, 2.5));
+	const FString VoiceArg = Voice.IsEmpty() ? FString() : FString::Printf(TEXT("-v '%s' "), *Voice.Replace(TEXT("'"), TEXT("")));
+	const FString Script = FString::Printf(TEXT("/usr/bin/say %s-r %d -o '%s' '%s' && exec /usr/bin/afplay -v %.2f '%s'"),
+		*VoiceArg, Wpm, *File, *Clean, FMath::Clamp(Volume, 0.0f, 2.0f), *File);
+	return FPlatformProcess::CreateProc(TEXT("/bin/sh"), *FString::Printf(TEXT("-c \"%s\""), *Script),
+		true, true, true, nullptr, 0, nullptr, nullptr);
+#else
 	return FProcHandle();
+#endif
 }
 
 namespace
@@ -566,8 +586,23 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		: FString::Printf(TEXT("wind %s at %.0f"), *WindDir, WindKts) + (GustTo > 0 ? FString::Printf(TEXT(" gusting %.0f"), GustTo) : FString());
 	const FString WindSpoken = WindKts < 3.0 ? FString(TEXT("wind calm"))
 		: TEXT("wind ") + Digits(WindDir) + TEXT(" at ") + Digits(FString::Printf(TEXT("%.0f"), WindKts)) + (GustTo > 0 ? TEXT(" gusting ") + Digits(FString::Printf(TEXT("%.0f"), GustTo)) : FString());
+	if (TunedIcao.IsEmpty())
+	{
+		TunedIcao = Icao;
+	}
+	// The player's own exchanges retune the radio on auto, so it follows the hand-offs.
+	auto AutoTune = [&](const FString& Station)
+	{
+		FString A, B;
+		if (bAutoTune && Station.Split(TEXT(" "), &A, &B) && A.Len() >= 3 && B != TEXT("ATIS"))
+		{
+			TunedIcao = A;
+			TunedChannel = B;
+		}
+	};
 	auto Transmit = [&](const FString& Station, const FString& Msg, const FString& Spoken, double Delay = 0.0)
 	{
+		AutoTune(Station);
 		AtcMessages.Add({ Station, Msg, Spoken, Now + Delay });
 		UE_LOG(LogTemp, Log, TEXT("ATC %s: %s"), *Station, *Msg);
 	};
@@ -965,14 +1000,37 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	}
 	if (Traffic.IsValid())
 	{
+		// Only calls on the tuned frequency are heard: no JFK departure chatter on the way into Boston.
+		const FString Tuned = GetTunedStation();
 		for (const FTrafficCall& C : Traffic->TakeCalls())
 		{
-			AtcMessages.Add({ C.Station, C.Text, C.Spoken, Now, false, C.Voice });
+			if (C.Station.Equals(Tuned, ESearchCase::IgnoreCase))
+			{
+				AtcMessages.Add({ C.Station, C.Text, C.Spoken, Now, false, C.Voice });
+			}
 		}
 	}
 	// One transmission at a time: the next message waits until the last one has been spoken, and
 	// shows when it starts. The last three show for 25 s each, newest at the bottom.
-	const bool bTalking = SpeechProc.IsValid() && FPlatformProcess::IsProcRunning(SpeechProc);
+	bool bTalking = SpeechProc.IsValid() && FPlatformProcess::IsProcRunning(SpeechProc);
+	const float Volume = Plane->GetVolume();
+	GSpeechVolume = Volume;
+	if (bTalking && Volume <= 0.01f)
+	{
+		FPlatformProcess::TerminateProc(SpeechProc, true);   // the slider at zero cuts the radio at once
+		bTalking = false;
+	}
+	// At a raised sim rate the radio talks faster, and other aircraft's calls that have waited
+	// more than 20 s are dropped, so the frequency keeps up with the flight.
+	const double SimRate = Plane->GetSimRate();
+	for (FAtcMessage& M : AtcMessages)
+	{
+		if (!M.bSpoken && SimRate > 1.0 && Now - M.ShowAt > 20.0 && !M.Station.Equals(CallsignText) && !M.Station.EndsWith(TEXT("ATIS")))
+		{
+			M.bSpoken = true;
+			M.SpokenAt = -100.0;   // never shown
+		}
+	}
 	if (!bTalking)
 	{
 		if (SpeechProc.IsValid())
@@ -985,7 +1043,7 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			{
 				M.bSpoken = true;
 				M.SpokenAt = Now;
-				SpeechProc = Speak(M.Spoken, M.Voice);
+				SpeechProc = Speak(M.Spoken, M.Voice, Volume, SimRate);
 				// Without sound the queue still keeps a short gap between messages.
 				break;
 			}
@@ -1041,7 +1099,7 @@ TArray<FString> AFlightSimHUD::GetRadioLog(int32 Max) const
 	TArray<FString> Out;
 	for (const FAtcMessage& M : AtcMessages)
 	{
-		if (M.bSpoken)
+		if (M.bSpoken && M.SpokenAt >= 0.0)
 		{
 			Out.Add(M.Station + TEXT(": ") + M.Text);
 		}
@@ -1051,6 +1109,19 @@ TArray<FString> AFlightSimHUD::GetRadioLog(int32 Max) const
 		Out.RemoveAt(0, Out.Num() - Max);
 	}
 	return Out;
+}
+
+void AFlightSimHUD::TuneRadio(const FString& Icao, const FString& Channel)
+{
+	if (!Icao.TrimStartAndEnd().IsEmpty())
+	{
+		TunedIcao = Icao.TrimStartAndEnd().ToUpper();
+	}
+	if (!Channel.IsEmpty())
+	{
+		TunedChannel = Channel.ToUpper();
+	}
+	bAutoTune = false;
 }
 
 void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
@@ -1219,7 +1290,7 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 		// Pavement only at the ground ranges: in the air, like a real ND, airports show as their
 		// runways and names. (Every taxiway within 25 nm of SFO is thousands of sub-pixel lines a
 		// frame, which took the cockpit view down to 7 fps.)
-		for (const FPavement& P : bGround ? A->Pavements : TArray<FPavement>())
+		for (const FPavement& P : bGround && Plane->ShowsMapTaxiways() ? A->Pavements : TArray<FPavement>())
 		{
 			const bool bTaxiway = P.Kind == FPavement::EKind::Taxiway;
 			const FLinearColor& Col = bTaxiway ? Taxi : P.Kind == FPavement::EKind::Building ? Bldg : Area;
@@ -1263,7 +1334,7 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 		}
 		if (bGround)
 		{
-			for (const FStand& Sd : A->Stands)
+			for (const FStand& Sd : Plane->ShowsMapTaxiways() ? A->Stands : TArray<FStand>())
 			{
 				const FVector2D P = ToScreen(Sd.Lat, Sd.Lon);
 				if (Inside(P))

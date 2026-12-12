@@ -386,9 +386,17 @@ void AFlightSimGameMode::SetUpWorld()
 		ACesium3DTileset* Globe = World->SpawnActor<ACesium3DTileset>();
 		Globe->SetTilesetSource(ETilesetSource::FromUrl);
 		Globe->SetUrl(Terrain->LayerUrl());
+		// Never draw a hole where a tile is still loading: the parent stays until its children are
+		// in. Holes left the edge skirts of the loaded tiles standing as walls, as along the coast.
+		// A finer terrain error (12 instead of Cesium's 16) and imagery picked at 1.25 pixels
+		// instead of 2 sharpen the ground, with a 1 GB tile cache so it isn't reloaded at once.
+		Globe->ForbidHoles = true;
+		Globe->MaximumCachedBytes = 1024ll * 1024 * 1024;
+		Globe->SetMaximumScreenSpaceError(12.0);
 		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, TEXT("EsriWorldImagery"));
 		Imagery->TemplateUrl = TEXT("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{reverseY}/{x}");
 		Imagery->MaximumLevel = 19;
+		Imagery->SetMaximumScreenSpaceError(1.25);
 		Globe->AddInstanceComponent(Imagery);
 		Imagery->RegisterComponent();
 		UE_LOG(LogFlightSimWorld, Log, TEXT("Open world: terrain %s with Esri World Imagery"), *Terrain->LayerUrl());

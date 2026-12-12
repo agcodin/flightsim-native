@@ -829,6 +829,20 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	struct FFireStation { TArray<FVector2D> Outline; double HeightM; };
 	TArray<FFireStation> FireStations;
 	TArray<TArray<FVector2D>> BuildingOutlines;
+	// Taxiway nodes shared by two or more ways, or the ends of ways: junctions, which get a wide
+	// paved fillet as on the real airfield, so turns and crossings aren't bare grass at the corners.
+	TMap<FIntPoint, int32> TaxiNodeUse;
+	for (const FPavement& Pv : Airport.Pavements)
+	{
+		if (Pv.Kind == FPavement::EKind::Taxiway)
+		{
+			for (const FVector2D& LL : Pv.LonLat)
+			{
+				const FVector2D L = Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X);
+				TaxiNodeUse.FindOrAdd(FIntPoint(FMath::RoundToInt32(L.X), FMath::RoundToInt32(L.Y)))++;
+			}
+		}
+	}
 	for (const FPavement& Pv : Airport.Pavements)
 	{
 		TArray<FVector2D> P;
@@ -918,6 +932,29 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		if (!Pv.Ref.IsEmpty())
 		{
 			NamedWays.Add({ Pv.Ref, HW, P });
+		}
+		// Paved shoulders each side, a third of the width (7.5 m on a 23 m taxiway), in a slightly
+		// lighter asphalt under the taxiway itself; real taxiways are paved well past their edge
+		// lines, and without them the photo's grass showed right up to the yellow edge. They sit under
+		// the aprons, so taxilanes across an apron keep the apron's concrete either side.
+		const double Shoulder = Pv.Kind == FPavement::EKind::Taxiway ? FMath::Clamp(Pv.WidthM / 3.0, 2.0, 7.5) : 0.0;
+		const FLinearColor ShoulderAsphalt = TaxiAsphalt * 1.35f;
+		if (Shoulder > 0.0)
+		{
+			for (int32 K = 0; K + 1 < P.Num(); ++K)
+			{
+				Surface.Band(P[K], P[K + 1], HW + Shoulder, -0.17, ShoulderAsphalt);
+			}
+			for (int32 K = 0; K < P.Num(); ++K)
+			{
+				const int32* Use = TaxiNodeUse.Find(FIntPoint(FMath::RoundToInt32(P[K].X), FMath::RoundToInt32(P[K].Y)));
+				const bool bJunction = (Use && *Use > 1) || K == 0 || K == P.Num() - 1;
+				Surface.Disc(P[K], HW + Shoulder + (bJunction ? 10.0 : 0.0), -0.17, ShoulderAsphalt);
+				if (bJunction)
+				{
+					Surface.Disc(P[K], HW + 6.0, -0.09, TaxiAsphalt);   // the fillet: wider full-strength pavement in the corners
+				}
+			}
 		}
 		double Carry = 0;  // metres to the next green centreline light, every 30 m along the way
 		const int32 Way = NamedWays.Num() + TaxiBands.Num();
@@ -1471,10 +1508,11 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 
-	// Apron floodlight masts, 25 m tall with a spotlight that lights the apron at night, at every
-	// second terminal stand. Each goes at the first of these that is clear of every stand box,
-	// taxiway, bridge and runway: on the line between this stand and the next at the head of the
-	// stand, then at the tail, then behind the tail beyond the taxilane.
+	// Apron floodlights. Where a stand has a jet bridge, the lamp hangs on the terminal wall over the
+	// bridge's root, 9 m above the bridge floor, aimed down the stand. Elsewhere a 25 m mast goes at
+	// the head of the stand, between it and the next, if that spot is clear of stands, taxiways,
+	// bridges and the runways' transitional surface. Masts used to fall back to the stand's tail or
+	// past the taxilane, which left poles standing in the open apron beside the taxiways.
 	for (USpotLightComponent* F : Floods)
 	{
 		if (F)
@@ -1485,7 +1523,24 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	Floods.Reset();
 	{
 		TArray<FVector2D> Masts;
-		for (int32 K = 0; K < StandInfo.Num() && Floods.Num() < 80; K += 2)
+		auto AddFlood = [&](const FVector3d& Lamp, const FVector3d& Target, float Cone)
+		{
+			USpotLightComponent* Fl = NewObject<USpotLightComponent>(this);
+			Fl->SetupAttachment(Mesh);
+			Fl->RegisterComponent();
+			Fl->SetRelativeLocation(Lamp);
+			Fl->SetWorldRotation(GetActorTransform().TransformVector(Target - Lamp).Rotation());
+			Fl->SetIntensityUnits(ELightUnits::Lumens);
+			Fl->SetIntensity(0.0f);
+			Fl->SetLightColor(FLinearColor(1.0f, 0.85f, 0.65f));
+			Fl->SetAttenuationRadius(9000.0f);
+			Fl->SetOuterConeAngle(Cone);
+			Fl->SetInnerConeAngle(Cone * 0.55f);
+			Fl->SetCastShadows(false);
+			Fl->SetVisibility(false);
+			Floods.Add(Fl);
+		};
+		for (int32 K = 0; K < StandInfo.Num() && Floods.Num() < 90; ++K)
 		{
 			const FStandInfo& S = StandInfo[K];
 			if (!Airport.Stands[K].bHasGate || S.Code == 'A' || S.bOrphan)
@@ -1493,53 +1548,47 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				continue;
 			}
 			const FVector2D F = S.Fwd, R(F.Y, -F.X);
-			const double CL = FStand::CodeLengthM(S.Code), Half = S.Pitch > 0 ? S.Pitch / 2 : FStand::CodeSpanM(S.Code) / 2 + 6.0;
-			const FVector2D Candidates[] = { S.Nose + F * 6.0 + R * Half, S.Nose - F * (CL + 3.0) + R * Half, S.Nose - F * (CL + 48.0) };
-			const FVector2D* Pick = nullptr;
-			double MastH = 25.0;
-			for (const FVector2D& C : Candidates)
+			const double CL = FStand::CodeLengthM(S.Code);
+			const FVector2D StandMid = S.Nose - F * (CL * 0.45);
+			if (!S.Bridges.IsEmpty() && JetBridges.IsValidIndex(S.Bridges[0]))
 			{
-				// Under the runways' transitional surface: rising 1 in 7 from the edge of the strip,
-				// 140 m from the centreline. A mast that would have to be shorter than 12 m isn't built.
-				double RunwayDist = TNumericLimits<double>::Max();
-				for (const TPair<FVector2D, FVector2D>& Ax : RunwayAxes)
-				{
-					RunwayDist = FMath::Min(RunwayDist, SegDist(C, Ax));
-				}
-				const double Allowed = FMath::Min(25.0, (RunwayDist - 140.0) / 7.0 - 1.0);
-				if (Allowed >= 12.0 && !InStand(C, 1.0) && !NearAny(C, TaxiSegs, 24.0) && !NearAny(C, BridgeSegs, 7.0)
-					&& !Masts.ContainsByPredicate([&](const FVector2D& Mast) { return FVector2D::Distance(Mast, C) < 50.0; }))
-				{
-					Pick = &C;
-					MastH = Allowed;
-					break;
-				}
+				// On the terminal: a bracket and lamp head on the wall, a metre out from the bridge's root.
+				const FBridge& Br = JetBridges[S.Bridges[0]];
+				const FVector2D Out = (StandMid - Br.Gate).GetSafeNormal();
+				const FVector2D At = Br.Gate + Out * 1.0;
+				const double H = Br.Floor0 + 9.0;
+				AddBox(Roofs, At, Out, 0.9, 0.5, H - 0.35, H + 0.35, FLinearColor(0.18f, 0.18f, 0.18f));
+				Light(White, World(At + Out * 0.3, H - 0.4), 0.45);
+				AddFlood(World(At + Out * 0.4, H - 0.5), World(StandMid, 0.0), 58.0f);
+				continue;
 			}
-			if (!Pick)
+			if (K % 2)
 			{
 				continue;
 			}
-			const FVector2D At = *Pick;
-			Masts.Add(At);
-			AddBox(Roofs, At, F, 0.7, 0.7, -1.0, MastH, FLinearColor(0.25f, 0.25f, 0.25f));
-			AddBox(Roofs, At, R, 4.0, 1.2, MastH, MastH + 1.0, FLinearColor(0.2f, 0.2f, 0.2f));
-			Light(White, World(At, MastH - 0.2), 0.5);
-			USpotLightComponent* Fl = NewObject<USpotLightComponent>(this);
-			Fl->SetupAttachment(Mesh);
-			Fl->RegisterComponent();
-			Fl->SetRelativeLocation(World(At, MastH - 0.5));
-			Fl->SetWorldRotation((-Up).Rotation());
-			Fl->SetIntensityUnits(ELightUnits::Lumens);
-			Fl->SetIntensity(0.0f);
-			Fl->SetLightColor(FLinearColor(1.0f, 0.85f, 0.65f));
-			Fl->SetAttenuationRadius(9000.0f);
-			Fl->SetOuterConeAngle(62.0f);
-			Fl->SetInnerConeAngle(35.0f);
-			Fl->SetCastShadows(false);
-			Fl->SetVisibility(false);
-			Floods.Add(Fl);
+			const double Half = S.Pitch > 0 ? S.Pitch / 2 : FStand::CodeSpanM(S.Code) / 2 + 6.0;
+			const FVector2D C = S.Nose + F * 6.0 + R * Half;
+			double RunwayDist = TNumericLimits<double>::Max();
+			for (const TPair<FVector2D, FVector2D>& Ax : RunwayAxes)
+			{
+				RunwayDist = FMath::Min(RunwayDist, SegDist(C, Ax));
+			}
+			// Under the transitional surface, rising 1 in 7 from 140 m off the centreline.
+			const double MastH = FMath::Min(25.0, (RunwayDist - 140.0) / 7.0 - 1.0);
+			if (MastH < 12.0 || InStand(C, 1.0) || NearAny(C, TaxiSegs, 30.0) || NearAny(C, BridgeSegs, 7.0)
+				|| Masts.ContainsByPredicate([&](const FVector2D& Mast) { return FVector2D::Distance(Mast, C) < 50.0; }))
+			{
+				continue;
+			}
+			Masts.Add(C);
+			AddBox(Roofs, C, F, 0.7, 0.7, -1.0, MastH, FLinearColor(0.25f, 0.25f, 0.25f));
+			AddBox(Roofs, C, R, 4.0, 1.2, MastH, MastH + 1.0, FLinearColor(0.2f, 0.2f, 0.2f));
+			Light(White, World(C, MastH - 0.2), 0.5);
+			AddFlood(World(C, MastH - 0.5), World(C, 0.0), 62.0f);
 		}
 	}
+
+	UE_LOG(LogTemp, Log, TEXT("%s: %d apron floodlights"), *Icao, Floods.Num());
 
 	// Parked airliners at the departure airport (-Airport=, default KSFO), unless -NoParked: the
 	// type that fits each stand, with its bridges docked, and either just the GPU and cones or a

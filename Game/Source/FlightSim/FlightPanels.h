@@ -45,7 +45,7 @@ private:
 	AFlightSimHUD* Hud() const;
 
 	// Location's fields and the route's, kept between frames.
-	FString GoAirport, GoRunway, GoGate, GoTime, RouteEdit, CruiseEdit, FlightFrom, FlightTo, FlightCruise;
+	FString GoAirport, GoRunway, GoGate, GoTime, RouteEdit, CruiseEdit, FlightFrom, FlightTo, FlightCruise, RadioIcao;
 	FText FlightError;
 	FText GoError;
 

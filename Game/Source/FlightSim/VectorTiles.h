@@ -1,0 +1,26 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GeoData.h"
+
+/**
+ * Buildings, woods and parks from OpenFreeMap's OpenStreetMap vector tiles (the OpenMapTiles
+ * schema, zoom 14, about 2.4 km across at 40 degrees north), for the city scenery where there is no
+ * prebuilt Overture tile. The tiles come from a CDN without a key or a query limit, unlike Overpass,
+ * whose busy servers often left whole cities without buildings. Cached under Saved/VectorCache.
+ */
+struct FVectorCity
+{
+	TArray<FPavement> Buildings;
+	TArray<TArray<FVector2D>> Woods, Parks;
+	bool bOk = false;
+};
+
+namespace VectorTiles
+{
+	/** Everything in the zoom 14 tiles over the box (degrees), then Done on the game thread. */
+	void Request(double South, double West, double North, double East, TFunction<void(TSharedRef<FVectorCity>)> Done);
+
+	/** Decodes one Mapbox vector tile (gzip or plain) into lon/lat outlines. */
+	void Decode(const TArray<uint8>& Pbf, int32 Z, int32 X, int32 Y, FVectorCity& Out);
+}

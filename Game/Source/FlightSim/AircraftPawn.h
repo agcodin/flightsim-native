@@ -173,6 +173,9 @@ public:
 	TArray<FAtcCall> TakeAtcCalls() const { TArray<FAtcCall> Out = MoveTemp(AtcCalls); AtcCalls.Reset(); return Out; }
 	/** The big map: the HUD draws the moving map across most of the screen. */
 	bool IsBigMap() const { return bBigMap; }
+	/** Taxiways, aprons, buildings and stands on the maps and the cockpit ND (off for speed at big airports). */
+	bool ShowsMapTaxiways() const { return bMapTaxiways; }
+	void ToggleMapTaxiways() { bMapTaxiways = !bMapTaxiways; }
 	void ToggleBigMap() { bBigMap = !bBigMap; bShowMap = true; }
 
 	/** Starts on final instead of on the runway: airborne at SpeedKts on a 3 degree path, gear down, flaps 30. Call before BeginPlay. */
@@ -407,7 +410,7 @@ private:
 	bool bHandLand = false;
 	double DecelStart = -1, DecelSteady = 0, DecelIas = 0;
 	int32 Autobrake = 3;
-	bool bAutobrakeActive = false, bLandingArmed = false, bSpeedbrakeArmed = true, bSpoilersDeployed = false, bBigMap = false;
+	bool bAutobrakeActive = false, bLandingArmed = false, bSpeedbrakeArmed = true, bSpoilersDeployed = false, bBigMap = false, bMapTaxiways = true;
 	double AutobrakeHold = 0, LastGroundSpeed = -1, DecelFiltered = 0, MainsOnTime = 0;
 	float Volume = 1.0f;
 	mutable bool bShakerTone = false, bClackerTone = false;

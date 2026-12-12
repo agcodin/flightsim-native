@@ -206,7 +206,17 @@ TSharedRef<SWidget> SFlightPanels::MakeAtc()
 		const AFlightSimHUD* H = Hud();
 		return Txt(H && !H->GetNextRequest().IsEmpty() ? TEXT("Call: ") + H->GetNextRequest() : TEXT("Call ATC (C)"));
 	}), [this] { if (AAircraftPawn* P = Plane()) { P->CallRadio(); } }));
-	Add(B, Btn(LOCTEXT("Atis", "Play the ATIS (I)"), [this] { if (AAircraftPawn* P = Plane()) { P->RequestAtis(); } }));
+	Add(B, Btn(LOCTEXT("Atis", "Play the ATIS (I)"), [this] { if (AAircraftPawn* P = Plane()) { P->RequestAtis(); } }), 12);
+	// The frequency: other aircraft are heard only on the tuned airport and facility.
+	Add(B, Label(TAttribute<FText>::CreateLambda([this]
+	{
+		const AFlightSimHUD* H = Hud();
+		return Txt(H ? FString::Printf(TEXT("Tuned to %s%s"), *H->GetTunedStation(), H->IsAutoTune() ? TEXT(" (auto, follows your hand-offs)") : TEXT("")) : FString());
+	}), 10), 4);
+	Add(B, Row({ Field(LOCTEXT("RadioAirport", "Airport"), RadioIcao, LOCTEXT("RadioAirportHint", "KBOS"), 80.0f),
+		Btn(LOCTEXT("RadioAuto", "Auto"), [this] { if (AFlightSimHUD* H = Hud()) { H->SetAutoTune(true); } }) }), 4);
+	auto Tune = [this](const TCHAR* Name) { return Btn(FText::FromString(Name), [this, Name] { if (AFlightSimHUD* H = Hud()) { H->TuneRadio(RadioIcao, Name); } }); };
+	Add(B, Row({ Tune(TEXT("Ground")), Tune(TEXT("Tower")), Tune(TEXT("Departure")), Tune(TEXT("Approach")) }));
 	return Panel(LOCTEXT("AtcTitle", "Radio"), B);
 }
 
@@ -459,7 +469,9 @@ TSharedRef<SWidget> SFlightPanels::MakeMap()
 			[this] { if (AAircraftPawn* P = Plane()) { P->ToggleBigMap(); } }, 100.0f),
 		Btn(TAttribute<FText>::CreateLambda([this] { const AAircraftPawn* P = Plane(); return Txt(FString(TEXT("Range ")) + Ranges[P ? P->GetMapRange() : 0]); }),
 			[this] { if (AAircraftPawn* P = Plane()) { P->CycleMapRange(); } }, 110.0f) }));
-	Add(B, Row({ Btn(LOCTEXT("Taxi", "Taxi route (K)"), [this] { if (AAircraftPawn* P = Plane()) { P->PlanTaxiRoute(); } }, 150.0f) }));
+	Add(B, Row({ Btn(LOCTEXT("Taxi", "Taxi route (K)"), [this] { if (AAircraftPawn* P = Plane()) { P->PlanTaxiRoute(); } }, 150.0f),
+		Btn(TAttribute<FText>::CreateLambda([this] { const AAircraftPawn* P = Plane(); return Txt(P && !P->ShowsMapTaxiways() ? TEXT("Taxiways hidden") : TEXT("Taxiways shown")); }),
+			[this] { if (AAircraftPawn* P = Plane()) { P->ToggleMapTaxiways(); } }, 140.0f) }));
 	Add(B, Label(TAttribute<FText>::CreateLambda([this] { const AAircraftPawn* P = Plane(); return P ? Txt(P->GetTaxiText()) : FText::GetEmpty(); }), 11, FLinearColor(0.4f, 1.0f, 0.5f)));
 	Add(B, Label(LOCTEXT("MapHelp", "The map turns with the aircraft. Runways are white, taxiways yellow with their names, the route magenta, navaids blue and other aircraft cyan."), 10, Dim));
 	return Panel(LOCTEXT("MapTitle", "Map"), B);

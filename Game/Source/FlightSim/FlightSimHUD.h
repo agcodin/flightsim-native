@@ -92,17 +92,28 @@ private:
 	bool bHaveStart = false;
 	FString NextRequest;
 	double AtcStart = -1;
+	FString TunedIcao, TunedChannel = TEXT("GROUND");
+	bool bAutoTune = true;
 	int32 AtisSeen = 0;
 
 public:
 	/** The radio log for the ATC panel: the last Max transmissions heard, oldest first, as "STATION: text". */
 	TArray<FString> GetRadioLog(int32 Max) const;
+	/** The frequency the radio listens to: an airport and one of its facilities (GROUND, TOWER,
+	 *  DEPARTURE, APPROACH or ATIS). Other aircraft are heard only on it. On auto it follows the
+	 *  station that last talked with the player. */
+	FString GetTunedStation() const { return TunedIcao + TEXT(" ") + TunedChannel; }
+	void TuneRadio(const FString& Icao, const FString& Channel);
+	void SetAutoTune(bool bOn) { bAutoTune = bOn; }
+	bool IsAutoTune() const { return bAutoTune; }
 	/** What C asks for next ("ready for departure"), or empty. */
 	const FString& GetNextRequest() const { return NextRequest; }
 	/** Speaks the text in the background with /usr/bin/say (macOS only; silent when unattended or with -nosound). */
 	static void Say(const FString& Words, const TCHAR* Voice = nullptr);
 	/** Starts speaking and returns the process, invalid when there's no sound. */
-	static FProcHandle Speak(const FString& Words, const FString& Voice);
+	/** Speaks through /usr/bin/say into a file and plays it with afplay, at Volume (0 to 2, the
+	 *  sound slider's scale) and Rate times the normal speed. */
+	static FProcHandle Speak(const FString& Words, const FString& Voice, float Volume = 1.0f, double Rate = 1.0);
 
 private:
 

@@ -43,6 +43,8 @@ public:
 	 * sea level (the geoid) where none is yet, and the missing tile is fetched for next time.
 	 */
 	double GroundHeightNow(double Lat, double Lon);
+	/** As GroundHeightNow from the zoom 9 tiles (300 m apart), for scenery tens of kilometres off; requests them as it goes. */
+	double CoarseHeightNow(double Lat, double Lon);
 
 	/** Gives a runway its ellipsoid heights, blocking on terrain for ends with no elevation. */
 	void ResolveBlocking(FRunway& Rwy);
@@ -68,8 +70,10 @@ public:
 	 * Saved/OsmCache/City; empty if Overpass never answered. Done runs on the game thread.
 	 */
 	void RequestCityTile(int32 LatI, int32 LonI, bool bGreeneryOnly, TFunction<void(FString&&)> Done);
+	/** The lit roads (motorways down to residential streets) in one city tile, as Overpass JSON cached under Saved/OsmCache/Roads. */
+	void RequestRoads(int32 LatI, int32 LonI, TFunction<void(FString&&)> Done);
 	/** Fetches the zoom 12 terrain over a box, so GroundHeightNow is exact there, then calls Done on the game thread. */
-	void RequestTerrain(double South, double West, double North, double East, TFunction<void()> Done);
+	void RequestTerrain(double South, double West, double North, double East, TFunction<void()> Done, int32 Zoom = 12);
 
 	using FHeights = TArray<float>;                  // 256 x 256 metres above sea level
 	using FTileMap = TMap<uint64, TSharedPtr<const FHeights>>;

@@ -141,6 +141,7 @@ private:
 	TArray<FVector> PartPivot;
 	TArray<FCockpitControlTag> Controls;
 	int32 NextScreen = 0;
+	double LastPfdDraw = 0, LastOtherDraw = 0;   // when the PFD, and the screen in turn, were last redrawn
 	bool bSidesticks = false;
 	bool bLight = false;
 };

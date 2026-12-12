@@ -100,8 +100,13 @@ private:
 		double AngleDeg;
 		int32 WhiteIndex, RedIndex;
 		bool bWhite;
+		/** Out along the approach it serves; the boxes show nothing from behind or abeam. */
+		FVector Facing = FVector::ZeroVector;
+		bool bSeen = true;
 	};
 	TArray<FPapi> Papis;
+	/** A PAPI box's light, bigger than a runway light so the four read clearly from miles out. */
+	static constexpr double PapiSize = 1.0;
 	/**
 	 * Runway lights whose colour depends on the direction they're seen from: threshold bars (green
 	 * from the approach, red from the runway), touchdown zone lights, the red and red-and-white
@@ -145,6 +150,8 @@ private:
 		double Period, Phase, OnTime;
 		bool bGreen;
 		bool bOn = false;
+		/** Out along the approach for strobes aimed down it (zero for those seen all round). */
+		FVector Facing = FVector::ZeroVector;
 	};
 	TArray<FFlash> Flashes;
 	UPROPERTY(VisibleAnywhere)

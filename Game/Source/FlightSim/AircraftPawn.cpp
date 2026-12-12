@@ -216,12 +216,16 @@ AAircraftPawn::AAircraftPawn()
 	TowerCamera->SetUsingAbsoluteLocation(true);
 	TowerCamera->SetUsingAbsoluteRotation(true);
 	TowerCamera->SetAutoActivate(false);
+	PaxCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("PaxCamera"));
+	PaxCamera->SetupAttachment(Mesh);
+	PaxCamera->SetFieldOfView(75.0f);
+	PaxCamera->SetAutoActivate(false);
 	Cockpit = CreateDefaultSubobject<UCockpitComponent>(TEXT("Cockpit"));
 	Cockpit->SetupAttachment(Mesh);
 
 	// Keep auto-exposure within daylight (EV100 12 to 15). Against a dark backdrop, such as the empty
 	// globe before Cesium's tiles load, it otherwise brightens until the white aircraft burns out.
-	for (UCameraComponent* Camera : {ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get()})
+	for (UCameraComponent* Camera : {ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get(), PaxCamera.Get()})
 	{
 		FPostProcessSettings& PP = Camera->PostProcessSettings;
 		PP.bOverride_AutoExposureMinBrightness = PP.bOverride_AutoExposureMaxBrightness = true;
@@ -238,6 +242,11 @@ void AAircraftPawn::BeginPlay()
 	if (FParse::Param(FCommandLine::Get(), TEXT("Cockpit")))
 	{
 		SetView(1);   // -Cockpit starts on the flight deck
+	}
+	int32 PaxStart = 0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("PaxView="), PaxStart))
+	{
+		SetView(2 + FMath::Clamp(PaxStart, 1, 3));   // -PaxView=1..3 starts at a cabin window
 	}
 	bWantTowerView = FParse::Param(FCommandLine::Get(), TEXT("TowerCam"));
 	FParse::Value(FCommandLine::Get(), TEXT("CockpitLook="), CockpitYaw);
@@ -437,7 +446,7 @@ void AAircraftPawn::UpdateWind(float DeltaSeconds)
 
 void AAircraftPawn::SetExposureRange(double MinEV, double MaxEV)
 {
-	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get() })
+	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get(), PaxCamera.Get() })
 	{
 		Camera->PostProcessSettings.AutoExposureMinBrightness = float(MinEV);
 		Camera->PostProcessSettings.AutoExposureMaxBrightness = float(MaxEV);
@@ -599,7 +608,18 @@ void AAircraftPawn::OnLook(const FInputActionValue& V)
 		CockpitPitch = FMath::Clamp(CockpitPitch + D.Y * 1.5, -70.0, 60.0);
 		return;
 	}
-	LookYaw = FMath::Fmod(LookYaw + D.X * 1.5, 360.0);
+	if (PaxView > 0)
+	{
+		// Looking about from a seat, as far as a face at the window can turn.
+		PaxYaw = FMath::Clamp(PaxYaw + D.X * 1.5, -60.0, 60.0);
+		PaxPitch = FMath::Clamp(PaxPitch + D.Y * 1.5, -35.0, 30.0);
+		FVector At;
+		FRotator Look;
+		PaxEye(PaxView + 2, At, Look);
+		PaxCamera->SetRelativeRotation(Look + FRotator(PaxPitch, PaxYaw, 0.0));
+		return;
+	}
+		LookYaw = FMath::Fmod(LookYaw + D.X * 1.5, 360.0);
 	LookPitch = FMath::Clamp(LookPitch + D.Y * 1.5, -80.0, 60.0);
 }
 
@@ -632,6 +652,11 @@ void AAircraftPawn::OnZoom(const FInputActionValue& V)
 			return;
 		}
 		NoseCamera->SetFieldOfView(FMath::Clamp(NoseCamera->FieldOfView * (1.0f - 0.08f * V.Get<float>()), 35.0f, 100.0f));
+		return;
+	}
+	if (PaxView > 0)
+	{
+		PaxCamera->SetFieldOfView(FMath::Clamp(PaxCamera->FieldOfView * (1.0f - 0.08f * V.Get<float>()), 30.0f, 100.0f));
 		return;
 	}
 	ChaseArm->TargetArmLength = FMath::Clamp(ChaseArm->TargetArmLength * (1.0f - 0.1f * V.Get<float>()), 2500.0f, 40000.0f);
@@ -924,7 +949,7 @@ void AAircraftPawn::SetLightBrightness(double Brightness)
 	}
 	Windows->SetVisibility(Night > 0.3);
 	// More bloom at night, so the lights glow and bleed a little into the dark around them.
-	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get() })
+	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get(), PaxCamera.Get() })
 	{
 		Camera->PostProcessSettings.bOverride_BloomIntensity = true;
 		Camera->PostProcessSettings.BloomIntensity = float(FMath::Lerp(0.675, 2.0, Night));
@@ -968,7 +993,7 @@ void AAircraftPawn::UpdateLights(float DeltaSeconds)
 	FlashLights[3]->SetIntensity(bBottomNow ? 60.0f * Night * Inside : 0.0f);
 	for (USpotLightComponent* L : LandingLights)
 	{
-		L->SetIntensity(bLandingLights && bPower ? 300000.0f : 0.0f);
+		L->SetIntensity(bLandingLights && bPower ? 70000.0f : 0.0f);   // about a quarter of what it was, which blew the ground out white
 	}
 }
 
@@ -1065,18 +1090,61 @@ void AAircraftPawn::ApplyType()
 
 void AAircraftPawn::OnCameraToggle()
 {
-	// V goes from the chase view to the flight deck, then the tower if there is one, and back.
+	// V goes from the chase view to the flight deck, then on an airliner to the three passenger
+	// windows (behind the left wing, behind the right, ahead of the left wing), then the tower if
+	// there is one, and back.
 	FVector Eye;
-	const int32 Now = TowerCamera->IsActive() ? 2 : NoseCamera->IsActive() ? 1 : 0;
-	SetView(Now == 0 ? 1 : Now == 1 && AAirportActor::FindTowerEye(GetWorld(), GetActorLocation(), Eye) ? 2 : 0);
+	const int32 Now = TowerCamera->IsActive() ? 2 : PaxView > 0 ? 2 + PaxView : NoseCamera->IsActive() ? 1 : 0;
+	const bool bTower = AAirportActor::FindTowerEye(GetWorld(), GetActorLocation(), Eye);
+	int32 Next = 0;
+	switch (Now)
+	{
+	case 0: Next = 1; break;
+	case 1: Next = HasCabinWindows() ? 3 : bTower ? 2 : 0; break;
+	case 3: Next = 4; break;
+	case 4: Next = 5; break;
+	case 5: Next = bTower ? 2 : 0; break;
+	default: Next = 0; break;
+	}
+	SetView(Next);
+}
+
+bool AAircraftPawn::HasCabinWindows() const
+{
+	return GetType().WindowX1 > GetType().WindowX0 && !GetType().Cockpit.bLight;
+}
+
+void AAircraftPawn::PaxEye(int32 View, FVector& At, FRotator& Look) const
+{
+	// Placed from the main gear (under the wing's middle) and the span, so it fits each airliner:
+	// a seat a tenth of the span behind the gear sees the flaps, one a quarter ahead of it sees the
+	// engine and the leading edge. The eye sits 35 cm in from the window, at its middle.
+	const FAircraftType& T = GetType();
+	const double Span = T.SpanM();
+	const double X = View == 5 ? T.MainGearX - 0.25 * Span : T.MainGearX + 0.1 * Span;
+	const double Side = View == 4 ? 1.0 : -1.0;
+	At = FVector(-X * 100.0, Side * (T.WindowY - 0.35) * 100.0, T.WindowZ * 100.0);
+	// Behind the wing a passenger looks out and forward along it to the trailing edge; ahead of it,
+	// out and back at the engine.
+	Look = View == 5 ? FRotator(-14.0, Side * 128.0, 0.0) : FRotator(-12.0, Side * 62.0, 0.0);
 }
 
 void AAircraftPawn::SetView(int32 View)
 {
 	const bool bNose = View == 1;
+	PaxView = View >= 3 && View <= 5 && HasCabinWindows() ? View - 2 : 0;
 	NoseCamera->SetActive(bNose);
-	ChaseCamera->SetActive(View == 0);
+	ChaseCamera->SetActive(View == 0 || (View >= 3 && PaxView == 0));
 	TowerCamera->SetActive(View == 2);
+	PaxCamera->SetActive(PaxView > 0);
+	if (PaxView > 0)
+	{
+		FVector At;
+		FRotator Look;
+		PaxEye(View, At, Look);
+		PaxYaw = PaxPitch = 0;
+		PaxCamera->SetRelativeLocationAndRotation(At, Look);
+	}
 	// From an airliner's flight deck only the flight deck shows; the outside model would cover the
 	// windows. A light aircraft keeps it, since its skin faces out (so it vanishes from inside) and
 	// the cowling, propeller, wings and struts are what its pilot sees.

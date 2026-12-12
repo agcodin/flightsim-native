@@ -797,13 +797,15 @@ void FOpenTerrainServer::GetOsmPart(FAirport* A, int32 Part, TFunction<void(FStr
 		? FString::Printf(TEXT("[out:json][timeout:60];(way[\"aeroway\"=\"aerodrome\"](%s);relation[\"aeroway\"=\"aerodrome\"](%s);"
 			"node[\"aeroway\"=\"helipad\"](%s);way[\"aeroway\"=\"helipad\"](%s););out geom;"), *Box, *Box, *Box, *Box)
 		: Part == 0
-		? FString::Printf(TEXT("[out:json][timeout:80];"
+		// The buildings are looked up in the box as well as inside the outline: the box is indexed
+		// and cheap, while the outline alone made big airports like KEWR time out on busy servers.
+		? FString::Printf(TEXT("[out:json][timeout:120];"
 			"(way[\"aeroway\"~\"^(taxiway|taxilane|apron)$\"](%s);relation[\"aeroway\"=\"apron\"](%s);)->.paved;"
 			"(way[\"aeroway\"=\"aerodrome\"](%s);relation[\"aeroway\"=\"aerodrome\"](%s);)->.fields;"
 			".fields map_to_area->.inside;"
-			"(way[\"building\"](area.inside);relation[\"building\"][\"type\"=\"multipolygon\"](area.inside);"
-			"way[\"aeroway\"~\"^(terminal|hangar)$\"](area.inside);)->.built;"
-			"(.paved;.built;);out geom;"), *Box, *Box, *Box, *Box)
+			"(way[\"building\"](%s)(area.inside);relation[\"building\"][\"type\"=\"multipolygon\"](%s)(area.inside);"
+			"way[\"aeroway\"~\"^(terminal|hangar)$\"](%s)(area.inside);)->.built;"
+			"(.paved;.built;);out geom;"), *Box, *Box, *Box, *Box, *Box, *Box, *Box)
 		: FString::Printf(TEXT("[out:json][timeout:60];"
 			"(node[\"aeroway\"~\"^(gate|parking_position)$\"](%s);way[\"aeroway\"=\"parking_position\"](%s););out geom;"), *Box, *Box);
 	GetOsm(OsmCachePath(*A, Part), Query, A->Icao + (Part == 0 ? TEXT(" pavements") : Part == 1 ? TEXT(" stands") : TEXT(" boundary")), 0, MoveTemp(Done));
@@ -862,9 +864,10 @@ void FOpenTerrainServer::NextOsm()
 
 void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, const FString& Label, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done)
 {
-	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors) && Round < 3)
+	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors) && Round < 6)
 	{
-		// Busy servers answer 502 or 504 for a while; go round the mirrors again after a pause.
+		// Busy servers answer 502 or 504, or rate-limit, for a minute or more; go round the mirrors
+		// again after a longer pause each time (10 s, 20 s, ... about 3.5 minutes in all).
 		TWeakPtr<FOpenTerrainServer> Weak = AsShared();
 		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, File, Query, Label, Round, Done = MoveTemp(Done)](float) mutable
 		{
@@ -873,7 +876,7 @@ void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, con
 				Self->FetchOsm(File, Query, Label, 0, Round + 1, MoveTemp(Done));
 			}
 			return false;
-		}), 5.0f * (Round + 1));
+		}), 10.0f * (Round + 1));
 		return;
 	}
 	if (OverpassOffline())
@@ -893,8 +896,8 @@ void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, con
 	Http->SetVerb(TEXT("GET"));
 	Http->SetHeader(TEXT("User-Agent"), TEXT("FlightSim/0.1 (desktop flight simulator)"));
 	// Busy Overpass servers take 40 s or more for a big airport, past the default 30 s idle limit.
-	Http->SetTimeout(90);
-	Http->SetActivityTimeout(90);
+	Http->SetTimeout(150);
+	Http->SetActivityTimeout(150);
 	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
 	Http->OnProcessRequestComplete().BindLambda([Weak, File, Query, Label, Mirror, Round, Done = MoveTemp(Done)](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk) mutable
 	{
@@ -905,7 +908,15 @@ void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, con
 		}
 		if (!bOk || !Resp || Resp->GetResponseCode() != 200 || !Resp->GetContentAsString().Contains(TEXT("\"elements\"")))
 		{
-			UE_LOG(LogOpenTerrain, Log, TEXT("Overpass mirror %d failed for %s (%d); trying the next"), Mirror, *Label, Resp ? Resp->GetResponseCode() : 0);
+			// A 200 without data is a timeout or memory remark from the server, or a rate-limit page.
+			FString Why;
+			if (Resp && Resp->GetResponseCode() == 200)
+			{
+				const FString Body = Resp->GetContentAsString();
+				const int32 At = Body.Find(TEXT("\"remark\""));
+				Why = At != INDEX_NONE ? Body.Mid(At, 120) : Body.Left(60).Replace(TEXT("\n"), TEXT(" "));
+			}
+			UE_LOG(LogOpenTerrain, Log, TEXT("Overpass mirror %d failed for %s (%d) %s; trying the next"), Mirror, *Label, Resp ? Resp->GetResponseCode() : 0, *Why);
 			Self->FetchOsm(File, Query, Label, Mirror + 1, Round, MoveTemp(Done));
 			return;
 		}
@@ -936,9 +947,20 @@ void FOpenTerrainServer::RequestCityTile(int32 LatI, int32 LonI, bool bGreeneryO
 	GetOsm(File, Query, FString::Printf(TEXT("city tile %d,%d"), LatI, LonI), bGreeneryOnly ? 2 : 1, MoveTemp(Done));
 }
 
-void FOpenTerrainServer::RequestTerrain(double South, double West, double North, double East, TFunction<void()> Done)
+void FOpenTerrainServer::RequestRoads(int32 LatI, int32 LonI, TFunction<void(FString&&)> Done)
 {
-	const TArray<uint64> Keys = TerrariumKeys(12, South, West, North, East);
+	const double S = LatI / double(CityTilesPerDegree), W = LonI / double(CityTilesPerDegree);
+	const FString Box = FString::Printf(TEXT("%.6f,%.6f,%.6f,%.6f"), S, W, S + 1.0 / CityTilesPerDegree, W + 1.0 / CityTilesPerDegree);
+	const FString Query = FString::Printf(TEXT("[out:json][timeout:90];"
+		"way[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|motorway_link|trunk_link|primary_link)$\"](%s);"
+		"out geom qt;"), *Box);
+	const FString File = FPaths::ProjectSavedDir() / TEXT("OsmCache") / TEXT("Roads") / FString::Printf(TEXT("%d_%d.json"), LatI, LonI);
+	GetOsm(File, Query, FString::Printf(TEXT("roads %d,%d"), LatI, LonI), 3, MoveTemp(Done));
+}
+
+void FOpenTerrainServer::RequestTerrain(double South, double West, double North, double East, TFunction<void()> Done, int32 Zoom)
+{
+	const TArray<uint64> Keys = TerrariumKeys(Zoom, South, West, North, East);
 	TArray<uint64> Missing;
 	for (uint64 K : Keys)
 	{
@@ -1052,6 +1074,23 @@ void FOpenTerrainServer::PrepareBlocking(FAirport& A, double TimeoutS)
 	{
 		UE_LOG(LogOpenTerrain, Warning, TEXT("%s's taxiways are still loading; they will appear on the next pass"), *A.Icao);
 	}
+}
+
+double FOpenTerrainServer::CoarseHeightNow(double Lat, double Lon)
+{
+	bool bAll = true;
+	for (uint64 K : TerrariumKeys(9, Lat, Lon, Lat, Lon))
+	{
+		if (!Tiles.Contains(K))
+		{
+			bAll = false;
+			if (!Waiting.Contains(K))
+			{
+				Request(K, [] {});
+			}
+		}
+	}
+	return (bAll ? FMath::Max(SampleMsl(Tiles, 9, Lat, Lon), 0.0) : 0.0) + FGeoid::Height(Lat, Lon);
 }
 
 double FOpenTerrainServer::GroundHeightNow(double Lat, double Lon)

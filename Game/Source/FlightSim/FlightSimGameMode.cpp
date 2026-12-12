@@ -33,6 +33,7 @@
 #include "Misc/CommandLine.h"
 #include "OpenTerrainServer.h"
 #include "CityScenery.h"
+#include "NightLights.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFlightSimWorld, Log, All);
@@ -405,6 +406,13 @@ void AFlightSimGameMode::SetUpWorld()
 		City->Init(Terrain);
 		City->SetLightBrightness(LightBrightness);
 	}
+	// Street lights and the far lights of towns at night (-NoNightLights leaves them out).
+	if (bServing && !FParse::Param(FCommandLine::Get(), TEXT("NoNightLights")))
+	{
+		ANightLights* Lights = World->SpawnActor<ANightLights>();
+		Lights->Init(Terrain);
+		Lights->SetLightBrightness(LightBrightness);
+	}
 
 	// Line the aircraft's nose up its length plus 15 m in from the runway end, so all of it is on the pavement, or with
 	// -Approach=N on a 3 degree glide path N nautical miles out, its main gear (37 m behind the
@@ -722,6 +730,7 @@ void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 			const double DuskNight = 1.0 - FMath::SmoothStep(-6.0, 4.0, SunElevation);
 			const float OnSurfaces = float(FMath::Pow(2.0, -13.0 * DuskNight) * FMath::SmoothStep(-1.0, 0.5, SunElevation));
 			It->DirectionalLight->SetIntensity(It->DirectionalLight->Intensity * float(SkyUp));
+			It->DirectionalLight->SetLightingChannels(true, true, false);   // the flight deck is on channel 1
 			It->DirectionalLight->SetDiffuseScale(OnSurfaces);
 			It->DirectionalLight->SetSpecularScale(OnSurfaces);
 			if (SkyUp <= 0.0)

@@ -192,7 +192,8 @@ AAirportActor::AAirportActor()
 	Bridges->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	PrimaryActorTick.bCanEverTick = true;
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	// The lights are a 20-triangle ball (the engine sphere has thousands, times thousands of lights).
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Game/Meshes/SM_LightDot.SM_LightDot"));
 	for (const TCHAR* Name : { TEXT("WhiteLights"), TEXT("GreenLights"), TEXT("RedLights"), TEXT("AmberLights"), TEXT("BlueLights") })
 	{
 		UInstancedStaticMeshComponent* L = CreateDefaultSubobject<UInstancedStaticMeshComponent>(Name);
@@ -263,9 +264,14 @@ void AAirportActor::Tick(float DeltaSeconds)
 	{
 		const double Now = GetWorld()->GetTimeSeconds();
 		bool bWhiteChanged = false, bGreenChanged = false;
+		const APlayerController* Viewer = GetWorld()->GetFirstPlayerController();
+		const FVector FlashEye = Viewer && Viewer->PlayerCameraManager ? Viewer->PlayerCameraManager->GetCameraLocation() - GetActorLocation() : FVector::ZeroVector;
 		for (FFlash& Fl : Flashes)
 		{
-			const bool bOn = FMath::Fmod(Now / Fl.Period + 1.0 - Fl.Phase, 1.0) * Fl.Period < Fl.OnTime;
+			// Approach strobes and REILs are aimed down the approach; behind or well off to the side
+			// of it they show nothing.
+			const bool bAimed = Fl.Facing.IsZero() || FVector::DotProduct((FlashEye - Fl.Pos).GetSafeNormal(), Fl.Facing) > 0.5;
+			const bool bOn = bAimed && FMath::Fmod(Now / Fl.Period + 1.0 - Fl.Phase, 1.0) * Fl.Period < Fl.OnTime;
 			if (bOn != Fl.bOn)
 			{
 				Fl.bOn = bOn;
@@ -346,13 +352,17 @@ void AAirportActor::Tick(float DeltaSeconds)
 	{
 		const FVector To = Eye - P.Pos;
 		const bool bWhite = FMath::RadiansToDegrees(FMath::Asin(FVector::DotProduct(To.GetSafeNormal(), P.Up))) > P.AngleDeg;
-		if (bWhite != P.bWhite)
+		// A PAPI's beams only reach out along its approach, within about 30 degrees either side; from
+		// anywhere else (the runway, the far end, abeam) its box shows nothing.
+		const bool bSeen = FVector::DotProduct(To.GetSafeNormal(), P.Facing) > 0.85;
+		if (bWhite != P.bWhite || bSeen != P.bSeen)
 		{
 			bChanged = true;
 			P.bWhite = bWhite;
-			const FTransform On(FQuat::Identity, P.Pos, FVector(0.5)), Off(FQuat::Identity, P.Pos, FVector(0.0));
-			Lights[White]->UpdateInstanceTransform(P.WhiteIndex, bWhite ? On : Off, false, true);
-			Lights[Red]->UpdateInstanceTransform(P.RedIndex, bWhite ? Off : On, false, true);
+			P.bSeen = bSeen;
+			const FTransform On(FQuat::Identity, P.Pos, FVector(PapiSize)), Off(FQuat::Identity, P.Pos, FVector(0.0));
+			Lights[White]->UpdateInstanceTransform(P.WhiteIndex, bSeen && bWhite ? On : Off, false, true);
+			Lights[Red]->UpdateInstanceTransform(P.RedIndex, bSeen && !bWhite ? On : Off, false, true);
 		}
 	}
 	// For flight tests: the PAPI nearest the camera, read from the inside box out.
@@ -698,34 +708,37 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			auto Flash = [&](const FVector& Pos, double Phase, double Period, double OnTime, float Size, bool bGreen = false)
 			{
 				const int32 Index = (bGreen ? FlashGreen : FlashWhite)->AddInstance(FTransform(FQuat::Identity, Pos, FVector(0.0)), false);
-				Flashes.Add({ Index, Pos, Size, Period, Phase, OnTime, bGreen });
+				FFlash& Added = Flashes.Add_GetRef({ Index, Pos, Size, Period, Phase, OnTime, bGreen });
+				Added.Facing = E == 0 ? -F.Along : F.Along;
 			};
 			const bool bMedium = !bBig && R.WidthM >= 30 && L >= 1500;
+			// The approach lights shine out along the approach only, so they are shown with this
+			// end's set (to a pilot landing here) and left out from every other side.
 			if (bBig && L >= 2400)
 			{
 				for (double Out = 60.0; Out <= 720.0; Out += 30.0)
 				{
 					for (double D = -2.0; D <= 2.01; D += 1.0)
 					{
-						Light(White, At(Thr - Out, D, 1.0), 0.4);
+						DirLight(E, White, At(Thr - Out, D, 1.0), 0.4);
 						Pool(White, At(Thr - Out, D, 0.05), F.Up, 4.0);
 					}
 				}
 				for (double D = -15.0; D <= 15.01; D += 1.5)
 				{
-					Light(White, At(Thr - 300.0, D, 1.0), 0.4);
+					DirLight(E, White, At(Thr - 300.0, D, 1.0), 0.4);
 				}
 				for (const double Side : { -1.0, 1.0 })
 				{
 					for (double D = 4.5; D <= 9.01; D += 1.5)
 					{
-						Light(White, At(Thr - 150.0, Side * D, 1.0), 0.4);
+						DirLight(E, White, At(Thr - 150.0, Side * D, 1.0), 0.4);
 					}
 					for (double Out = 30.0; Out <= 270.0; Out += 30.0)
 					{
 						for (const double K : { 0.0, 1.5, 3.0 })
 						{
-							Light(Red, At(Thr - Out, Side * (11.0 + K), 0.8), 0.35);
+							DirLight(E, Red, At(Thr - Out, Side * (11.0 + K), 0.8), 0.35);
 						}
 					}
 				}
@@ -741,13 +754,13 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				{
 					for (double D = -2.0; D <= 2.01; D += 1.0)
 					{
-						Light(White, At(Thr - Out, D, 1.0), 0.4);
+						DirLight(E, White, At(Thr - Out, D, 1.0), 0.4);
 						Pool(White, At(Thr - Out, D, 0.05), F.Up, 4.0);
 					}
 				}
 				for (double D = -12.0; D <= 12.01; D += 1.5)
 				{
-					Light(White, At(Thr - 300.0, D, 1.0), 0.4);
+					DirLight(E, White, At(Thr - 300.0, D, 1.0), 0.4);
 				}
 				for (int32 K = 0; K < 5; ++K)
 				{
@@ -768,7 +781,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			for (int32 K = 0; K < 4; ++K)
 			{
 				const FVector Pos = At(Thr + 300.0, -HW - 15.0 - 9.0 * K, 0.8);
-				FPapi P{ Pos, F.Up, Angles[K], Light(White, Pos, 0.0), Light(Red, Pos, 0.5), false };
+				FPapi P{ Pos, F.Up, Angles[K], Light(White, Pos, 0.0), Light(Red, Pos, PapiSize), false };
+				P.Facing = E == 0 ? -F.Along : F.Along;   // out along the approach to this end
 				Papis.Add(P);
 			}
 		}

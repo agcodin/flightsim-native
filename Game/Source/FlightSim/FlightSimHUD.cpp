@@ -1261,7 +1261,7 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 	const TArray<FVector2D>& TaxiPath = Plane->GetTaxiPath();
 	for (int32 K = 1; bGround && K < TaxiPath.Num(); ++K)
 	{
-		ClippedLine(ToScreen(TaxiPath[K - 1].Y, TaxiPath[K - 1].X), ToScreen(TaxiPath[K].Y, TaxiPath[K].X), Box.ExpandBy(-2 * S), FLinearColor(0.2f, 1.0f, 0.45f), 4.0f);
+		ClippedLine(ToScreen(TaxiPath[K - 1].Y, TaxiPath[K - 1].X), ToScreen(TaxiPath[K].Y, TaxiPath[K].X), Box.ExpandBy(-2 * S), FLinearColor(0.2f, 1.0f, 0.45f), float(FMath::Max(4.0, 6.0 * S)));   // as wide as a taxiway on the cockpit screen too
 	}
 	if (!Plane->GetTaxiText().IsEmpty())
 	{

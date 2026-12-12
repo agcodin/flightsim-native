@@ -1,4 +1,5 @@
 #include "Cockpit.h"
+#include "Components/LightComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -329,6 +330,22 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		}
 		Parts[K] = M;
 	}
+	// The flight deck takes light on channel 1 only: the sun (on channels 0 and 1) and its own lamps
+	// reach it, but the aircraft's landing, taxi and turnoff lights and the airport's don't shine
+	// through the panels from outside.
+	TArray<USceneComponent*> All;
+	GetChildrenComponents(true, All);
+	for (USceneComponent* C : All)
+	{
+		if (UPrimitiveComponent* P = Cast<UPrimitiveComponent>(C))
+		{
+			P->SetLightingChannels(false, true, false);
+		}
+		else if (ULightComponent* L = Cast<ULightComponent>(C))
+		{
+			L->SetLightingChannels(false, true, false);
+		}
+	}
 }
 
 // -CockpitLamps=N scales the flight deck lights, for tuning.
@@ -472,16 +489,45 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	{
 		return;
 	}
-	NextScreen = bLight ? int32(ECockpitDisplay::Nd) : NextScreen % (int32(ECockpitDisplay::Count) - 1) + 1;
-	// On the battery alone only the standby display has power.
+	// Each redraw of a screen costs several milliseconds of render time whatever is on it, so they
+	// go at a display's own rate rather than the frame rate: the PFD at 30 Hz and the others in
+	// turn, 25 a second between them (5 Hz each on the 777). At 100 fps that was 200 redraws a
+	// second and halved the frame rate on the flight deck.
+	const double Now = FPlatformTime::Seconds();
+	const bool bPfdDue = Now - LastPfdDraw >= 1.0 / 30.0;
+	const bool bOtherDue = Now - LastOtherDraw >= 1.0 / 25.0;
 	TArray<int32, TInlineAllocator<2>> Draw;
+	// On the battery alone only the standby display has power.
 	if (Ac == 0.0)
 	{
-		Draw.Add(int32(ECockpitDisplay::Standby));
+		if (bOtherDue)
+		{
+			Draw.Add(int32(ECockpitDisplay::Standby));
+			LastOtherDraw = Now;
+		}
+	}
+	else if (bLight)
+	{
+		// The G1000's two screens together, at the PFD's rate.
+		if (bPfdDue)
+		{
+			Draw = { int32(ECockpitDisplay::Pfd), int32(ECockpitDisplay::Nd) };
+			LastPfdDraw = Now;
+		}
 	}
 	else
 	{
-		Draw = { int32(ECockpitDisplay::Pfd), NextScreen };
+		if (bPfdDue)
+		{
+			Draw.Add(int32(ECockpitDisplay::Pfd));
+			LastPfdDraw = Now;
+		}
+		if (bOtherDue)
+		{
+			NextScreen = NextScreen % (int32(ECockpitDisplay::Count) - 1) + 1;
+			Draw.Add(NextScreen);
+			LastOtherDraw = Now;
+		}
 	}
 	for (const int32 K : Draw)
 	{
@@ -493,8 +539,8 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		UCanvas* Canvas = nullptr;
 		FVector2D Size;
 		FDrawToRenderTargetContext Context;
-		UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(this, Screens[K], Canvas, Size, Context);
 		const double T0 = FPlatformTime::Seconds();
+		UKismetRenderingLibrary::BeginDrawCanvasToRenderTarget(this, Screens[K], Canvas, Size, Context);
 		Hud->DrawDisplay(ECockpitDisplay(K), Canvas, Size);
 		UKismetRenderingLibrary::EndDrawCanvasToRenderTarget(this, Context);
 		// -CockpitScreenTimes logs each screen's slowest draw every few seconds, for profiling.

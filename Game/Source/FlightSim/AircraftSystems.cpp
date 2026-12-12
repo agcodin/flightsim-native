@@ -46,7 +46,7 @@ namespace
 			{ TEXT("ELEC PUMP C2"), { TEXT("OFF"), TEXT("ON") }, 1 },
 			{ TEXT("BEACON"), { TEXT("OFF"), TEXT("ON") }, 1 },
 			{ TEXT("NAV"), { TEXT("OFF"), TEXT("ON") }, 1 },
-			{ TEXT("LOGO"), { TEXT("OFF"), TEXT("ON") }, 0 },
+			{ TEXT("LOGO"), { TEXT("OFF"), TEXT("ON") }, 1 },
 			{ TEXT("WING"), { TEXT("OFF"), TEXT("ON") }, 0 },
 			{ TEXT("STROBE"), { TEXT("OFF"), TEXT("ON") }, 0 },
 			{ TEXT("TAXI"), { TEXT("OFF"), TEXT("ON") }, 0 },

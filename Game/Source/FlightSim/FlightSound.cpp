@@ -124,11 +124,13 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 			}
 			if (LitAmp[E] > 0.001f || LightOff[E] > 0.001f)
 			{
-				const float Burn = OnePole(BurnLp2[E], OnePole(BurnLp[E], Noise(), 220.0f, Rate), 220.0f, Rate);
-				Engine += Burn * LitAmp[E] * (0.5f + 1.2f * C);
-				// Light-off: the fuel catches all round the combustor at once, a low whump.
-				const float Whump = OnePole(WhumpLp[E], Noise(), 90.0f, Rate);
-				Engine += LightOff[E] * 3.5f * Whump;
+				// The combustor's rumble, deep and heavy: most of a big turbofan's sound at idle is
+				// below 150 Hz, a growl more felt than heard.
+				const float Burn = OnePole(BurnLp2[E], OnePole(BurnLp[E], Noise(), 140.0f, Rate), 140.0f, Rate);
+				Engine += Burn * LitAmp[E] * (1.1f + 2.0f * C);
+				// Light-off: the fuel catches all round the combustor at once, a long low whump.
+				const float Whump = OnePole(WhumpLp[E], Noise(), 60.0f, Rate);
+				Engine += LightOff[E] * 6.0f * Whump;
 			}
 			if (N < 0.01f)
 			{
@@ -139,8 +141,18 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 			const double Shaft = ShaftHzAt100 * N;
 			FanPhase[E] = FMath::Fmod(FanPhase[E] + TwoPi * Shaft * FanBlades / Rate, TwoPi);
 			ShaftPhase[E] = FMath::Fmod(ShaftPhase[E] + TwoPi * Shaft / Rate, TwoPi);
-			// The fan's blade-passing tone and its second harmonic.
-			Engine += (0.05f + 0.16f * N * N) * (float(FMath::Sin(FanPhase[E])) + 0.35f * float(FMath::Sin(2.0 * FanPhase[E])));
+			// The fan's blade-passing tone and its second harmonic, roughened by noise in a band
+			// round it so it hums like a fan rather than whistling like an oscillator.
+			const float FanBpf = float(Shaft * FanBlades);
+			const float BandIn = OnePole(FanBandLp[E], Noise(), FanBpf * 1.4f, Rate);
+			const float Band = BandIn - OnePole(FanBandHp[E], BandIn, FanBpf * 0.7f, Rate);
+			Engine += (0.035f + 0.11f * N * N) * (float(FMath::Sin(FanPhase[E])) + 0.3f * float(FMath::Sin(2.0 * FanPhase[E])))
+				+ (0.25f + 0.6f * N) * Band;
+			// The GE90's deep rumble: noise under 70 Hz that grows with thrust, swelling and fading
+			// slowly (the throb of air off a 3.25 m fan), so the engine has weight at idle too.
+			const float Sub = OnePole(SubLp2[E], OnePole(SubLp[E], Noise(), 70.0f, Rate), 70.0f, Rate);
+			const float Throb = 1.0f + 0.35f * OnePole(ThrobLp[E], Noise() * 40.0f, 1.5f, Rate);
+			Engine += Sub * (2.2f + 5.0f * N) * Throb;
 			// Above about 85% the fan tips go supersonic and the shaft's own harmonics come through as a buzz-saw.
 			const float Saw = FMath::Clamp((N - 0.85f) / 0.15f, 0.0f, 1.0f);
 			if (Saw > 0.0f)
@@ -153,7 +165,7 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 				Engine += 0.10f * Saw * Buzz;
 			}
 			// The roar: noise through two low-pass poles that open with thrust.
-			const float Cut = 250.0f + 1600.0f * N;
+			const float Cut = 160.0f + 1500.0f * N;
 			const float Roar = OnePole(RoarLp2[E], OnePole(RoarLp[E], Noise(), Cut, Rate), Cut, Rate);
 			Engine += Roar * (0.15f + 2.4f * N * N * N) * (1.0f + 0.8f * Now.Reverse);
 			// The left engine sits a little to the left.
@@ -228,6 +240,10 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 			Warn += 0.5f * ClackEnv * (FMath::Sin(2.0f * UE_PI * ClackTone) + 0.6f * Noise());
 			ClackEnv *= FMath::Exp(-1.0f / (0.012f * Rate));
 		}
+		// A low shelf on the engines: the cabin and the flight deck carry the low end of the engines
+		// far better than the high, which the oscillators alone left thin.
+		L += 0.8f * OnePole(ShelfL, L, 180.0f, Rate);
+		R += 0.8f * OnePole(ShelfR, R, 180.0f, Rate);
 		const float Common = Wind + Rumble + Motor + Thud + Warn;
 		const float Gain = 0.55f * Now.Volume;
 		L = FMath::Tanh((L + Common) * Gain);

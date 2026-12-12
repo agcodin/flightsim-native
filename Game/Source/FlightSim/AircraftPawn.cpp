@@ -164,6 +164,32 @@ AAircraftPawn::AAircraftPawn()
 		Spot->SetCastShadows(false);
 		LandingLights.Add(Spot);
 	}
+	auto MakeSpot = [&](const TCHAR* Name, const FVector& From, const FVector& Towards, float Cone, float Radius, const FLinearColor& Colour)
+	{
+		USpotLightComponent* Spot = CreateDefaultSubobject<USpotLightComponent>(Name);
+		Spot->SetupAttachment(Mesh);
+		Spot->SetRelativeLocationAndRotation(From, (Towards - From).Rotation());
+		Spot->SetIntensityUnits(ELightUnits::Candelas);
+		Spot->SetIntensity(0);
+		Spot->SetAttenuationRadius(Radius);
+		Spot->SetInnerConeAngle(Cone * 0.5f);
+		Spot->SetOuterConeAngle(Cone);
+		Spot->SetCastShadows(false);
+		Spot->SetLightColor(Colour);
+		return Spot;
+	};
+	// Positions from build.py: the stabiliser's upper surface 4.5 m out (x 69, z 7.45) lighting the
+	// fin about 12.5 m up; the fuselage side ahead of the wing lighting the leading edge and nacelle;
+	// the nose gear leg; and the wing roots' leading edges, turned 50 degrees out.
+	const FLinearColor Warm(1.0f, 0.93f, 0.82f);
+	for (const double Side : { -1.0, 1.0 })
+	{
+		const TCHAR* Sfx = Side < 0 ? TEXT("L") : TEXT("R");
+		LogoLights.Add(MakeSpot(*FString::Printf(TEXT("LogoLight%s"), Sfx), At(69.0, Side * 4.5, 7.45), At(66.0, 0, 12.0), 42.0f, 1800.0f, Warm));
+		WingLights.Add(MakeSpot(*FString::Printf(TEXT("WingLight%s"), Sfx), At(24.0, Side * 2.95, 6.3), At(30.0, Side * 12.0, 4.6), 22.0f, 3500.0f, Warm));
+		TurnoffLights.Add(MakeSpot(*FString::Printf(TEXT("TurnoffLight%s"), Sfx), At(24.6, Side * 4.6, 4.4), At(24.6 - 30.0, Side * (4.6 + 36.0), 0.0), 30.0f, 12000.0f, FLinearColor::White));
+	}
+	TaxiLight = MakeSpot(TEXT("TaxiLight"), At(5.6, 0, 2.1), At(-60.0, 0, 0.0), 26.0f, 15000.0f, FLinearColor::White);
 	Windows = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Windows"));
 	Windows->SetupAttachment(Mesh);
 	Windows->SetStaticMesh(Cube.Object);
@@ -354,6 +380,21 @@ void AAircraftPawn::BeginPlay()
 		bGroundPower = bColdDark;
 		bColdDarkStart = bColdDark;
 		UE_LOG(LogTemp, Log, TEXT("Systems: %s"), bColdDark ? TEXT("cold and dark") : TEXT("ready, engines running"));
+		// -SwitchOn=WING,TAXI (tests): turns those switches on by their names, _ for spaces.
+		FString SwitchOn;
+		if (FParse::Value(FCommandLine::Get(), TEXT("SwitchOn="), SwitchOn))
+		{
+			TArray<FString> Names;
+			SwitchOn.ParseIntoArray(Names, TEXT(","));
+			for (const FString& N : Names)
+			{
+				const int32 Sw = FAircraftSystems::Find(N.Replace(TEXT("_"), TEXT(" ")));
+				if (Sw >= 0 && !Systems.On(Sw))
+				{
+					Systems.Step(Sw, 1);
+				}
+			}
+		}
 	}
 	Super::BeginPlay();
 
@@ -1000,6 +1041,20 @@ void AAircraftPawn::UpdateLights(float DeltaSeconds)
 	{
 		L->SetIntensity(bLandingLights && bPower ? 70000.0f : 0.0f);   // about a quarter of what it was, which blew the ground out white
 	}
+	// The 777's own floodlights, by switch (other types have no switches for them).
+	auto Flood = [&](USpotLightComponent* L, FAircraftSystems::ESwitch Sw, float Candela)
+	{
+		const bool bOn = bSystems && bPower && Systems.On(Sw);
+		L->SetIntensity(bOn ? Candela * float(FMath::Max(Night, 0.15)) : 0.0f);
+		L->SetVisibility(bOn);
+	};
+	for (int32 K = 0; K < 2; ++K)
+	{
+		Flood(LogoLights[K], FAircraftSystems::Logo, 700.0f);
+		Flood(WingLights[K], FAircraftSystems::Wing, 900.0f);
+		Flood(TurnoffLights[K], K == 0 ? FAircraftSystems::TurnoffL : FAircraftSystems::TurnoffR, 30000.0f);
+	}
+	Flood(TaxiLight, FAircraftSystems::Taxi, 40000.0f);
 }
 
 void AAircraftPawn::SetParkedAtGate()

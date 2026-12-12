@@ -270,6 +270,17 @@ public:
 	/** Two landing lights in the wing roots (L). */
 	UPROPERTY(VisibleAnywhere, Category = "Lights")
 	TArray<TObjectPtr<class USpotLightComponent>> LandingLights;
+	/** The 777's other floodlights, each on its own overhead switch: the logo lights on the
+	 *  stabiliser shining up the fin, the wing inspection lights on the fuselage aimed at the wing's
+	 *  leading edge and engine, the nose gear's taxi light and the runway turnoff lights in the wing roots. */
+	UPROPERTY()
+	TArray<TObjectPtr<class USpotLightComponent>> LogoLights;
+	UPROPERTY()
+	TArray<TObjectPtr<class USpotLightComponent>> WingLights;
+	UPROPERTY()
+	TArray<TObjectPtr<class USpotLightComponent>> TurnoffLights;
+	UPROPERTY()
+	TObjectPtr<class USpotLightComponent> TaxiLight;
 
 	/** Lit cabin windows down both sides, shown at night. */
 	UPROPERTY(VisibleAnywhere, Category = "Lights")

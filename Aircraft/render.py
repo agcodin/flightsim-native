@@ -10,7 +10,7 @@ from mathutils import Vector, Euler
 
 args = sys.argv[sys.argv.index('--') + 1:]
 out = pathlib.Path(args[0]); out.mkdir(parents=True, exist_ok=True)
-views = args[1:] or ['side', 'top', 'front', 'quarter', 'rear', 'gear', 'engine', 'nose', 'noseside', 'nosetop']
+views = args[1:] or ['side', 'top', 'front', 'quarter', 'rear', 'gear', 'engine', 'nose', 'noseside', 'nosetop', 'pylon', 'pylonlow']
 
 sc = bpy.context.scene
 sc.render.engine = 'BLENDER_EEVEE' if 'BLENDER_EEVEE' in [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items] else 'BLENDER_EEVEE_NEXT'
@@ -84,6 +84,10 @@ for v in views:
         shoot('quarter', (hi.x + 42, 52, 14), (mid.x + 6, 0, 4), lens=40)
     elif v == 'gear':
         shoot('gear', (hi.x - 22, 16, 2.0), (hi.x - 34, 4, 2.2), lens=28)
+    elif v == 'pylon':      # side-on to the left engine and its pylon, from outboard
+        shoot('pylon', (hi.x - 30, 30, 3.6), (hi.x - 30, 9.6, 3.9), lens=50)
+    elif v == 'pylonlow':   # the engine from below and behind, for the pylon's aft fairing
+        shoot('pylonlow', (hi.x - 46, 20, 1.2), (hi.x - 31, 9.6, 3.6), lens=40)
     elif v == 'engine':
         shoot('engine', (hi.x - 14, 22, 3.5), (hi.x - 27, 9.5, 3.0), lens=35)
     elif v == 'noseside':   # orthographic close-up of the first 16 m, from the left

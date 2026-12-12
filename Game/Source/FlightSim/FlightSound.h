@@ -61,6 +61,7 @@ private:
 	bool bWasLit[2] = { false, false };
 	float RoarLp[2] = { 0, 0 }, RoarLp2[2] = { 0, 0 }, WindLp = 0, WindHp = 0, RumbleLp = 0, RumbleLp2 = 0, BumpLp = 0;
 	float ThumpAmp = 0;
+	float SubLp[2] = { 0, 0 }, SubLp2[2] = { 0, 0 }, ThrobLp[2] = { 0, 0 }, FanBandLp[2] = { 0, 0 }, FanBandHp[2] = { 0, 0 }, ShelfL = 0, ShelfR = 0;
 	double ShakerPhase = 0, ClackPhase = 0;
 	float ShakerLp = 0, ClackEnv = 0, ClackTone = 0;
 };

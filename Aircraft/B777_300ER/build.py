@@ -457,31 +457,67 @@ def build_engines(K):
                 rows.append(fan.verts([lead + (trail - lead) * t + thick * math.sin(math.pi * t) for t in (0, 0.25, 0.5, 0.75, 1.0)] +
                                       [lead + (trail - lead) * t - thick * math.sin(math.pi * t) for t in (0.75, 0.5, 0.25)]))
             fan.grid(rows, 'FanBlade', uv=lambda i, k: (0, 0))
-        # Pylon: an airfoil-section strut from the nacelle top (from x 26.3) up into the wing.
+        # Pylon and aft fairing, one loft from the fan cowl's top to under the flaps: flat sides
+        # about 0.9 m apart, a leading edge that climbs from the nacelle top (x 27.1) into the wing's
+        # leading edge, a 12 o'clock bifurcation inside the bypass duct down to the core cowl, and
+        # behind the core nozzle the tall blade-shaped aft fairing with a titanium heat shield on its
+        # underside, its bottom climbing to meet the wing near the flap trailing edge at x 40.3.
+        def prof(pts, ss):
+            if ss <= pts[0][0]: return pts[0][1]
+            for (s0, r0), (s1, r1) in zip(pts, pts[1:]):
+                if ss <= s1: return r0 + (r1 - r0) * (ss - s0) / max(s1 - s0, 1e-6)
+            return pts[-1][1]
+        def axis_at(x):
+            return o + ax * ((x - o.x) / ax.x)
+        def nac_top(x):
+            return axis_at(x).z + prof(outer, x - lip)
+        def core_top(x):
+            ss = x - lip
+            return axis_at(x).z + (prof(core, ss) if ss < s_core else prof(plug, ss))
+        fw = wing_frame(abs(y)); le_x, chord = fw[0].x, fw[1]
+        lo_z = lambda x: wing_point(abs(y), (x - le_x) / chord, -0.04).z
+        x_start, x_end = 27.1, 40.3
+        x_bif = lip + P['fan_depth'] + 0.6           # the bifurcation starts just behind the fan frame
+        z_heat0 = core_top(lip + s_core) + 0.02      # the fairing's bottom at the core nozzle
+        def bottom(x):
+            if x < x_bif: return nac_top(x) - 0.14
+            if x < lip + s_core: return core_top(x) - 0.06
+            t = (x - (lip + s_core)) / (x_end - (lip + s_core))
+            return z_heat0 + (lo_z(x_end) - 0.05 - z_heat0) * t ** 1.35
+        def top(x):
+            if x >= le_x: return lo_z(x) + 0.3
+            t = (x - x_start) / (le_x - x_start)
+            z0 = nac_top(x_start) - 0.14
+            return z0 + (lo_z(le_x) + 0.3 - z0) * math.sin(0.5 * math.pi * min(1.0, t)) ** 0.7
+        def half_w(x):
+            w = 0.46 * min(1.0, ((x - x_start) / 1.1) ** 0.5)
+            if x > 36.0: w *= max(0.1, 1.0 - ((x - 36.0) / (x_end - 36.0)) ** 1.6)
+            return max(w, 0.03)
         py = K.part(f'Pylon_{sname}')
-        le = wing_frame(abs(y))[0]
-        wz = wing_point(abs(y), 0.0, 0.0).z
-        z0 = P['eng_axis_z'] + mx - 0.2
+        nk = 24
+        xs = list(cosine_space(x_start, x_end, 44))
         rings = []
-        for t in cosine_space(0.0, 1.0, 8, ends=False):
-            z = z0 + (wz + 0.35 - z0) * t
-            x0 = 26.3 + t * (le.x - 0.9 - 26.3)
-            x1 = lip + s_fan_exit - 0.2 + t * (le.x + 3.5 - (lip + s_fan_exit - 0.2))
-            up, lo = symmetric(min(0.2, 1.0 / (x1 - x0)), n=14)
-            loop = up + list(reversed(lo))[1:-1]
-            rings.append(py.verts([Vector((x0 + u * (x1 - x0), y + side * zz * (x1 - x0), z)) for u, zz in loop]))
-        py.grid(rings, 'EnginePaint', uv=lambda i, k: (0, 0))
+        heat = []
+        for x in xs:
+            zb, zt = bottom(x), max(top(x), bottom(x) + 0.04)
+            zc, hh, w = 0.5 * (zb + zt), 0.5 * (zt - zb), half_w(x)
+            cy = axis_at(min(x, lip + s_core)).y
+            pts = []
+            for k in range(nk):
+                th = 2 * math.pi * k / nk
+                c, sn = math.cos(th), math.sin(th)
+                pw = 2.0 / (5.0 if sn > 0 else 2.6)   # boxy above, rounded underneath
+                yy = w * math.copysign(abs(c) ** pw, c)
+                zz = hh * math.copysign(abs(sn) ** pw, sn)
+                pts.append(Vector((x, cy + side * yy, zc + zz)))
+            rings.append(py.verts(pts))
+            heat.append(x > lip + s_core - 0.2)
+        mat_fn = lambda i, k: 'BareMetal' if heat[i] and math.sin(2 * math.pi * (k + 0.5) / nk) < -0.35 else 'EnginePaint'
+        py.grid(rings, 'EnginePaint', uv=lambda i, k: (0, 0), mat_fn=mat_fn)
+        py.ngon(rings[0], 'EnginePaint', flip=True)
         py.ngon(rings[-1], 'EnginePaint', flip=False)
         if side < 0:   # built mirrored on the left, which turns its faces inward
             bmesh.ops.reverse_faces(py.bm, faces=py.bm.faces[:])
-        # Aft pylon fairing: from behind the fan nozzle, under the wing, to x 40.2 at z 3.9-4.25.
-        af = K.part(f'PylonAft_{sname}')
-        lo_z = lambda x: wing_point(abs(y), (x - le.x) / wing_frame(abs(y))[1], -0.04).z
-        a0 = Vector((lip + s_fan_exit - 0.3, y, lo_z(lip + s_fan_exit) - 0.2))
-        a1 = Vector((40.2, y, 4.05))
-        d = a1 - a0
-        af.revolve(a0, d, [(0, 0.3), (1.2, 0.45), (0.55 * d.length, 0.45), (0.85 * d.length, 0.3), (d.length, 0.04)],
-                   'EnginePaint', n=20, cap_start='EnginePaint', cap_end='EnginePaint')
 
 
 # ====================================================================== tail
@@ -551,6 +587,90 @@ def build_tail(K):
         rings.append(df.verts([(x, -w, zt - 0.15), (x, -w * 0.6, zt + h * 0.6), (x, 0, zt + h), (x, w * 0.6, zt + h * 0.6), (x, w, zt - 0.15)]))
     df.grid(rings, 'TailPaint', closed=False, uv=lambda i, k: (0, 0))
     bmesh.ops.reverse_faces(df.bm, faces=df.bm.faces[:])
+
+
+# ====================================================================== small external details
+def build_details(K):
+    """The small parts that make it read as a real 777 up close: pitot probes, angle-of-attack vanes
+    and the TAT probe under the flight deck windows, blade antennas top and bottom, the SATCOM
+    fairing on the crown, the red beacon lenses, the logo light lenses on the stabiliser, the static
+    wicks on the wingtips and tail, and the APU inlet door. Placed from Boeing's airport planning
+    document and photographs; sizes are typical, not measured."""
+    d = K.part('Details')
+    def normal(x, th):
+        w, zt, zb, zm = section(x)
+        return Vector((0.0, math.sin(th), math.cos(th))).normalized()
+    def blade(x, th, h, c0, c1, sweep, t=0.035, mat='EnginePaint'):
+        n = normal(x, th)
+        base = surface_point(x, th) - n * 0.03
+        along = Vector((1, 0, 0))
+        side = n.cross(along).normalized() * (t / 2)
+        rle, rte = base, base + along * c0
+        tle = base + n * h + along * sweep
+        tte = tle + along * c1
+        quad = [rle, rte, tte, tle]
+        a = d.verts([q + side for q in quad]); b = d.verts([q - side for q in quad])
+        d.face(a, mat); d.face(list(reversed(b)), mat)
+        for k in range(4):
+            k2 = (k + 1) % 4
+            d.face((a[k2], a[k], b[k], b[k2]), mat)
+    def dome(x, th, r, h, mat, along=1.0):
+        n = normal(x, th)
+        c = surface_point(x, th) - n * 0.02
+        d.revolve(c, n, [(0.0, r), (0.45 * h, 0.82 * r), (0.8 * h, 0.5 * r), (h, 0.0)], mat, n=20)
+    def pitot(x, th, mast=0.13, tube=0.2):
+        n = normal(x, th)
+        root = surface_point(x, th) - n * 0.02
+        bend = root + n * mast + Vector((-0.04, 0, 0))
+        d.tube(root + Vector((0.05, 0, 0)), bend, 0.035, 'BareMetal', n=10, r2=0.02)
+        d.tube(bend + Vector((0.03, 0, 0)), bend - Vector((tube, 0, 0)), 0.014, 'BareMetal', n=10, r2=0.011)
+    D = math.radians
+    # Nose probes: two pitots on the left and one on the right, angle-of-attack vanes on both sides,
+    # the total air temperature probe on the left.
+    for x, th in ((4.55, -D(104)), (5.15, -D(112)), (4.55, D(104))):
+        pitot(x, th)
+    for side in (-1, 1):
+        blade(6.0, side * D(96), 0.13, 0.16, 0.08, 0.07, t=0.012, mat='DarkMetal')
+    blade(6.55, -D(124), 0.12, 0.09, 0.06, 0.05, t=0.03, mat='BareMetal')
+    # Antennas: VHF and ATC/TCAS blades on the crown and belly, GPS domes, the SATCOM fairing.
+    blade(8.2, 0.0, 0.32, 0.55, 0.28, 0.3)        # TCAS / ATC top
+    blade(14.5, 0.0, 0.42, 0.62, 0.3, 0.38)       # VHF 1
+    blade(20.5, D(180), 0.36, 0.56, 0.28, 0.32)   # VHF 2 (belly)
+    blade(9.2, D(180), 0.22, 0.4, 0.22, 0.2)      # ATC bottom
+    blade(52.0, D(180), 0.3, 0.5, 0.26, 0.28)     # VHF 3 (aft belly)
+    for x in (16.8, 17.4):
+        dome(x, 0.0, 0.11, 0.05, 'EnginePaint')
+    # SATCOM: a long low fairing on the crown aft of the wing.
+    satc = Vector((35.5, 0, ZC + R - 0.04))
+    d.revolve(satc - Vector((1.4, 0, 0)), Vector((1, 0, 0)), [(0.0, 0.0), (0.35, 0.22), (1.0, 0.33), (1.9, 0.33), (2.8, 0.0)],
+              'EnginePaint', n=24)
+    for v in d.bm.verts:
+        if 34.0 < v.co.x < 37.0 and abs(v.co.y) < 0.4 and v.co.z < satc.z:
+            v.co.z = satc.z   # flatten its bottom into the crown
+    # Beacon lenses (the aircraft's light sits in each): crown aft of the wing box, belly by the wing.
+    dome(30.0, 0.0, 0.15, 0.12, 'LensRed')
+    dome(22.0, D(180), 0.15, 0.1, 'LensRed')
+    # Logo lights: clear lenses on the stabiliser's upper surface, about 4.5 m out each side.
+    dih = math.tan(P['hs_dihedral'] * D2R)
+    for side in (-1, 1):
+        zl = P['hs_z'] + (4.5 - 2.1) * dih + 0.24
+        d.revolve(Vector((69.0, side * 4.5, zl - 0.03)), Vector((-0.5, -side * 0.45, 0.75)).normalized(),
+                  [(0.0, 0.1), (0.06, 0.09), (0.11, 0.0)], 'LensClear', n=16)
+    # Static wicks: thin rods off the trailing edges of the wingtips, the elevators and the rudder.
+    for side in (-1, 1):
+        for yy in (29.4, 30.6, 31.7):
+            te = wing_point(yy, 1.0, 0.0, side)
+            d.tube(te - Vector((0.03, 0, 0)), te + Vector((0.32, 0, 0.03)), 0.006, 'DarkMetal', n=6)
+        for yy in (8.5, 10.2):
+            te_x = interp(yy, [r[0] for r in P['hs_stations']], [r[2] for r in P['hs_stations']])
+            zz = P['hs_z'] + (yy - 2.1) * dih
+            d.tube(Vector((te_x - 0.03, side * yy, zz)), Vector((te_x + 0.28, side * yy, zz)), 0.006, 'DarkMetal', n=6)
+    for zz in (15.0, 16.6, 18.0):
+        te_x = interp(zz, [r[0] for r in P['fin_stations']], [r[2] for r in P['fin_stations']])
+        d.tube(Vector((te_x - 0.03, 0, zz)), Vector((te_x + 0.28, 0, zz - 0.02)), 0.006, 'DarkMetal', n=6)
+    # The APU's inlet door, open on the right side of the tail cone.
+    w, zt, zb, zm = section(66.6)
+    blade(66.2, D(55), 0.16, 0.7, 0.62, 0.05, t=0.03, mat='EnginePaint')
 
 
 # ====================================================================== landing gear
@@ -823,7 +943,7 @@ def main():
     K.material('WingPaint', base=(0.72, 0.74, 0.77), rough=0.4, metal=0.15)
     K.material('TailPaint', base=(0.06, 0.14, 0.34), rough=0.3, metal=0.0)
     K.material('EnginePaint', base=(0.9, 0.91, 0.92), rough=0.3)
-    K.material('BareMetal', base=(0.8, 0.81, 0.83), rough=0.22, metal=1.0)
+    K.material('BareMetal', base=(0.78, 0.79, 0.81), rough=0.38, metal=0.85)
     K.material('Inlet', base=(0.7, 0.72, 0.74), rough=0.35, metal=0.6)
     K.material('DarkMetal', base=(0.12, 0.12, 0.13), rough=0.5, metal=0.6)
     K.material('Exhaust', base=(0.35, 0.3, 0.27), rough=0.6, metal=0.8)
@@ -833,12 +953,15 @@ def main():
     K.material('Chrome', base=(0.95, 0.95, 0.96), rough=0.08, metal=1.0)
     K.material('Tyre', base=(0.03, 0.03, 0.03), rough=0.85)
     K.material('Hub', base=(0.6, 0.62, 0.64), rough=0.35, metal=0.9)
+    K.material('LensRed', base=(0.75, 0.04, 0.03), rough=0.08, metal=0.0)
+    K.material('LensClear', base=(0.85, 0.88, 0.9), rough=0.05, metal=0.2)
     build_fuselage(K)
     build_fairing(K)
     build_wings(K)
     build_engines(K)
     build_tail(K)
     build_gear(K)
+    build_details(K)
     # Frame (x aft, y right, z up) -> Blender (x forward, y left, z up), origin at the nose tip.
     to_blender = lambda p: Vector((-p.x, -p.y, p.z))
     K.build(to_blender)

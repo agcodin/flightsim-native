@@ -2,10 +2,10 @@
 
 <turbine_engine name="GE90-115B">
   <milthrust> 115300 	</milthrust>
-  <bypassratio>     9	</bypassratio>
+  <bypassratio>     6.6	</bypassratio>  <!-- the real ratio is about 9, but JSBSim uses this only for spool speed (90 / (BPR + 3) %/s); 6.6 gives the GE90-115B's roughly 8 s from idle to take-off thrust -->
   <tsfc>            0.30 	</tsfc>
   <bleed>           0.04	</bleed>
-  <idlen1>         30.0 	</idlen1>
+  <idlen1>         22.0 	</idlen1>  <!-- GE90-115B ground idle is about 21 to 23% N1 at 60% N2 -->
   <idlen2>         60.0 	</idlen2>
   <maxn1>         100.0 	</maxn1>
   <maxn2>         100.0 	</maxn2>

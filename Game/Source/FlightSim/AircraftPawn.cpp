@@ -1910,7 +1910,12 @@ void AAircraftPawn::UpdateSound(float DeltaSeconds)
 	for (int32 E = 0; E < 2 && E < FDM->EngineStates.Num(); ++E)
 	{
 		Out.N1[E] = float(GetEngineN1(E));
+		Out.N2[E] = float(FDM->EngineStates[E].N2);
+		// Without the systems model, an engine turning is taken to be lit.
+		Out.bLit[E] = bSystems ? (!Systems.bCutoff[E] && Out.N2[E] > 15.0f) : Out.N2[E] > 15.0f;
+		Out.bStarter[E] = bSystems && Systems.bStarter[E];
 	}
+	Out.bApu = bSystems && Systems.bApuRunning;
 	Out.Reverse = bReverse ? 1.0f : 0.0f;
 	Out.FanRpmAt100 = float(GetType().FanRpmAtFull);
 	Out.FanBlades = GetType().FanBlades;

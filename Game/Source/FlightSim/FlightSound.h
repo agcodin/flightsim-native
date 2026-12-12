@@ -8,6 +8,10 @@
 struct FFlightSoundState
 {
 	float N1[2] = { 0.0f, 0.0f };   // percent
+	float N2[2] = { 0.0f, 0.0f };   // percent, the core: its compressor whine and the start
+	bool bStarter[2] = { false, false };   // the air turbine starter is turning the core
+	bool bLit[2] = { false, false };       // burning fuel (after light-off)
+	bool bApu = false;                     // the APU is running (heard faintly from the tail)
 	float Reverse = 0.0f;           // 0 stowed, 1 deployed
 	float IasKts = 0.0f;
 	float GroundSpeedKts = 0.0f;
@@ -24,7 +28,10 @@ struct FFlightSoundState
 };
 
 /**
- * The aircraft's sound, made from noise and oscillators rather than recordings: each engine's fan
+ * The aircraft's sound, made from noise and oscillators rather than recordings. A GE90 start: the
+ * air turbine starter's rising whine and the hiss of bleed air in the duct, the core's compressor
+ * whine climbing with N2 (38 first-stage blades at 9,332 rpm, so about 5.9 kHz at 100%), then at
+ * light-off a low whump as the fuel catches and the combustion rumble that stays. Then each engine's fan
  * tone at its blade-passing frequency (the GE90's 22 blades, so about 190 Hz at idle and 860 Hz at
  * full thrust), the buzz-saw tones of the fan tips above 85% N1, the compressor whine, and the jet's
  * roar, louder with the reversers out; wind noise that rises with airspeed; the rumble of the
@@ -48,6 +55,10 @@ private:
 	FFlightSoundState Target, Now;
 	uint32 Seed = 22222;
 	double FanPhase[2] = { 0, 0 }, ShaftPhase[2] = { 0, 0 }, WhinePhase[2] = { 0, 0 }, MotorPhase = 0, ThumpPhase = 0;
+	double StarterPhase[2] = { 0, 0 }, CoreShaftPhase[2] = { 0, 0 }, ApuPhase = 0;
+	float StarterAmp[2] = { 0, 0 }, LitAmp[2] = { 0, 0 }, LightOff[2] = { 0, 0 }, ApuAmp = 0;
+	float HissLp[2] = { 0, 0 }, HissHp[2] = { 0, 0 }, BurnLp[2] = { 0, 0 }, BurnLp2[2] = { 0, 0 }, WhumpLp[2] = { 0, 0 }, ApuLp = 0;
+	bool bWasLit[2] = { false, false };
 	float RoarLp[2] = { 0, 0 }, RoarLp2[2] = { 0, 0 }, WindLp = 0, WindHp = 0, RumbleLp = 0, RumbleLp2 = 0, BumpLp = 0;
 	float ThumpAmp = 0;
 	double ShakerPhase = 0, ClackPhase = 0;

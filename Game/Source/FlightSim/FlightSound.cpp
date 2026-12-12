@@ -40,12 +40,25 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 	// Parameters glide to their targets over about 0.1 s, so steps in the sim don't click.
 	const float Glide = 1.0f - FMath::Exp(-1.0f / (0.1f * Rate));
 	const float ThumpDecay = FMath::Exp(-1.0f / (0.22f * Rate));
+	const float LightOffDecay = FMath::Exp(-1.0f / (0.7f * Rate));
 	for (int32 F = 0; F < Frames; ++F)
 	{
 		for (int32 E = 0; E < 2; ++E)
 		{
 			Now.N1[E] = Approach(Now.N1[E], Target.N1[E], Glide);
+			Now.N2[E] = Approach(Now.N2[E], Target.N2[E], Glide);
+			// The starter valve opens and closes over about half a second; the flame takes a second
+			// or two to settle after light-off.
+			StarterAmp[E] = Approach(StarterAmp[E], Target.bStarter[E] ? 1.0f : 0.0f, Glide * 0.2f);
+			LitAmp[E] = Approach(LitAmp[E], Target.bLit[E] ? 1.0f : 0.0f, Glide * 0.06f);
+			if (Target.bLit[E] && !bWasLit[E] && Now.N2[E] < 45.0f)
+			{
+				LightOff[E] = 1.0f;   // a start, not a sim that begins with the engines running
+			}
+			bWasLit[E] = Target.bLit[E];
+			LightOff[E] *= LightOffDecay;
 		}
+		ApuAmp = Approach(ApuAmp, Target.bApu ? 1.0f : 0.0f, Glide * 0.02f);
 		Now.Reverse = Approach(Now.Reverse, Target.Reverse, Glide);
 		Now.IasKts = Approach(Now.IasKts, Target.IasKts, Glide);
 		Now.GroundSpeedKts = Approach(Now.GroundSpeedKts, Target.bOnGround ? Target.GroundSpeedKts : 0.0f, Glide);
@@ -81,16 +94,53 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 		for (int32 E = 0; E < 2 && !Target.bPiston; ++E)
 		{
 			const float N = FMath::Clamp(Now.N1[E] / 100.0f, 0.0f, 1.15f);
+			const float C = FMath::Clamp(Now.N2[E] / 100.0f, 0.0f, 1.1f);
+			if (N < 0.01f && C < 0.005f && StarterAmp[E] < 0.001f)
+			{
+				continue;
+			}
+			float Engine = 0.0f;
+			// The air turbine starter: a small turbine geared to the core, spun by APU bleed air. Its
+			// whine rises from about 1 kHz to 6 kHz as it brings the core up to cutout (near 50% N2),
+			// over the hiss of the air in the duct.
+			if (StarterAmp[E] > 0.001f)
+			{
+				const double StarterHz = 1000.0 + 5000.0 * FMath::Min(C / 0.5f, 1.0f);
+				StarterPhase[E] = FMath::Fmod(StarterPhase[E] + TwoPi * StarterHz / Rate, TwoPi);
+				const float Tone = float(FMath::Sin(StarterPhase[E])) + 0.45f * float(FMath::Sin(2.0 * StarterPhase[E])) + 0.2f * float(FMath::Sin(3.0 * StarterPhase[E]));
+				const float Hiss = OnePole(HissLp[E], Noise(), 5000.0f, Rate);
+				const float Duct = Hiss - OnePole(HissHp[E], Hiss, 1500.0f, Rate);
+				Engine += StarterAmp[E] * ((0.015f + 0.03f * FMath::Min(C / 0.4f, 1.0f)) * Tone + 0.22f * Duct);
+			}
+			// The core: its compressor's first stage passing (38 blades at 155.5 Hz shaft speed at
+			// 100% N2), the shaft's own hum, and once lit the rumble of the combustor.
+			if (C > 0.005f)
+			{
+				const double CoreHz = 155.5 * C;
+				WhinePhase[E] = FMath::Fmod(WhinePhase[E] + TwoPi * CoreHz * 38.0 / Rate, TwoPi);
+				CoreShaftPhase[E] = FMath::Fmod(CoreShaftPhase[E] + TwoPi * CoreHz / Rate, TwoPi);
+				Engine += (0.006f + 0.028f * C) * float(FMath::Sin(WhinePhase[E]));
+				Engine += 0.03f * C * C * (float(FMath::Sin(CoreShaftPhase[E])) + 0.5f * float(FMath::Sin(2.0 * CoreShaftPhase[E])));
+			}
+			if (LitAmp[E] > 0.001f || LightOff[E] > 0.001f)
+			{
+				const float Burn = OnePole(BurnLp2[E], OnePole(BurnLp[E], Noise(), 220.0f, Rate), 220.0f, Rate);
+				Engine += Burn * LitAmp[E] * (0.5f + 1.2f * C);
+				// Light-off: the fuel catches all round the combustor at once, a low whump.
+				const float Whump = OnePole(WhumpLp[E], Noise(), 90.0f, Rate);
+				Engine += LightOff[E] * 3.5f * Whump;
+			}
 			if (N < 0.01f)
 			{
+				L += Engine * (E == 0 ? 0.62f : 0.38f);
+				R += Engine * (E == 0 ? 0.38f : 0.62f);
 				continue;
 			}
 			const double Shaft = ShaftHzAt100 * N;
 			FanPhase[E] = FMath::Fmod(FanPhase[E] + TwoPi * Shaft * FanBlades / Rate, TwoPi);
 			ShaftPhase[E] = FMath::Fmod(ShaftPhase[E] + TwoPi * Shaft / Rate, TwoPi);
-			WhinePhase[E] = FMath::Fmod(WhinePhase[E] + TwoPi * (2600.0 + 3800.0 * N) / Rate, TwoPi);
 			// The fan's blade-passing tone and its second harmonic.
-			float Engine = (0.05f + 0.16f * N * N) * (float(FMath::Sin(FanPhase[E])) + 0.35f * float(FMath::Sin(2.0 * FanPhase[E])));
+			Engine += (0.05f + 0.16f * N * N) * (float(FMath::Sin(FanPhase[E])) + 0.35f * float(FMath::Sin(2.0 * FanPhase[E])));
 			// Above about 85% the fan tips go supersonic and the shaft's own harmonics come through as a buzz-saw.
 			const float Saw = FMath::Clamp((N - 0.85f) / 0.15f, 0.0f, 1.0f);
 			if (Saw > 0.0f)
@@ -102,7 +152,6 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 				}
 				Engine += 0.10f * Saw * Buzz;
 			}
-			Engine += (0.012f + 0.03f * N) * float(FMath::Sin(WhinePhase[E]));
 			// The roar: noise through two low-pass poles that open with thrust.
 			const float Cut = 250.0f + 1600.0f * N;
 			const float Roar = OnePole(RoarLp2[E], OnePole(RoarLp[E], Noise(), Cut, Rate), Cut, Rate);
@@ -112,6 +161,15 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 			R += Engine * (E == 0 ? 0.38f : 0.62f);
 		}
 
+		// The APU in the tail: a turbine whine near 1.2 kHz and a low exhaust hum, faint up front.
+		if (ApuAmp > 0.001f)
+		{
+			ApuPhase = FMath::Fmod(ApuPhase + TwoPi * 1180.0 / Rate, TwoPi);
+			const float Hum = OnePole(ApuLp, Noise(), 160.0f, Rate);
+			const float Apu = ApuAmp * (0.012f * float(FMath::Sin(ApuPhase)) + 0.25f * Hum);
+			L += Apu * 0.5f;
+			R += Apu * 0.5f;
+		}
 		// Wind: band-limited noise, louder and brighter with speed.
 		const float Ias = FMath::Max(Now.IasKts, 0.0f);
 		const float WindAmp = FMath::Square(Ias / 300.0f) * 0.9f;
@@ -239,10 +297,30 @@ bool UFlightSoundComponent::RenderTest(const FString& Path)
 	FFlightSynth Synth;
 	Synth.SetSampleRate(Rate);
 	TArray<float> Samples;
+	// First a GE90 start from cold, one engine, a second at a time: APU on, starter in, the core
+	// turning up, light-off at 22% N2, starter cutout at 50%, then idle (22% N1, 60% N2).
+	{
+		const float Core[] = { 0, 4, 9, 14, 18, 22, 26, 31, 36, 42, 48, 52, 56, 59, 60, 60 };
+		const float Fan[] = { 0, 0, 1, 2, 3, 4, 6, 8, 11, 14, 17, 19, 21, 22, 22, 22 };
+		for (int32 T = 0; T < UE_ARRAY_COUNT(Core); ++T)
+		{
+			FFlightSoundState S;
+			S.bApu = true;
+			S.N2[1] = Core[T];
+			S.N1[1] = Fan[T];
+			S.bStarter[1] = T >= 1 && Core[T] < 50.0f;
+			S.bLit[1] = Core[T] >= 22.0f;
+			Synth.SetState(S);
+			const int32 At = Samples.AddUninitialized(Rate * 2);
+			Synth.Render(&Samples[At], Rate, 2);
+		}
+	}
 	for (const FStep& St : Steps)
 	{
 		FFlightSoundState S;
 		S.N1[0] = S.N1[1] = St.N1;
+		S.N2[0] = S.N2[1] = 60.0f + 0.4f * (St.N1 - 22.0f);   // about 60% at idle to 91% at full thrust
+		S.bLit[0] = S.bLit[1] = true;
 		S.IasKts = St.Ias;
 		S.GroundSpeedKts = St.Gs;
 		S.bOnGround = St.bGround;

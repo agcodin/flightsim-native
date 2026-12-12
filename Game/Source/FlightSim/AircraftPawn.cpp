@@ -249,6 +249,10 @@ void AAircraftPawn::BeginPlay()
 	{
 		SetView(2 + FMath::Clamp(PaxStart, 1, 3));   // -PaxView=1..3 starts at a cabin window
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("OverheadView")))
+	{
+		SetView(6);   // -OverheadView starts looking up at the overhead panel
+	}
 	bWantTowerView = FParse::Param(FCommandLine::Get(), TEXT("TowerCam"));
 	FParse::Value(FCommandLine::Get(), TEXT("CockpitLook="), CockpitYaw);
 	FParse::Value(FCommandLine::Get(), TEXT("CockpitPitch="), CockpitPitch);
@@ -606,7 +610,7 @@ void AAircraftPawn::OnLook(const FInputActionValue& V)
 	if (IsCockpitView())
 	{
 		CockpitYaw = FMath::Clamp(CockpitYaw + D.X * 1.5, -160.0, 160.0);
-		CockpitPitch = FMath::Clamp(CockpitPitch + D.Y * 1.5, -70.0, 60.0);
+		CockpitPitch = FMath::Clamp(CockpitPitch + D.Y * 1.5, -70.0, bOverheadView ? 89.0 : 60.0);
 		return;
 	}
 	if (PaxView > 0)
@@ -1083,7 +1087,8 @@ void AAircraftPawn::ApplyType()
 			Windows->AddInstance(FTransform(FRotator::ZeroRotator, At(FVector(X, Side * T.WindowY, T.WindowZ)), FVector(T.WindowW, 0.02, T.WindowH)));
 		}
 	}
-	NoseCamera->SetRelativeLocation(At(T.Cockpit.Eye));
+	EyeRel = At(T.Cockpit.Eye);
+	NoseCamera->SetRelativeLocation(EyeRel);
 	// A light aircraft's panel sits lower in the view, so its pilot looks further down at it.
 	CockpitPitch = T.Cockpit.bLight ? -20.0 : -12.0;
 	Cockpit->Build(T.Cockpit);
@@ -1095,19 +1100,25 @@ void AAircraftPawn::OnCameraToggle()
 	// windows (behind the left wing, behind the right, ahead of the left wing), then the tower if
 	// there is one, and back.
 	FVector Eye;
-	const int32 Now = TowerCamera->IsActive() ? 2 : PaxView > 0 ? 2 + PaxView : NoseCamera->IsActive() ? 1 : 0;
+	const int32 Now = TowerCamera->IsActive() ? 2 : PaxView > 0 ? 2 + PaxView : bOverheadView ? 6 : NoseCamera->IsActive() ? 1 : 0;
 	const bool bTower = AAirportActor::FindTowerEye(GetWorld(), GetActorLocation(), Eye);
 	int32 Next = 0;
 	switch (Now)
 	{
 	case 0: Next = 1; break;
-	case 1: Next = HasCabinWindows() ? 3 : bTower ? 2 : 0; break;
+	case 1: Next = HasOverhead() ? 6 : HasCabinWindows() ? 3 : bTower ? 2 : 0; break;
+	case 6: Next = HasCabinWindows() ? 3 : bTower ? 2 : 0; break;
 	case 3: Next = 4; break;
 	case 4: Next = 5; break;
 	case 5: Next = bTower ? 2 : 0; break;
 	default: Next = 0; break;
 	}
 	SetView(Next);
+}
+
+bool AAircraftPawn::HasOverhead() const
+{
+	return !GetType().Cockpit.bLight;
 }
 
 bool AAircraftPawn::HasCabinWindows() const
@@ -1132,10 +1143,28 @@ void AAircraftPawn::PaxEye(int32 View, FVector& At, FRotator& Look) const
 
 void AAircraftPawn::SetView(int32 View)
 {
-	const bool bNose = View == 1;
+	const bool bWasOverhead = bOverheadView;
+	bOverheadView = View == 6 && HasOverhead();
+	const bool bNose = View == 1 || bOverheadView;
+	// The overhead view: on the centreline between the seats, 25 cm below the eye and 5 cm ahead,
+	// looking nearly straight up so the panel's rows read the right way up, with a wider lens.
+	if (bOverheadView)
+	{
+		NoseCamera->SetRelativeLocation(FVector(EyeRel.X + 5.0, 0.0, EyeRel.Z - 25.0));
+		NoseCamera->SetFieldOfView(95.0f);
+		CockpitPitch = 82.0;
+		CockpitYaw = 0.0;
+	}
+	else if (bWasOverhead)
+	{
+		NoseCamera->SetRelativeLocation(EyeRel);
+		NoseCamera->SetFieldOfView(80.0f);
+		CockpitPitch = -12.0;
+		CockpitYaw = 0.0;
+	}
 	PaxView = View >= 3 && View <= 5 && HasCabinWindows() ? View - 2 : 0;
 	NoseCamera->SetActive(bNose);
-	ChaseCamera->SetActive(View == 0 || (View >= 3 && PaxView == 0));
+	ChaseCamera->SetActive(View == 0 || (View >= 3 && View <= 5 && PaxView == 0));
 	TowerCamera->SetActive(View == 2);
 	PaxCamera->SetActive(PaxView > 0);
 	if (PaxView > 0)

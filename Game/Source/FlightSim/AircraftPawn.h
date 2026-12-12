@@ -233,6 +233,10 @@ public:
 	UPROPERTY()
 	TObjectPtr<UCameraComponent> PaxCamera;
 	int32 PaxView = 0;            // 1 to 3 while PaxCamera is in use
+	/** View 6: the flight deck camera on the centreline, low, looking up at the overhead panel. */
+	bool bOverheadView = false;
+	FVector EyeRel = FVector::ZeroVector;   // the captain's eye, the flight deck camera's usual place
+	bool HasOverhead() const;
 	double PaxYaw = 0, PaxPitch = 0;   // the mouse look on top of the window's own direction
 	/** Where and which way the passenger camera for View (3 to 5) looks, in the mesh's space. */
 	void PaxEye(int32 View, FVector& At, FRotator& Look) const;

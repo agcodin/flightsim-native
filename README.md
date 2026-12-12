@@ -262,6 +262,17 @@ the field. The log gets a `VNAV` line every 20 s.
 
 ![VNAV at 12,000 ft, with the top of descent on the map](docs/screens/vnav_top_of_descent.png)
 
+### The overhead view
+
+On the airliners, V now stops at an overhead view between the flight deck and the cabin windows.
+It puts the flight deck camera on the centreline between the seats, a little below eye height,
+looking nearly straight up with a wide lens. The whole overhead panel fits on screen, with the
+windshield end at the bottom so the labels read the right way up. Clicks and the scroll wheel
+work the switches as they do from the seat, and the mouse look still turns the view.
+`-OverheadView` starts there.
+
+![The 777 overhead panel from the overhead view](docs/screens/overhead_view.png)
+
 ### Planned flights (the Flight panel)
 
 The Flight button, under ATC in the left-hand bar, plans and flies a whole trip between two

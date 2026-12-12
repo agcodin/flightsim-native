@@ -57,6 +57,8 @@ struct FCockpitSpec
 	TArray<FVector4> Windows = { FVector4(-180, 27, -25, 18), FVector4(33, 67, -25, 15), FVector4(75, 108, -20, 10) };
 	/** Degrees the windshield's outer edge (the first two windows) moves inboard from its foot to its top, as the panes lean in. */
 	double WindshieldLean = 0.0;
+	/** Per window, how its top and bottom edges move (degrees of elevation per degree of azimuth outwards), so side windows can taper. */
+	TArray<FVector2D> WindowSlope;
 	/** A post on the centreline between the two halves of the windshield. */
 	bool bCentrePost = true;
 

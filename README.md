@@ -759,7 +759,11 @@ own paint showed. Rendered checks now look for the dark asphalt to tell the two 
 of 0.025 degrees (about 2.8 km) loaded within 7 km while below 6,000 m and dropped past 10 km.
 Buildings come from Overture's prebuilt tiles in `Game/Data/Buildings` where there is one
 (OpenStreetMap with Microsoft's and Google's footprints, most with heights; these were made for the
-browser sim and are copied from it), else from OpenStreetMap through Overpass. They are extruded
+browser sim and are copied from it). Everywhere else they come from OpenFreeMap's vector tiles
+(`VectorTiles.*`): zoom 14 Mapbox Vector Tiles from https://tiles.openfreemap.org, built from
+OpenStreetMap, with building heights, woods and parks, cached in `Saved/VectorCache`. Overpass is
+only the fallback when those tiles can't be fetched. Near Boston that gives about 100,000 buildings
+in 42 tiles within two minutes, where Overpass managed 2 tiles. They are extruded
 from their outlines in a spread of wall colours with windows lit at night. Woods, parks and single
 trees mapped in OpenStreetMap become instanced broadleaf and conifer trees. Buildings the airport
 already drew are left out, and so is any tree or building on a runway strip (105 m either side and
@@ -914,18 +918,23 @@ adds a test stick that sweeps its axes, and `-Panel=Controls` opens the panel at
 ## Sound
 
 `UFlightSoundComponent` (`Game/Source/FlightSim/FlightSound.*`) makes the aircraft's sound from
-oscillators and filtered noise, with no recordings. Each engine has a fan tone at its blade-passing
-frequency (22 blades on the GE90, so about 190 Hz at idle and 860 Hz at full thrust) and a
-compressor whine. Above 85% N1 it adds the buzz-saw tones of the fan tips, and its roar opens up
+oscillators and filtered noise, with no recordings. Its balance was tuned against spectrograms and
+band levels of GE90 start and take-off recordings (analysed only). Each engine's loudest part at
+start and idle is the fan's moan, resonant noise round its blade-passing frequency (22 blades on the
+GE90, so it climbs from about 100 Hz to 240 Hz at idle and sits near 770 Hz at take-off thrust), with
+a second harmonic. Light-off brings a deep roar that fades over about 10 s, the starter and core
+whines are 30 to 40 dB down, and a sub-70 Hz rumble swells and fades with thrust. In the cockpit or
+the cabin the whole mix is muffled by a 240 Hz filter. Above 85% N1 it adds the buzz-saw tones of the fan tips, and its roar opens up
 with thrust and gets louder with the reversers out. The left engine sits a little to the left. Wind
 noise rises with airspeed, the wheels rumble on the runway with the odd bump, the gear and flap
 motors hum while they move, and touchdown gives a thump that is stronger the harder the landing.
 Pausing mutes it. `-Volume=0.5` sets the level (0 to 2), and `-nosound` turns it off.
 
-`-SoundTest` renders 19 s of it (idle, take-off roll, climb with the gear coming up, cruise, the
+`-SoundTest` renders about 60 s of it (a 40 s start from cold, then from the cabin idle, take-off roll, climb with the gear coming up, cruise, the
 approach with the gear going down, and a 400 fpm touchdown with reversers) to
-`Game/Saved/SoundTest.wav` without needing an audio device. In that file the fan tone stands 20 to
-45 times above the frequencies next to it, and the touchdown thump shows at 52 Hz.
+`Game/Saved/SoundTest.wav` without needing an audio device. Its band levels (40-150, 150-400,
+400-1000 and 1000-4000 Hz) read 0, -9, -19 and -21 dB at light-off against 0, -8, -21 and -27 dB in a
+recording, and 0, -8, -14 and -20 dB for the cabin take-off against 0, -5, -15 and -22 dB.
 
 ## AI traffic
 

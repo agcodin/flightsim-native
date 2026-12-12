@@ -52,6 +52,12 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - **HUD:** the panels have a faint edge, the autopilot mode strip only shows while something is engaged, and turbofans show N2 over the N1 bars.
 - **Test runs are silent:** -FlightTest, -RenderOffscreen and -unattended runs mute the game and the spoken callouts even without -nosound.
 
+## Done on 2026-12-12 (evening)
+
+- **Windows:** each pane now has a dark frame, clipped as a band round the window so both edges are clean. The No. 2 window's top falls aft, and the No. 3 window is smaller and tapers (`WindowSlope` in the spec). The shell is finer (288 round, 2.5 cm along) and the cockpit still holds about 70 fps on the ground.
+- **Circuit breakers:** P11, the overhead circuit breaker panel, sits aft of P5 over the pilots' heads. It has nine labelled groups of 70 breakers, each group tagged for hover. They don't pull yet.
+- **Exterior lights:** the logo, wing, taxi and runway turnoff lights now light the airframe and ground, each on its own switch. Logo lights start on.
+
 ## Next steps, in order
 
 1. **Screens in direct sun.** By day, sunlight on the display glass washes every screen out to white. The display material needs much less reflection.
@@ -76,6 +82,8 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - `-CockpitScreenTimes` logs each screen's slowest draw, and `-CockpitSkipScreen=N` skips one (99 skips all).
 - `-OverheadView` starts in the overhead view (V reaches it after the flight deck).
 - `-PaxView=1..3` starts at a cabin window: behind the left wing, behind the right, ahead of the left.
+- `-SwitchOn=WING,TAXI,TURNOFF_L` turns 777 switches on at the start (names as in the hover text, `_` for spaces).
+- `-CockpitLook=N` starts the cockpit camera at that yaw, for screenshots.
 - `-Flight=KSFO-KSMF` plans and flies a flight 2 s in (add `-Cruise=FL350` for a set level).
   `-Airport=KSMF -Runway=17R -Approach=25 -Flight=KSFO-KSMF` tests only the vectors and landing.
 

@@ -57,7 +57,10 @@ FCockpitSpec FCockpitSpec::B777()
 	// The windscreen's top sits 20 degrees up and its outer edge leans in 11 degrees towards the top,
 	// as on the exterior model, whose panes are 0.62 m tall about a metre ahead of the eye. It used to
 	// open 32 degrees up as a plain rectangle, half as tall again as the panes seen from outside.
-	S.Windows = { FVector4(-180, 20, -21, 20), FVector4(20, 29, -8, 20), FVector4(32, 67, -10, 20), FVector4(75, 125, -27, 15) };
+	// The No. 2 (sliding) window's top falls a little aft; the No. 3 window is smaller and tapers, its
+	// top falling and its sill rising towards the aft post, as in photos from the seat.
+	S.Windows = { FVector4(-180, 20, -21, 20), FVector4(20, 29, -8, 20), FVector4(32, 67, -11, 20), FVector4(75, 118, -15, 14) };
+	S.WindowSlope = { FVector2D(0, 0), FVector2D(0, 0), FVector2D(-0.14, 0.03), FVector2D(-0.2, 0.16) };
 	S.WindshieldLean = 11.0;
 	return S;
 }
@@ -117,9 +120,10 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	};
 	// The windows, as directions from the pilot on that side: the windshield, then the two side
 	// windows, with a post between each and one on the centreline.
-	auto InWindow = [&](const FVector& P)
+	// Grow (degrees) widens every window, for the dark frame round each pane.
+	auto InWindow = [&](const FVector& P, double Grow = 0.0)
 	{
-		if (Spec.bCentrePost && FMath::Abs(P.Y) < 0.05)
+		if (Spec.bCentrePost && FMath::Abs(P.Y) < (Grow > 0.0 ? 0.025 : 0.05))
 		{
 			return false;
 		}
@@ -138,7 +142,9 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 				const FVector4& W1 = Spec.Windows[1];
 				Outer = FMath::Min(W.Y, W1.Y - Spec.WindshieldLean * FMath::Clamp((El - W1.Z) / FMath::Max(W1.W - W1.Z, 1.0), 0.0, 1.0));
 			}
-			if (Az > W.X && Az < Outer && El > W.Z && El < W.W)
+			const FVector2D Slope = Spec.WindowSlope.IsValidIndex(Wi) ? Spec.WindowSlope[Wi] : FVector2D::ZeroVector;
+			const double Into = FMath::Max(Az - W.X, 0.0);
+			if (Az > W.X - Grow && Az < Outer + Grow && El > W.Z + Slope.Y * Into - Grow && El < W.W + Slope.X * Into + Grow)
 			{
 				return true;
 			}
@@ -154,9 +160,49 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 
 	// Shell, skipping everything under the floor. Each piece a window's edge crosses is clipped
 	// along the edge (found by bisection), so the windows come out with clean sides.
-	auto Solid = [&](double X, double T) { FVector Unused; return !InWindow(Surface(X, T, Unused)); };
-	const int32 Na = 96;
-	const double Dx = 0.05;
+	// The frame is the band between each window and the same window grown by FrameDeg: clipped
+	// like the windows, so both of its edges are clean.
+	constexpr double FrameDeg = 2.6;
+	auto Wallish = [&](double X, double T) { FVector Unused; return !InWindow(Surface(X, T, Unused), FrameDeg); };
+	auto Frameish = [&](double X, double T) { FVector Unused; const FVector P = Surface(X, T, Unused); return InWindow(P, FrameDeg) && !InWindow(P); };
+	const FLinearColor FrameCol = Spec.Layout == ECockpitLayout::B777 ? FLinearColor(0.035f, 0.03f, 0.027f) : Lining * 0.35f;
+	const int32 Na = 288;     // about 4 cm round and 2.5 cm along
+	const double Dx = 0.025;
+	auto Clip = [&](const FVector2D (&Corner)[4], const TFunctionRef<bool(double, double)> Keep, const FLinearColor& Col)
+	{
+		bool bIn[4];
+		for (int32 Q = 0; Q < 4; ++Q)
+		{
+			bIn[Q] = Keep(Corner[Q].X, Corner[Q].Y);
+		}
+		TArray<FVector2D, TInlineAllocator<8>> Poly;
+		for (int32 Q = 0; Q < 4; ++Q)
+		{
+			const FVector2D A = Corner[Q], B = Corner[(Q + 1) % 4];
+			if (bIn[Q])
+			{
+				Poly.Add(A);
+			}
+			if (bIn[Q] != bIn[(Q + 1) % 4])
+			{
+				// Bisect for the edge between A and B.
+				double Lo = 0, Hi = 1;
+				for (int32 It = 0; It < 12; ++It)
+				{
+					const double M = (Lo + Hi) / 2;
+					const FVector2D P = FMath::Lerp(A, B, M);
+					(Keep(P.X, P.Y) == bIn[Q] ? Lo : Hi) = M;
+				}
+				Poly.Add(FMath::Lerp(A, B, (Lo + Hi) / 2));
+			}
+		}
+		for (int32 Q = 1; Q + 1 < Poly.Num(); ++Q)
+		{
+			FVector Na0, Na1, Na2;
+			const FVector P0 = Surface(Poly[0].X, Poly[0].Y, Na0), P1 = Surface(Poly[Q].X, Poly[Q].Y, Na1), P2 = Surface(Poly[Q + 1].X, Poly[Q + 1].Y, Na2);
+			Body.Tri(P0, P1, P2, Na0, Na1, Na2, Col);
+		}
+	};
 	for (double X = Spec.ShellX0; X < Spec.ShellX1 - 1e-6; X += Dx)
 	{
 		const double X2 = FMath::Min(X + Dx, Spec.ShellX1);
@@ -169,38 +215,14 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 				continue;
 			}
 			const FVector2D Corner[4] = { { X, T0 }, { X2, T0 }, { X2, T1 }, { X, T1 } };
-			bool bSolid[4];
-			for (int32 Q = 0; Q < 4; ++Q)
+			const bool bAllWall = Wallish(X, T0) && Wallish(X2, T0) && Wallish(X2, T1) && Wallish(X, T1);
+			if (bAllWall)
 			{
-				bSolid[Q] = Solid(Corner[Q].X, Corner[Q].Y);
+				Clip(Corner, Wallish, Wall);
+				continue;
 			}
-			TArray<FVector2D, TInlineAllocator<8>> Poly;
-			for (int32 Q = 0; Q < 4; ++Q)
-			{
-				const FVector2D A = Corner[Q], B = Corner[(Q + 1) % 4];
-				if (bSolid[Q])
-				{
-					Poly.Add(A);
-				}
-				if (bSolid[Q] != bSolid[(Q + 1) % 4])
-				{
-					// Bisect for the edge of the window between A and B.
-					double Lo = 0, Hi = 1;
-					for (int32 It = 0; It < 12; ++It)
-					{
-						const double M = (Lo + Hi) / 2;
-						const FVector2D P = FMath::Lerp(A, B, M);
-						(Solid(P.X, P.Y) == bSolid[Q] ? Lo : Hi) = M;
-					}
-					Poly.Add(FMath::Lerp(A, B, (Lo + Hi) / 2));
-				}
-			}
-			for (int32 Q = 1; Q + 1 < Poly.Num(); ++Q)
-			{
-				FVector Na0, Na1, Na2;
-				const FVector P0 = Surface(Poly[0].X, Poly[0].Y, Na0), P1 = Surface(Poly[Q].X, Poly[Q].Y, Na1), P2 = Surface(Poly[Q + 1].X, Poly[Q + 1].Y, Na2);
-				Body.Tri(P0, P1, P2, Na0, Na1, Na2, Wall);
-			}
+			Clip(Corner, Wallish, Wall);
+			Clip(Corner, Frameish, FrameCol);
 		}
 	}
 	// The aft bulkhead. The nose end stays open: from the seat it shows through the windshield, where

@@ -981,6 +981,43 @@ void BuildB777Deck(const FCockpitKit& K)
 					 "K OUTFLOW MAN: drives the outflow valves open or closed in manual;K LANDING ALT: sets the landing altitude by hand, push for AUTO;D LDG ALT: shows the selected landing altitude") },
 		};
 		const FVector Eye = E(0, 0, 0);
+		// P11, the overhead circuit breaker panel, aft of the system panels over the pilots' heads:
+		// labelled groups of breakers, each a black cap in a white collar (white shows on a pulled one).
+		{
+			const FVector A = E(Edge[2].X - 0.02, C, Edge[2].Y + 0.005), B = E(Edge[2].X - 0.66, C, Edge[2].Y + 0.02);
+			const FFace F = FFace::Axes((A + B) / 2, FVector(0, 1, 0), B - A, Eye);
+			const double L = (A - B).Size() / 2;
+			F.Rect(K.Body, -HalfW - 0.03, -L, HalfW + 0.03, L, -0.002, Tan777 * 0.7f);
+			K.Label(F, 0, L - 0.018, TEXT("P11  OVERHEAD CIRCUIT BREAKER PANEL"), 0.011, 0.001);
+			const TCHAR* Groups[3][3] = {
+				{ TEXT("FLIGHT CONTROLS"), TEXT("AUTOFLIGHT"), TEXT("COMMUNICATIONS") },
+				{ TEXT("ELECTRICAL"), TEXT("FUEL"), TEXT("HYDRAULIC") },
+				{ TEXT("NAVIGATION"), TEXT("AIR CONDITIONING"), TEXT("ANTI-ICE   LIGHTS") } };
+			const double Pitch = 0.0165, ColW = 2 * HalfW / 3;
+			const int32 Cols = 14, Rows = 5;
+			for (int32 Pc = 0; Pc < 3; ++Pc)
+			{
+				for (int32 Pr = 0; Pr < 3; ++Pr)
+				{
+					const double U0 = -HalfW + Pc * ColW + 0.5 * (ColW - (Cols - 1) * Pitch);
+					const double Vt = -L + 0.03 + (Pr + 1) * (2 * L - 0.07) / 3;   // the group's top (aft) edge
+					K.Label(F, -HalfW + (Pc + 0.5) * ColW, Vt - 0.006, Groups[Pc][Pr], 0.0075, 0.001);
+					F.Rect(K.Body, U0 - 0.009, Vt - 0.013 - Rows * Pitch, U0 + (Cols - 1) * Pitch + 0.009, Vt - 0.012, -0.001, Tan777 * 0.55f);
+					for (int32 Br = 0; Br < Rows; ++Br)
+					{
+						for (int32 Bc = 0; Bc < Cols; ++Bc)
+						{
+							const double U = U0 + Bc * Pitch, V = Vt - 0.02 - Br * Pitch;
+							F.Rect(K.Body, U - 0.0055, V - 0.0055, U + 0.0055, V + 0.0055, 0.0005, FLinearColor(0.5f, 0.5f, 0.48f));
+							F.Block(K.Body, U - 0.0036, V - 0.0036, U + 0.0036, V + 0.0036, 0.011, FLinearColor(0.02f, 0.02f, 0.022f));
+						}
+					}
+					K.Control(TEXT("P11 CIRCUIT BREAKERS"), FString(Groups[Pc][Pr]).Replace(TEXT("   "), TEXT(" ")) + TEXT(" BREAKERS"), ECockpitControl::Button,
+						F.P(U0 + 0.5 * (Cols - 1) * Pitch, Vt - 0.02 - 0.5 * (Rows - 1) * Pitch), 0.06,
+						TEXT("circuit breakers for these systems, all in"), F.Normal, F.Up);
+				}
+			}
+		}
 		for (int32 S = 0; S < 2; ++S)
 		{
 			const FVector A = E(Edge[S].X, C, Edge[S].Y), B = E(Edge[S + 1].X, C, Edge[S + 1].Y);

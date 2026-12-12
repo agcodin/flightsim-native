@@ -769,6 +769,30 @@ void UCockpitComponent::BuildSwitchParts()
 			HandleControl.Add(K);
 			continue;
 		}
+		// A circuit breaker: the cap and, behind it, the white collar that a pulled one shows.
+		if (T.Name.StartsWith(TEXT("CB ")))
+		{
+			const FVector N = T.Normal, U = T.Up, R = FVector::CrossProduct(U, N);
+			FDeck D;
+			D.Origin = T.At;
+			auto Prism = [&](double H, double Out0, double Out1, const FLinearColor& Col)
+			{
+				const FVector C0 = T.At + N * Out0, C1 = T.At + N * Out1;
+				const FVector Cr[4] = { -R * H - U * H, R * H - U * H, R * H + U * H, -R * H + U * H };
+				for (int32 Q = 0; Q < 4; ++Q)
+				{
+					const FVector& A = Cr[Q];
+					const FVector& B = Cr[(Q + 1) % 4];
+					D.Quad(C0 + A, C0 + B, C1 + B, C1 + A, ((A + B) / 2).GetSafeNormal(), Col);
+				}
+				D.Quad(C1 + Cr[0], C1 + Cr[1], C1 + Cr[2], C1 + Cr[3], N, Col);
+			};
+			Prism(0.0042, -0.009, 0.0005, FLinearColor(0.9f, 0.9f, 0.86f));   // the collar, inside the panel while the breaker is in
+			Prism(0.0036, 0.0005, 0.011, FLinearColor(0.02f, 0.02f, 0.022f));
+			Breakers.Add(NewMesh(D, T.At, Structure));
+			BreakerControl.Add(K);
+			continue;
+		}
 		// A push button's legend: the lower bar of its cap, lit with a word when the switch needs
 		// noticing (OFF, fuel pump PRESS, bus tie ISLN), and ground power's AVAIL above its ON.
 		if (T.Kind != ECockpitControl::Button || T.Normal.IsZero() || Sw == FAircraftSystems::XfeedFwd || Sw == FAircraftSystems::XfeedAft)
@@ -778,6 +802,7 @@ void UCockpitComponent::BuildSwitchParts()
 		const bool bPump = Sw >= FAircraftSystems::FwdPumpL && Sw <= FAircraftSystems::CtrPumpR;
 		const bool bTie = Sw == FAircraftSystems::BusTieL || Sw == FAircraftSystems::BusTieR;
 		const bool bExt = Sw == FAircraftSystems::ExtPwrPri || Sw == FAircraftSystems::ExtPwrSec;
+		const bool bFaults = (Sw >= FAircraftSystems::EngPumpL && Sw <= FAircraftSystems::ElecPumpC2) || Sw == FAircraftSystems::PackL || Sw == FAircraftSystems::PackR;
 		const double S = T.Radius / 0.3;   // the panel cell's size (see SubPanel)
 		const FVector Right = FVector::CrossProduct(T.Up, T.Normal);
 		auto Legend = [&](double V, const TCHAR* Word, const FLinearColor& Col, uint8 Mode)
@@ -811,6 +836,10 @@ void UCockpitComponent::BuildSwitchParts()
 		else
 		{
 			Legend(-0.12, bPump ? TEXT("PRESS") : bTie ? TEXT("ISLN") : TEXT("OFF"), bPump || bTie ? Amber : White, 1);
+			if (bFaults)
+			{
+				Legend(0.1, TEXT("FAULT"), Amber, 4);   // on, but the pump or pack isn't delivering
+			}
 		}
 	}
 }
@@ -823,6 +852,12 @@ void UCockpitComponent::UpdateSwitchParts(double Dc)
 		const bool bRun = !Systems || Systems->On(Sw);
 		Handles[K]->SetRelativeLocation(ToUe(Controls[HandleControl[K]].At + FVector(0, 0, bRun ? -0.004 : -0.024)));
 	}
+	for (int32 K = 0; K < Breakers.Num(); ++K)
+	{
+		const FCockpitControlTag& T = Controls[BreakerControl[K]];
+		const bool bIn = !Systems || Systems->On(SwitchOf(T));
+		Breakers[K]->SetRelativeLocation(ToUe(T.At + T.Normal * (bIn ? 0.0 : 0.0085)));
+	}
 	for (int32 K = 0; K < Annuns.Num(); ++K)
 	{
 		const int32 Sw = SwitchOf(Controls[AnnunControl[K]]);
@@ -834,6 +869,7 @@ void UCockpitComponent::UpdateSwitchParts(double Dc)
 			case 1: bLit = !Systems->On(Sw); break;                               // OFF, PRESS or ISLN
 			case 2: bLit = Systems->On(Sw) && Systems->bExtAvailable; break;     // ground power ON
 			case 3: bLit = !Systems->On(Sw) && Systems->bExtAvailable; break;    // ground power AVAIL
+			case 4: bLit = Systems->Fault(Sw); break;                            // pump or pack FAULT
 			default: break;
 			}
 		}
@@ -850,7 +886,7 @@ int32 UCockpitComponent::ControlAt(const FVector& Origin, const FVector& Dir) co
 	const FTransform& Xf = GetComponentTransform();
 	const FVector O = Xf.InverseTransformPosition(Origin), D = Xf.InverseTransformVectorNoScale(Dir).GetSafeNormal();
 	int32 Best = INDEX_NONE;
-	double BestT = 1e9;
+	double BestT = 1e9, BestMiss = 1e9;
 	for (int32 K = 0; K < Controls.Num(); ++K)
 	{
 		const FVector P = ToUe(Controls[K].At);
@@ -861,10 +897,13 @@ int32 UCockpitComponent::ControlAt(const FVector& Origin, const FVector& Dir) co
 			continue;
 		}
 		const double Miss = FVector::Dist(O + D * T, P), R = FMath::Max(Controls[K].Radius * 100.0, 2.5);   // at least a fingertip, so small knobs are easy to hit
-		if (Miss < R && T < BestT)
+		// The nearest along the ray wins, unless two are about as far (packed breakers, a row of
+		// buttons): then the one the ray passes closest to its middle.
+		if (Miss < R && (T < BestT - 3.0 || (T < BestT + 3.0 && Miss / R < BestMiss)))
 		{
 			Best = K;
 			BestT = T;
+			BestMiss = Miss / R;
 		}
 	}
 	return Best;

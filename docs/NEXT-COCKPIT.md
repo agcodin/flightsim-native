@@ -55,15 +55,24 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 ## Done on 2026-12-12 (evening)
 
 - **Windows:** each pane now has a dark frame, clipped as a band round the window so both edges are clean. The No. 2 window's top falls aft, and the No. 3 window is smaller and tapers (`WindowSlope` in the spec). The shell is finer (288 round, 2.5 cm along) and the cockpit still holds about 70 fps on the ground.
-- **Circuit breakers:** P11, the overhead circuit breaker panel, sits aft of P5 over the pilots' heads. It has nine labelled groups of 70 breakers, each group tagged for hover. They don't pull yet.
+- **Circuit breakers:** P11, the overhead circuit breaker panel, sits aft of P5 over the pilots' heads. It has nine labelled groups of 70 breakers.
 - **Exterior lights:** the logo, wing, taxi and runway turnoff lights now light the airframe and ground, each on its own switch. Logo lights start on.
+
+## Done on 2026-12-12 (night)
+
+- **Overhead order:** a 777 systems study guide's scan order gives the columns (navigation and flight controls, electrical, then the second column with the hydraulics). The aft row is now ADIRU and flight controls over the electrical panel on the left, hydraulics in the centre, and air conditioning on the right. Fuel jettison has its own panel left of the fuel pumps.
+- **Working breakers:** 32 of P11's breakers are real switches (`CB ...` in `FAircraftSystems`). Each pulls out 8.5 mm to show its white collar and cuts what it powers. Hover picks the breaker the ray passes closest to when several are about as far.
+- **Hydraulics and packs:** three hydraulic systems with engine, electric, air driven and demand pumps and the RAT. Controls, flaps, gear retraction, steering and the autopilot depend on them. Packs pressurize a modelled cabin altitude. Pumps and packs light FAULT.
+- **Aft wall:** a full bulkhead with the flight deck door (frame, panels, lever, viewer, lock light), the first observer's seat folded against it, a coat closet with the crash axe, flashlight and halon bottle, and the P6 breaker panel on the right sidewall.
+- **Side consoles:** a bevelled inboard edge, a darker top plate, a speaker grille, a cup holder, the headset jacks and a map light.
 
 ## Next steps, in order
 
 1. **Screens in direct sun.** By day, sunlight on the display glass washes every screen out to white. The display material needs much less reflection.
 2. **Seats in sun.** The seats read pale only where direct sun lands on them. Their leather is already near-black, so this is the lighting, the same problem as the screens.
 3. **Switch legends by day.** The lit legends are easy to see at night but faint in daylight on the bright overhead.
-4. **Packs and hydraulics.** Their switches move and light but do nothing yet.
+4. **More switches with effects.** Anti-ice, window heat, recirculation fans, trim air and the outflow valves still only move.
+5. **Breakers by hand.** P11's static breakers and P6 are scenery. Only the 32 named ones pull.
 
 ## Deferred by the user (exterior)
 
@@ -79,6 +88,7 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - `-CockpitLamps=N` scales the lamps, and `-CockpitFill=N` sets the daylight fill in candelas.
 - `-DumpCockpitControls` writes Game/Saved/CockpitControls.csv.
 - `-CockpitPitch=N` starts the cockpit camera at that pitch, for screenshots.
+- `-SwitchOff=CB_PACK_L,ENG_PUMP_L` turns 777 switches off at the start (a breaker's off is PULLED). The test log then shows a `SysState:` line every 10 s.
 - `-CockpitScreenTimes` logs each screen's slowest draw, and `-CockpitSkipScreen=N` skips one (99 skips all).
 - `-OverheadView` starts in the overhead view (V reaches it after the flight deck).
 - `-PaxView=1..3` starts at a cabin window: behind the left wing, behind the right, ahead of the left.

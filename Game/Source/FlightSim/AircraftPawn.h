@@ -391,6 +391,8 @@ private:
 	TObjectPtr<class UFlightSoundComponent> Sound;
 	void UpdateSound(float DeltaSeconds);
 	double LastGearPos = -1, LastFlapDeg = -1;
+	/** The flap command the surfaces last got, held while they can't move. */
+	double HeldFlapCmd = -1;
 	int32 AtisRequests = 0;
 	int32 MapRange = 0;
 	bool bShowHelp = false;

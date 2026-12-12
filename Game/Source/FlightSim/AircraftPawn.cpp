@@ -380,18 +380,23 @@ void AAircraftPawn::BeginPlay()
 		bGroundPower = bColdDark;
 		bColdDarkStart = bColdDark;
 		UE_LOG(LogTemp, Log, TEXT("Systems: %s"), bColdDark ? TEXT("cold and dark") : TEXT("ready, engines running"));
-		// -SwitchOn=WING,TAXI (tests): turns those switches on by their names, _ for spaces.
-		FString SwitchOn;
-		if (FParse::Value(FCommandLine::Get(), TEXT("SwitchOn="), SwitchOn))
+		// -SwitchOn=WING,TAXI and -SwitchOff=CB_PACK_L,ENG_PUMP_L (tests): sets those switches by
+		// their names, _ for spaces. Off is the first position (a breaker's PULLED).
+		for (const bool bOn : { true, false })
 		{
+			FString List;
+			if (!FParse::Value(FCommandLine::Get(), bOn ? TEXT("SwitchOn=") : TEXT("SwitchOff="), List, false))   // false: keep reading past the commas
+			{
+				continue;
+			}
 			TArray<FString> Names;
-			SwitchOn.ParseIntoArray(Names, TEXT(","));
+			List.ParseIntoArray(Names, TEXT(","));
 			for (const FString& N : Names)
 			{
 				const int32 Sw = FAircraftSystems::Find(N.Replace(TEXT("_"), TEXT(" ")));
-				if (Sw >= 0 && !Systems.On(Sw))
+				if (Sw >= 0 && Systems.On(Sw) != bOn)
 				{
-					Systems.Step(Sw, 1);
+					Systems.Step(Sw, bOn ? 1 : -10);
 				}
 			}
 		}
@@ -719,6 +724,12 @@ void AAircraftPawn::OnGearToggle()
 	{
 		return;
 	}
+	// Raising it needs the centre hydraulics and the gear control breaker; it always comes down,
+	// by gravity if need be (the alternate extension).
+	if (bDown && bSystems && !Systems.bGearUpWorks)
+	{
+		return;
+	}
 	FDM->Commands.GearDown = bDown ? 0.0 : 1.0;
 }
 
@@ -937,6 +948,9 @@ void AAircraftPawn::UpdateSystems(float DeltaSeconds)
 		In.bRunning[E] = FDM->EngineStates.IsValidIndex(E) && FDM->EngineStates[E].Running;
 	}
 	In.bExtAvailable = bGroundPower;
+	In.AltitudeFt = FDM->AircraftState.AltitudeASLFt;
+	In.IasKts = FDM->AircraftState.CalibratedAirSpeedKts;
+	In.bAirborne = !IsOnGround();
 	// -FlightTestColdStart: a crew's cold and dark start, with the state logged every 5 s.
 	static const bool bColdTest = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestColdStart"));
 	if (bColdTest)
@@ -946,7 +960,8 @@ void AAircraftPawn::UpdateSystems(float DeltaSeconds)
 		static const FStep Steps[] = {
 			{ 2, FS::Battery }, { 3, FS::ExtPwrPri }, { 5, FS::Apu }, { 5, FS::Apu },
 			{ 52, FS::ApuGen }, { 52, FS::ApuBleed }, { 53, FS::FwdPumpL }, { 53, FS::AftPumpL }, { 53, FS::FwdPumpR }, { 53, FS::AftPumpR },
-			{ 54, FS::Beacon }, { 54, FS::Nav }, { 55, FS::StartR }, { 66, FS::FuelCtlR }, { 100, FS::StartL }, { 111, FS::FuelCtlL } };
+			{ 54, FS::Beacon }, { 54, FS::Nav }, { 54, FS::ElecPumpC1 }, { 54, FS::ElecPumpC2 }, { 54, FS::DemandL }, { 54, FS::DemandR },
+			{ 54, FS::AirDemandC1 }, { 54, FS::AirDemandC2 }, { 54, FS::EngPumpL }, { 54, FS::EngPumpR }, { 54, FS::PackL }, { 54, FS::PackR }, { 55, FS::StartR }, { 66, FS::FuelCtlR }, { 100, FS::StartL }, { 111, FS::FuelCtlL } };
 		static int32 Next = 0;
 		static double Clock = 0, LastLog = 0;
 		Clock += DeltaSeconds;
@@ -970,6 +985,24 @@ void AAircraftPawn::UpdateSystems(float DeltaSeconds)
 		}
 	}
 	Systems.Tick(DeltaSeconds, In);
+	if (bFlightTest)
+	{
+		// Every 10 s in a test: hydraulics, packs, the cabin and the alert list.
+		static double SysClock = 0, SysLast = -10;
+		SysClock += DeltaSeconds;
+		if (SysClock - SysLast >= 10.0)
+		{
+			SysLast = SysClock;
+			FString Msgs;
+			for (const TPair<FString, bool>& M : Systems.Messages)
+			{
+				Msgs += (M.Value ? TEXT(" [") : TEXT(" (")) + M.Key + (M.Value ? TEXT("]") : TEXT(")"));
+			}
+			UE_LOG(LogTemp, Log, TEXT("SysState: %.0f s  alt %.0f ft  hyd %.0f/%.0f/%.0f  ctl %.2f flaps %d gearup %d ap %d  packs %d%d  cabin %.0f ft %+.0f fpm |%s"), SysClock,
+				In.AltitudeFt, Systems.HydPsi[0], Systems.HydPsi[1], Systems.HydPsi[2], Systems.ControlPower, Systems.bFlapsWork, Systems.bGearUpWorks, Systems.bAutoflight,
+				Systems.bPack[0], Systems.bPack[1], Systems.CabinAltFt, Systems.CabinRateFpm, *Msgs);
+		}
+	}
 	for (int32 E = 0; E < FDM->EngineCommands.Num() && E < 2; ++E)
 	{
 		FEngineCommand& C = FDM->EngineCommands[E];
@@ -1014,12 +1047,12 @@ void AAircraftPawn::UpdateLights(float DeltaSeconds)
 	const bool bOnGround = FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel; });
 	// With the 777's switches, each light follows its own switch and needs AC power.
 	const bool bPower = !bSystems || Systems.bAc;
-	const bool bStrobes = bPower && (bSystems ? Systems.On(FAircraftSystems::Strobe) : !bOnGround || FDM->AircraftState.GroundSpeedKts > 30.0);
-	const bool bBeacon = bPower && (!bSystems || Systems.On(FAircraftSystems::Beacon));
+	const bool bStrobes = bPower && (bSystems ? Systems.Powered(FAircraftSystems::Strobe) : !bOnGround || FDM->AircraftState.GroundSpeedKts > 30.0);
+	const bool bBeacon = bPower && (!bSystems || Systems.Powered(FAircraftSystems::Beacon));
 	const double S = FMath::Fmod(LightClock, 1.2), B = FMath::Fmod(LightClock, 1.0);
 	const bool bStrobeNow = bStrobes && (S < 0.06 || (S > 0.16 && S < 0.22));
 	const bool bTopNow = bBeacon && B < 0.12, bBottomNow = bBeacon && B > 0.5 && B < 0.62;
-	const bool bNav = bPower && (!bSystems || Systems.On(FAircraftSystems::Nav));
+	const bool bNav = bPower && (!bSystems || Systems.Powered(FAircraftSystems::Nav));
 	for (const int32 K : { int32(NavLeft), int32(NavRight), int32(NavTail) })
 	{
 		ExtLights[K]->SetVisibility(bNav);
@@ -1039,12 +1072,12 @@ void AAircraftPawn::UpdateLights(float DeltaSeconds)
 	FlashLights[3]->SetIntensity(bBottomNow ? 60.0f * Night * Inside : 0.0f);
 	for (USpotLightComponent* L : LandingLights)
 	{
-		L->SetIntensity(bLandingLights && bPower ? 70000.0f : 0.0f);   // about a quarter of what it was, which blew the ground out white
+		L->SetIntensity(bLandingLights && bPower && (!bSystems || Systems.On(FAircraftSystems::CbLanding)) ? 70000.0f : 0.0f);   // about a quarter of what it was, which blew the ground out white
 	}
 	// The 777's own floodlights, by switch (other types have no switches for them).
 	auto Flood = [&](USpotLightComponent* L, FAircraftSystems::ESwitch Sw, float Candela)
 	{
-		const bool bOn = bSystems && bPower && Systems.On(Sw);
+		const bool bOn = bSystems && bPower && Systems.Powered(Sw);
 		L->SetIntensity(bOn ? Candela * float(FMath::Max(Night, 0.15)) : 0.0f);
 		L->SetVisibility(bOn);
 	};
@@ -1480,6 +1513,10 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 		}
 		// The gamepad's sticks go through the pitch, roll and rudder bindings' deadzone and curve too.
 		const FJoyAxisBinding &PB = Joy.Axis(EJoyFn::Pitch), &RB = Joy.Axis(EJoyFn::Roll), &YB = Joy.Axis(EJoyFn::Yaw);
+		if (bSystems && !Systems.bAutoflight)
+		{
+			AP.bOn = false;   // no flight director computer to fly it
+		}
 		if (!AP.bOn)
 		{
 			Elevator = FMath::Clamp(Elevator - PitchInput * 0.5 * DeltaSeconds, -1.0, 1.0);
@@ -1522,17 +1559,27 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 		AP.SpeedKts = FMath::Clamp(AP.SpeedKts + ApSpeedInput * 10.0 * DeltaSeconds, 120.0, 340.0);
 	}
 	FFlightControlCommands& C = FDM->Commands;
-	C.Elevator = Elevator;
-	C.Aileron = Aileron;
-	C.Rudder = Rudder;
+	// The surfaces move on hydraulic pressure: with all three systems flat they trail to neutral.
+	const double Hyd = bSystems ? Systems.ControlPower : 1.0;
+	C.Elevator = Elevator * Hyd;
+	C.Aileron = Aileron * Hyd;
+	C.Rudder = Rudder * Hyd;
 	// One control steers like both the tiller (70 degrees) and the pedals (7 degrees): full
 	// deflection gives the sharpest turn the tyres can hold at this speed, about 0.08 g sideways
 	// on a 31.2 m wheelbase, so the nosewheel rolls instead of ploughing. That is the full 70
 	// degrees below about 5 kt, 22 at 15 kt, and the pedals' 7 from 27 kt up.
 	const double Speed = FDM->AircraftState.GroundSpeedKts * 0.514444;
 	const double MaxSteerDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(GetType().Wheelbase * 0.08 * 9.81, Speed * Speed)), 7.0, 70.0);
-	C.Steer = Rudder * MaxSteerDeg / 70.0;
-	C.Flap = FlapDetentsDeg[FlapDetent] / FlapDetentsDeg.Last();
+	// Nosewheel steering runs on the centre system (the tug steers on a push).
+	C.Steer = bSystems && !Systems.bHyd[1] && !bPushback ? 0.0 : Rudder * MaxSteerDeg / 70.0;
+	// Without the centre system or the flap control breaker the flaps stay where they are, whatever
+	// the lever says.
+	const double FlapCmd = FlapDetentsDeg[FlapDetent] / FlapDetentsDeg.Last();
+	if (!bSystems || Systems.bFlapsWork || HeldFlapCmd < 0.0)
+	{
+		HeldFlapCmd = FlapCmd;
+	}
+	C.Flap = HeldFlapCmd;
 	UpdateAutobrake(DeltaSeconds);
 	const double Brake = bBrakesHeld || bJoyBrakes ? 1.0 : (bAutobrakeActive ? AutobrakeHold : 0.0);
 	C.LeftBrake = FMath::Max(Brake, JoyBrakeL);

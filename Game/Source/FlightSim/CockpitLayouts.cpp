@@ -525,7 +525,7 @@ namespace
 // eye to photos of 777-200LR and -300ER flight decks on Wikimedia Commons, as linear colours.
 const FLinearColor Tan777(0.115f, 0.085f, 0.055f),   // the grey-brown of the photos (was a lighter, redder tan)
 	 Mcp777(0.11f, 0.075f, 0.045f), Hood777(0.035f, 0.026f, 0.02f),
-	Cream(0.55f, 0.52f, 0.44f), Unlit(0.09f, 0.09f, 0.085f);
+	Cream(0.55f, 0.52f, 0.44f), Unlit(0.09f, 0.09f, 0.085f), Steel777(0.22f, 0.22f, 0.23f);
 
 /** One control in a panel's spec: its kind letter, its name and what it does. */
 struct FItem
@@ -737,6 +737,128 @@ void Lever777(const FCockpitKit& K, EPart P, const FVector& Pivot, double Height
 }
 }
 
+/**
+ * The 777's aft flight deck, from photos of 777-200LR and -300ER decks: a full bulkhead across the
+ * fuselage at X with the flight deck door on the centreline, the first observer's seat folded against
+ * the wall right of it, a coat closet left of it with the crash axe, a flashlight and the halon
+ * extinguisher, and the P6 circuit breaker panel on the right sidewall behind the first officer.
+ */
+static void AftWall777(const FCockpitKit& K, const FEye& E, double X, double Floor)
+{
+	const double C = E.C;
+	const FVector Fwd(-1, 0, 0), Up(0, 0, 1), Right(0, 1, 0);
+	const FLinearColor Wall = Tan777 * 0.9f, Frame = Hood777 * 1.6f, Seam(0.02f, 0.017f, 0.014f), AxeRed(0.45f, 0.03f, 0.02f), Steel(0.25f, 0.25f, 0.26f);
+	double HalfW, Top, Bottom;
+	K.Section(K.Spec.Eye.X - X, HalfW, Top, Bottom);
+	const double Ceil = Top - K.Spec.Eye.Z, Low = Bottom - K.Spec.Eye.Z;
+	// The bulkhead, filling the fuselage's section (a superellipse a little inside the shell) so the
+	// shell's dark end no longer shows round a narrow door.
+	{
+		const double Mid = (Ceil + Low) / 2, H = (Ceil - Low) / 2 * 0.995, W = HalfW * 0.995;
+		const int32 N = 64;
+		const FVector Centre = E(X, C, Mid);
+		for (int32 I = 0; I < N; ++I)
+		{
+			auto Pt = [&](int32 J)
+			{
+				const double A = 2 * PI * J / N, Sa = FMath::Sin(A), Ca = FMath::Cos(A);
+				const double Y = W * FMath::Sign(Sa) * FMath::Pow(FMath::Abs(Sa), 2.0 / 3.0), Z = H * FMath::Sign(Ca) * FMath::Pow(FMath::Abs(Ca), 2.0 / 3.0);
+				return E(X, C + Y, FMath::Max(Mid + Z, Floor));
+			};
+			K.Body.Tri(Centre, Pt(I), Pt(I + 1), Fwd, Fwd, Fwd, Wall);
+		}
+	}
+	const double Xf = X + 0.004;   // just forward of the bulkhead
+	auto Panel = [&](double Y0, double Y1, double Z0, double Z1, double Out, const FLinearColor& Col)
+	{
+		K.Body.Box(E(Xf + Out, C + Y0, Z0), E(Xf, C + Y1, Z1), Col);
+	};
+	// The door: 0.66 m by 1.86 m in a frame, two raised panels, the handle, the viewer, its lock light
+	// and placard.
+	const double Dw = 0.33, Dh = Floor + 1.86;
+	Panel(-Dw - 0.05, -Dw, Floor, Dh + 0.05, 0.035, Frame);
+	Panel(Dw, Dw + 0.05, Floor, Dh + 0.05, 0.035, Frame);
+	Panel(-Dw - 0.05, Dw + 0.05, Dh, Dh + 0.05, 0.035, Frame);
+	Panel(-Dw, Dw, Floor, Dh, 0.008, Tan777 * 0.7f);
+	Panel(-Dw + 0.06, Dw - 0.06, Floor + 0.98, Dh - 0.07, 0.016, Tan777 * 0.78f);
+	Panel(-Dw + 0.06, Dw - 0.06, Floor + 0.1, Floor + 0.88, 0.016, Tan777 * 0.78f);
+	Panel(Dw - 0.1, Dw - 0.04, Floor + 0.95, Floor + 0.99, 0.06, Steel);   // the lever handle
+	Panel(Dw - 0.065, Dw - 0.045, Floor + 0.9, Floor + 1.0, 0.04, Steel);
+	Panel(-0.012, 0.012, Floor + 1.56, Floor + 1.584, 0.022, Bezel);       // viewer
+	K.Light(FFace::Axes(E(Xf + 0.036, C, Floor + 1.75), Right, Up, E(0, C, 0)), Dw - 0.08, 0, 0.022, 0.012, 0.001, FLinearColor(0.1f, 0.6f, 0.15f));
+	const FFace DoorFace = FFace::Axes(E(Xf + 0.017, C, Floor + 1.3), Right, Up, E(0, C, 0));
+	K.Label(DoorFace, 0, 0.34, TEXT("FLIGHT DECK DOOR"), 0.014);
+	K.Control(TEXT("AFT BULKHEAD"), TEXT("FLIGHT DECK DOOR"), ECockpitControl::Button, E(Xf + 0.03, C, Floor + 1.2), 0.12,
+		TEXT("the reinforced door; the green light shows it locked, the panel on the aisle stand lets the crew in"));
+	// The first observer's seat, folded up against the wall right of the door: back cushion,
+	// headrest, the folded pan and the shoulder harness.
+	const double Os = 0.72;
+	Panel(Os - 0.22, Os + 0.22, Floor + 0.55, Floor + 1.15, 0.07, SeatCol);
+	Panel(Os - 0.13, Os + 0.13, Floor + 1.2, Floor + 1.42, 0.08, SeatCol);
+	Panel(Os - 0.21, Os + 0.21, Floor + 0.12, Floor + 0.55, 0.12, SeatCol * 1.3f);
+	for (const double S : { -1.0, 1.0 })
+	{
+		Panel(Os + S * 0.1 - 0.02, Os + S * 0.1 + 0.02, Floor + 0.6, Floor + 1.18, 0.075, Hood777 * 0.8f);
+	}
+	K.Body.Box(E(Xf + 0.15, C + Os - 0.25, Floor), E(Xf, C + Os + 0.25, Floor + 0.12), Steel * 0.5f);   // the seat's base
+	K.Label(FFace::Axes(E(Xf + 0.125, C + Os, Floor + 0.33), Right, Up, E(0, C, 0)), 0, 0, TEXT("OBSERVER"), 0.01);
+	// The coat closet left of the door, its door seams and latch, and the emergency kit on its face.
+	const double Cy0 = -HalfW * 0.92, Cy1 = -Dw - 0.08, Cd = 0.42, Ct = FMath::Min(Ceil - 0.12, Floor + 1.95);
+	K.Body.Box(E(Xf + Cd, C + Cy0, Floor), E(Xf, C + Cy1, Ct), Tan777 * 0.82f);
+	const double Fx = Xf + Cd + 0.002;
+	const FFace Closet = FFace::Axes(E(Fx, C + (Cy0 + Cy1) / 2, (Floor + Ct) / 2), Right, Up, E(0, C, 0));
+	const double Cw = (Cy1 - Cy0) / 2, Chh = (Ct - Floor) / 2;
+	Closet.Rect(K.Body, -Cw + 0.02, -Chh + 0.02, Cw - 0.02, -Chh + 0.024, 0, Seam);
+	Closet.Rect(K.Body, -Cw + 0.02, Chh - 0.024, Cw - 0.02, Chh - 0.02, 0, Seam);
+	Closet.Rect(K.Body, -Cw + 0.02, -Chh + 0.02, -Cw + 0.024, Chh - 0.02, 0, Seam);
+	Closet.Rect(K.Body, Cw - 0.024, -Chh + 0.02, Cw - 0.02, Chh - 0.02, 0, Seam);
+	Closet.Block(K.Body, Cw - 0.07, 0.0, Cw - 0.05, 0.12, 0.02, Steel);
+	// Crash axe: red handle, grey head, in two clips.
+	Closet.Block(K.Body, -Cw + 0.08, -0.25, -Cw + 0.11, 0.2, 0.025, AxeRed);
+	Closet.Block(K.Body, -Cw + 0.05, 0.2, -Cw + 0.16, 0.26, 0.02, Steel);
+	K.Label(Closet, -Cw + 0.1, -0.31, TEXT("CRASH AXE"), 0.009);
+	// Flashlight in its holder.
+	Closet.Block(K.Body, -0.03, 0.3, 0.03, 0.36, 0.03, Bezel);
+	Closet.Block(K.Body, -0.022, 0.14, 0.022, 0.3, 0.045, Steel * 0.6f);
+	K.Label(Closet, 0, 0.39, TEXT("FLASHLIGHT"), 0.009);
+	// The halon extinguisher in its bracket, low on the closet.
+	K.Body.Tube(E(Fx + 0.07, C + (Cy0 + Cy1) / 2, Floor + 0.12), E(Fx + 0.07, C + (Cy0 + Cy1) / 2, Floor + 0.52), 0.055, 0.055, AxeRed, 12);
+	K.Body.Tube(E(Fx + 0.07, C + (Cy0 + Cy1) / 2, Floor + 0.52), E(Fx + 0.07, C + (Cy0 + Cy1) / 2, Floor + 0.6), 0.025, 0.02, Bezel, 8);
+	Closet.Block(K.Body, -0.08, -Chh + 0.17, 0.08, -Chh + 0.2, 0.02, Steel * 0.5f);
+	K.Label(Closet, 0, -Chh + 0.66, TEXT("HALON"), 0.012);
+	K.Control(TEXT("AFT BULKHEAD"), TEXT("FIRE EXTINGUISHER"), ECockpitControl::Button, E(Fx + 0.07, C + (Cy0 + Cy1) / 2, Floor + 0.35), 0.08,
+		TEXT("halon bottle for a fire on the flight deck"));
+	// P6, on the right sidewall behind the first officer: a tall panel of breakers facing inboard.
+	{
+		const double Py = HalfW * 0.8, Px0 = X + 0.08, Px1 = X + 0.68, Pz0 = Floor + 0.32, Pz1 = Floor + 1.52;
+		K.Body.Box(E(Px1, C + Py, Pz0), E(Px0, C + Py + 0.15, Pz1), Tan777 * 0.7f);
+		const FFace F = FFace::Axes(E((Px0 + Px1) / 2, C + Py - 0.001, (Pz0 + Pz1) / 2), FVector(1, 0, 0), Up, E(0, C, 0));
+		const double Hw = (Px1 - Px0) / 2, Hh = (Pz1 - Pz0) / 2;
+		K.Label(F, 0, Hh - 0.03, TEXT("P6  MAIN POWER DISTRIBUTION"), 0.012);
+		const TCHAR* Groups[3] = { TEXT("AC BUS L"), TEXT("AC BUS R"), TEXT("DC  STANDBY") };
+		const double Pitch = 0.0175;
+		for (int32 G = 0; G < 3; ++G)
+		{
+			const double Vt = Hh - 0.07 - G * (2 * Hh - 0.09) / 3;
+			K.Label(F, 0, Vt, Groups[G], 0.009);
+			const int32 Cols = 28, Rows = 11;
+			const double U0 = -0.5 * (Cols - 1) * Pitch;
+			F.Rect(K.Body, U0 - 0.01, Vt - 0.022 - Rows * Pitch, -U0 + 0.01, Vt - 0.014, -0.001, Tan777 * 0.5f);
+			for (int32 R = 0; R < Rows; ++R)
+			{
+				for (int32 Cc = 0; Cc < Cols; ++Cc)
+				{
+					const double U = U0 + Cc * Pitch, V = Vt - 0.03 - R * Pitch;
+					F.Rect(K.Body, U - 0.0055, V - 0.0055, U + 0.0055, V + 0.0055, 0.0005, FLinearColor(0.5f, 0.5f, 0.48f));
+					F.Block(K.Body, U - 0.0036, V - 0.0036, U + 0.0036, V + 0.0036, 0.011, FLinearColor(0.02f, 0.02f, 0.022f));
+				}
+			}
+		}
+		K.Control(TEXT("P6 CIRCUIT BREAKERS"), TEXT("P6 BREAKERS"), ECockpitControl::Button, E((Px0 + Px1) / 2, C + Py, (Pz0 + Pz1) / 2), 0.25,
+			TEXT("the main power distribution panel's breakers: AC buses and DC standby, all in"));
+	}
+}
+
 void BuildB777Deck(const FCockpitKit& K)
 {
 	// Laid out from docs/research/cockpit-boeing.md (section 2) and photos of 777-200LR and -300ER
@@ -935,10 +1057,13 @@ void BuildB777Deck(const FCockpitKit& K)
 		}
 		struct FPanel { int32 Seg; double V0, V1; double U0, U1; const TCHAR* Name; const TCHAR* Rows; };
 		// V as a fraction of the segment's length from its forward end.
-		// Rows from the windshield back, as on the real panel: the lights nearest the windshield;
-		// then hydraulics, fuel and anti-ice; then emergency lights and window heat, engine start
-		// and bleed air; and over the pilots' heads the ADIRU and flight controls, electrical and
-		// APU, and air conditioning with pressurization.
+		// Rows from the windshield back: the lights nearest the windshield (photos show the toggles
+		// along the forward edge); then fuel jettison, fuel and anti-ice; then emergency lights and
+		// window heat, engine start and bleed air; and over the pilots' heads the left column's ADIRU
+		// and flight controls with the electrical panel under them, the hydraulic panel heading the
+		// centre column, and air conditioning with pressurization on the right. The columns follow a
+		// 777 systems study guide's scan order (navigation and flight controls, electrical, then the
+		// second column with the hydraulics); the guide gives no finer placement.
 		const FPanel Panels[] = {
 			{ 0, 0.0, 0.22, Cl, C0, TEXT("LANDING LIGHTS   WIPER"),
 				TEXT("Y LANDING L: left landing light;Y LANDING N: nose landing light;Y LANDING R: right landing light;Y TURNOFF L: left runway turnoff light;Y TURNOFF R: right runway turnoff light|"
@@ -948,13 +1073,14 @@ void BuildB777Deck(const FCockpitKit& K)
 			{ 0, 0.0, 0.22, C1, Cr, TEXT("EXTERIOR LIGHTS   WIPER"),
 				TEXT("Y BEACON: red anti-collision beacons;Y NAV: navigation lights;Y LOGO: tail logo lights;Y WING: wing inspection lights;Y STROBE: white strobes;Y TAXI: nose gear taxi light|"
 					 "K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH") },
-			{ 0, 0.22, 0.6, Cl, C0, TEXT("HYDRAULIC"),
+			{ 1, 0.0, 1.0, C0, C1, TEXT("HYDRAULIC"),
 				TEXT("P ENG PUMP L: left engine-driven pump;P ENG PUMP R: right engine-driven pump|P ELEC PUMP C1: centre system electric pump 1;P ELEC PUMP C2: centre system electric pump 2|"
 					 "K DEMAND L: left demand pump, OFF, AUTO or ON;K AIR DEMAND C1: centre air demand pump 1, OFF, AUTO or ON;K AIR DEMAND C2: centre air demand pump 2, OFF, AUTO or ON;K DEMAND R: right demand pump, OFF, AUTO or ON|"
 					 "G RAM AIR TURBINE: deploys the ram air turbine") },
-			{ 0, 0.22, 0.6, C0, C1, TEXT("FUEL JETTISON   FUEL"),
-				TEXT("G JETTISON ARM: arms fuel jettison;K NOZZLE L: opens the left jettison nozzle;K NOZZLE R: opens the right jettison nozzle;K FUEL TO REMAIN: sets the fuel left after jettison|"
-					 "P FWD PUMP L: left forward boost pump;P AFT PUMP L: left aft boost pump;P FWD PUMP R: right forward boost pump;P AFT PUMP R: right aft boost pump|"
+			{ 0, 0.22, 0.6, Cl, C0, TEXT("FUEL JETTISON"),
+				TEXT("G JETTISON ARM: arms fuel jettison;K FUEL TO REMAIN: sets the fuel left after jettison|K NOZZLE L: opens the left jettison nozzle;K NOZZLE R: opens the right jettison nozzle") },
+			{ 0, 0.22, 0.6, C0, C1, TEXT("FUEL"),
+				TEXT("P FWD PUMP L: left forward boost pump;P AFT PUMP L: left aft boost pump;P FWD PUMP R: right forward boost pump;P AFT PUMP R: right aft boost pump|"
 					 "P CTR PUMP L: centre tank left pump;P XFEED FWD: forward crossfeed valve;P XFEED AFT: aft crossfeed valve;P CTR PUMP R: centre tank right pump") },
 			{ 0, 0.22, 0.6, C1, Cr, TEXT("ANTI-ICE   CARGO FIRE"),
 				TEXT("K ENG ANTI-ICE L: left engine anti-ice, OFF, AUTO or ON;K WING ANTI-ICE: wing anti-ice, OFF, AUTO or ON;K ENG ANTI-ICE R: right engine anti-ice, OFF, AUTO or ON|"
@@ -967,9 +1093,9 @@ void BuildB777Deck(const FCockpitKit& K)
 					 "L START L: left engine start selector, START or NORM;L START R: right engine start selector, START or NORM|P AUTOSTART: automatic start sequence on or off;L IGNITION: igniters 1, 2 or BOTH") },
 			{ 0, 0.6, 1.0, C1, Cr, TEXT("BLEED AIR"),
 				TEXT("P ENG BLEED L: left engine bleed valve;P ISLN L: left isolation valve;P APU BLEED: APU bleed valve;P ISLN R: right isolation valve;P ENG BLEED R: right engine bleed valve") },
-			{ 1, 0.0, 1.0, Cl, C0, TEXT("ADIRU   FLIGHT CONTROLS"),
-				TEXT("P ADIRU: powers the air data inertial reference unit|G PRIMARY FLT COMPUTERS: disconnects the flight computers for direct mode|P THRUST ASYM COMP: thrust asymmetry compensation, on or off") },
-			{ 1, 0.0, 1.0, C0, C1, TEXT("ELECTRICAL   APU"),
+			{ 1, 0.64, 1.0, Cl, C0, TEXT("ADIRU   FLIGHT CONTROLS"),
+				TEXT("P ADIRU: powers the air data inertial reference unit;G PRIMARY FLT COMPUTERS: disconnects the flight computers for direct mode;P THRUST ASYM COMP: thrust asymmetry compensation, on or off") },
+			{ 1, 0.0, 0.64, Cl, C0, TEXT("ELECTRICAL   APU"),
 				TEXT("P BATTERY: connects the main battery;L APU: APU selector, OFF, ON or START;P EXT PWR PRI: connects primary ground power|"
 					 "P IFE PASS SEATS: power to the cabin entertainment;P CABIN UTILITY: power to galleys and cabin;P BUS TIE L: left bus tie breaker;P BUS TIE R: right bus tie breaker|"
 					 "P APU GEN: APU generator;P GEN CTRL L: left engine generator;P GEN CTRL R: right engine generator;P EXT PWR SEC: connects secondary ground power|"
@@ -993,6 +1119,23 @@ void BuildB777Deck(const FCockpitKit& K)
 				{ TEXT("FLIGHT CONTROLS"), TEXT("AUTOFLIGHT"), TEXT("COMMUNICATIONS") },
 				{ TEXT("ELECTRICAL"), TEXT("FUEL"), TEXT("HYDRAULIC") },
 				{ TEXT("NAVIGATION"), TEXT("AIR CONDITIONING"), TEXT("ANTI-ICE   LIGHTS") } };
+			// The breakers that work, by group: each pulls out to show its white collar and cuts what it
+			// powers (see FAircraftSystems). They sit along the group's top row and third row, every
+			// other place, with their names over them.
+			struct FCb { const TCHAR* Name; const TCHAR* Does; };
+			const TArray<FCb> Working[3][3] = {
+				{ { { TEXT("FLAP CTRL"), TEXT("the flap control unit: pulled, the flaps stay put") }, { TEXT("GEAR CTRL"), TEXT("the gear lever's valve: pulled, the gear can't retract") } },
+				  { { TEXT("AFDC L"), TEXT("left autopilot flight director computer") }, { TEXT("AFDC C"), TEXT("centre autopilot flight director computer") }, { TEXT("AFDC R"), TEXT("right autopilot flight director computer; all three pulled, no autopilot") } },
+				  {} },
+				{ { { TEXT("APU START"), TEXT("APU starter: pulled, the APU won't start") }, { TEXT("GEN CTRL L"), TEXT("left generator control unit") }, { TEXT("GEN CTRL R"), TEXT("right generator control unit") },
+				    { TEXT("IGN L"), TEXT("left engine igniters: pulled, it won't light") }, { TEXT("IGN R"), TEXT("right engine igniters: pulled, it won't light") } },
+				  { { TEXT("FWD PUMP L"), TEXT("left forward boost pump") }, { TEXT("AFT PUMP L"), TEXT("left aft boost pump") }, { TEXT("FWD PUMP R"), TEXT("right forward boost pump") },
+				    { TEXT("AFT PUMP R"), TEXT("right aft boost pump") }, { TEXT("CTR PUMP L"), TEXT("centre tank left pump") }, { TEXT("CTR PUMP R"), TEXT("centre tank right pump") } },
+				  { { TEXT("ELEC PUMP C1"), TEXT("centre electric pump 1") }, { TEXT("ELEC PUMP C2"), TEXT("centre electric pump 2") }, { TEXT("DEMAND PUMP L"), TEXT("left demand pump") }, { TEXT("DEMAND PUMP R"), TEXT("right demand pump") } } },
+				{ { { TEXT("ADIRU DC"), TEXT("ADIRU battery feed") }, { TEXT("ADIRU AC"), TEXT("ADIRU AC feed; both pulled, the ADIRU goes off") } },
+				  { { TEXT("PACK L"), TEXT("left pack controller") }, { TEXT("PACK R"), TEXT("right pack controller") } },
+				  { { TEXT("BEACON"), TEXT("beacon lights") }, { TEXT("NAV LTS"), TEXT("navigation lights") }, { TEXT("LOGO LTS"), TEXT("logo lights") }, { TEXT("WING LTS"), TEXT("wing lights") },
+				    { TEXT("STROBE LTS"), TEXT("strobe lights") }, { TEXT("LANDING LTS"), TEXT("landing lights") }, { TEXT("TAXI LTS"), TEXT("taxi light") }, { TEXT("TURNOFF LTS"), TEXT("runway turnoff lights") } } } };
 			const double Pitch = 0.0165, ColW = 2 * HalfW / 3;
 			const int32 Cols = 14, Rows = 5;
 			for (int32 Pc = 0; Pc < 3; ++Pc)
@@ -1003,18 +1146,25 @@ void BuildB777Deck(const FCockpitKit& K)
 					const double Vt = -L + 0.03 + (Pr + 1) * (2 * L - 0.07) / 3;   // the group's top (aft) edge
 					K.Label(F, -HalfW + (Pc + 0.5) * ColW, Vt - 0.006, Groups[Pc][Pr], 0.0075, 0.001);
 					F.Rect(K.Body, U0 - 0.009, Vt - 0.013 - Rows * Pitch, U0 + (Cols - 1) * Pitch + 0.009, Vt - 0.012, -0.001, Tan777 * 0.55f);
+					const TArray<FCb>& W = Working[Pc][Pr];
 					for (int32 Br = 0; Br < Rows; ++Br)
 					{
 						for (int32 Bc = 0; Bc < Cols; ++Bc)
 						{
 							const double U = U0 + Bc * Pitch, V = Vt - 0.02 - Br * Pitch;
 							F.Rect(K.Body, U - 0.0055, V - 0.0055, U + 0.0055, V + 0.0055, 0.0005, FLinearColor(0.5f, 0.5f, 0.48f));
+							const int32 Wi = Br % 2 == 0 && Bc % 2 == 0 ? (Br / 2) * 7 + Bc / 2 : -1;
+							if (W.IsValidIndex(Wi))
+							{
+								// The cap itself is a moving part (UCockpitComponent::BuildSwitchParts).
+								K.Label(F, U, V + 0.0072, W[Wi].Name, 0.0026, 0.001);
+								K.Control(TEXT("P11 CIRCUIT BREAKERS"), FString(TEXT("CB ")) + W[Wi].Name, ECockpitControl::Button, F.P(U, V), 0.006,
+									FString(TEXT("circuit breaker, ")) + W[Wi].Does, F.Normal, F.Up);
+								continue;
+							}
 							F.Block(K.Body, U - 0.0036, V - 0.0036, U + 0.0036, V + 0.0036, 0.011, FLinearColor(0.02f, 0.02f, 0.022f));
 						}
 					}
-					K.Control(TEXT("P11 CIRCUIT BREAKERS"), FString(Groups[Pc][Pr]).Replace(TEXT("   "), TEXT(" ")) + TEXT(" BREAKERS"), ECockpitControl::Button,
-						F.P(U0 + 0.5 * (Cols - 1) * Pitch, Vt - 0.02 - 0.5 * (Rows - 1) * Pitch), 0.06,
-						TEXT("circuit breakers for these systems, all in"), F.Normal, F.Up);
 				}
 			}
 		}
@@ -1154,8 +1304,34 @@ void BuildB777Deck(const FCockpitKit& K)
 		K.Control(Who, TEXT("A/P DISCONNECT"), ECockpitControl::Button, E(0.55, Y + Out * 0.17, -0.49), 0.02, TEXT("button on the yoke's outer horn, disconnects the autopilot"));
 		K.Control(Who, TEXT("STAB TRIM"), ECockpitControl::Toggle, E(0.55, Y + Out * 0.17, -0.47), 0.02, TEXT("pair of switches on the yoke, trims the nose up or down"));
 		K.Control(Who, TEXT("MIC"), ECockpitControl::Toggle, E(0.55, Y - Out * 0.17, -0.49), 0.02, TEXT("push to talk on the selected radio"));
+		// The console's finish: a bevel down its inboard top edge, a darker top plate, the speaker
+		// grille on its inboard face, a cup holder aft, the headset jacks and the map light.
+		const double Yi = Y + Out * 0.42, Ztop = -0.48;
+		K.Body.Quad(E(0.55, Yi + Out * 0.03, Ztop + 0.001), E(-0.45, Yi + Out * 0.03, Ztop + 0.001), E(-0.45, Yi - Out * 0.004, Ztop - 0.035), E(0.55, Yi - Out * 0.004, Ztop - 0.035),
+			FVector(0, -Out, 1).GetSafeNormal(), Tan777 * 0.65f);
+		K.Body.Box(E(0.53, Y + Out * 0.54, Ztop), E(-0.43, Y + Out * 0.705, Ztop + 0.002), Tan777 * 0.55f);
+		const FFace Inboard = FFace::Axes(E(-0.12, Yi - Out * 0.0045, -0.7), FVector(Out, 0, 0), FVector(0, 0, 1), E(-0.12, Y, -0.7));
+		Inboard.Rect(K.Body, -0.13, -0.06, 0.13, 0.06, 0.0, Bezel);
+		for (int32 Sl = 0; Sl < 7; ++Sl)
+		{
+			Inboard.Rect(K.Body, -0.12, -0.05 + Sl * 0.0165, 0.12, -0.044 + Sl * 0.0165, 0.001, Hood777 * 2.2f);
+		}
+		K.Label(Inboard, 0, 0.075, TEXT("SPEAKER"), 0.008);
+		K.Body.Tube(E(-0.36, Y + Out * 0.47, Ztop - 0.06), E(-0.36, Y + Out * 0.47, Ztop + 0.012), 0.04, 0.04, Hood777 * 2.0f, 12);
+		K.Body.Tube(E(-0.36, Y + Out * 0.47, Ztop + 0.0), E(-0.36, Y + Out * 0.47, Ztop + 0.013), 0.032, 0.032, Bezel, 12);
+		const FFace Jacks = FFace::Flat(E(-0.25, Y + Out * 0.645, Ztop + 0.003));
+		Jacks.Rect(K.Body, -0.045, -0.03, 0.045, 0.03, 0.0, Hood777 * 1.5f);
+		for (const double U : { -0.02, 0.02 })
+		{
+			Jacks.Block(K.Body, U - 0.006, -0.006, U + 0.006, 0.006, 0.003, Steel777);
+		}
+		K.Label(Jacks, 0, 0.018, TEXT("MIC   PHONE"), 0.006);
+		K.Control(Who, TEXT("HEADSET JACKS"), ECockpitControl::Button, E(-0.25, Y + Out * 0.645, Ztop + 0.005), 0.03, TEXT("boom mic and headphone jacks"));
+		K.Body.Tube(E(-0.42, Y + Out * 0.69, Ztop), E(-0.38, Y + Out * 0.69, Ztop + 0.16), 0.008, 0.008, Bezel, 8);   // map light stalk
+		K.Body.Tube(E(-0.38, Y + Out * 0.69, Ztop + 0.16), E(-0.31, Y + Out * 0.67, Ztop + 0.18), 0.022, 0.018, Bezel, 10);
+		K.Control(Who, TEXT("MAP LIGHT"), ECockpitControl::Knob, E(-0.33, Y + Out * 0.675, Ztop + 0.175), 0.03, TEXT("swivelling map light for charts"));
 	}
-	AftWall(K, E, -1.4, Floor);
+	AftWall777(K, E, -1.4, Floor);
 }
 
 void BuildAirbusDeck(const FCockpitKit& K)

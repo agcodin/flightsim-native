@@ -55,6 +55,42 @@ namespace
 			{ TEXT("LANDING R"), { TEXT("OFF"), TEXT("ON") }, 0 },
 			{ TEXT("TURNOFF L"), { TEXT("OFF"), TEXT("ON") }, 0 },
 			{ TEXT("TURNOFF R"), { TEXT("OFF"), TEXT("ON") }, 0 },
+			{ TEXT("DEMAND L"), { TEXT("OFF"), TEXT("AUTO"), TEXT("ON") }, 1 },
+			{ TEXT("AIR DEMAND C1"), { TEXT("OFF"), TEXT("AUTO"), TEXT("ON") }, 1 },
+			{ TEXT("AIR DEMAND C2"), { TEXT("OFF"), TEXT("AUTO"), TEXT("ON") }, 1 },
+			{ TEXT("DEMAND R"), { TEXT("OFF"), TEXT("AUTO"), TEXT("ON") }, 1 },
+			{ TEXT("CB FLAP CTRL"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB GEAR CTRL"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB AFDC L"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB AFDC C"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB AFDC R"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB APU START"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB GEN CTRL L"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB GEN CTRL R"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB IGN L"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB IGN R"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB FWD PUMP L"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB AFT PUMP L"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB FWD PUMP R"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB AFT PUMP R"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB CTR PUMP L"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB CTR PUMP R"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB ELEC PUMP C1"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB ELEC PUMP C2"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB DEMAND PUMP L"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB DEMAND PUMP R"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB ADIRU DC"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB ADIRU AC"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB PACK L"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB PACK R"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB BEACON"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB NAV LTS"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB LOGO LTS"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB WING LTS"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB STROBE LTS"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB LANDING LTS"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB TAXI LTS"), { TEXT("PULLED"), TEXT("IN") }, 1 },
+			{ TEXT("CB TURNOFF LTS"), { TEXT("PULLED"), TEXT("IN") }, 1 },
 		};
 		check(D.Num() == FAircraftSystems::Count);
 		return D;
@@ -75,8 +111,13 @@ void FAircraftSystems::Init(bool bColdDark)
 {
 	for (int32 K = 0; K < Count; ++K)
 	{
-		Pos[K] = bColdDark ? 0 : Defs()[K].Ready;
+		Pos[K] = bColdDark && K < CbFlapCtrl ? 0 : Defs()[K].Ready;
 	}
+	for (double& P : HydPsi)
+	{
+		P = bColdDark ? 0.0 : 3000.0;
+	}
+	CabinAltFt = -1e9;   // set to the aircraft's altitude on the first tick
 	// Ready to fly, the APU is off and the engines' generators carry the load.
 	ApuN = 0;
 	bApuRunning = bApuStarting = false;
@@ -92,8 +133,27 @@ void FAircraftSystems::Step(int32 Switch, int32 Steps)
 	}
 }
 
+bool FAircraftSystems::Powered(int32 Light) const
+{
+	int32 Cb = -1;
+	switch (Light)
+	{
+	case Beacon: Cb = CbBeacon; break;
+	case Nav: Cb = CbNav; break;
+	case Logo: Cb = CbLogo; break;
+	case Wing: Cb = CbWing; break;
+	case Strobe: Cb = CbStrobe; break;
+	case Taxi: Cb = CbTaxi; break;
+	case LandingL: case LandingN: case LandingR: Cb = CbLanding; break;
+	case TurnoffL: case TurnoffR: Cb = CbTurnoff; break;
+	default: break;
+	}
+	return On(Light) && (Cb < 0 || On(Cb));
+}
+
 void FAircraftSystems::Tick(double Dt, const FInputs& In)
 {
+	FMemory::Memzero(bFault);
 	Messages.Reset();
 	auto Caution = [&](const FString& S) { Messages.Add({ S, true }); };
 	auto Memo = [&](const FString& S) { Messages.Add({ S, false }); };
@@ -113,7 +173,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 			Pos[Apu] = 1;
 		}
 	}
-	if (Pos[Apu] == 2 && bDc)
+	if (Pos[Apu] == 2 && bDc && On(CbApuStart))
 	{
 		bApuStarting = true;
 	}
@@ -127,7 +187,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 	// AC: ground power, the APU generator or an engine generator (above 50% N2).
 	const bool bExt = bExtAvailable && (On(ExtPwrPri) || On(ExtPwrSec));
 	const bool bApuGen = bApuRunning && On(ApuGen);
-	const bool bEngGen[2] = { In.bRunning[0] && In.N2[0] > 50.0 && On(GenL), In.bRunning[1] && In.N2[1] > 50.0 && On(GenR) };
+	const bool bEngGen[2] = { In.bRunning[0] && In.N2[0] > 50.0 && On(GenL) && On(CbGenCtrlL), In.bRunning[1] && In.N2[1] > 50.0 && On(GenR) && On(CbGenCtrlR) };
 	bAc = bDc && (bExt || bApuGen || bEngGen[0] || bEngGen[1]);
 
 	// Bleed air for the starters: the APU's or a running engine's.
@@ -135,8 +195,9 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 
 	// Fuel: an engine has pump pressure from its own side's pumps, the centre pumps, or the other
 	// side's through an open crossfeed. The pumps need AC.
-	const bool bSidePumps[2] = { bAc && (On(FwdPumpL) || On(AftPumpL)), bAc && (On(FwdPumpR) || On(AftPumpR)) };
-	const bool bCtr = bAc && (On(CtrPumpL) || On(CtrPumpR));
+	auto Pump = [&](int32 Sw, int32 Cb) { return bAc && On(Sw) && On(Cb); };
+	const bool bSidePumps[2] = { Pump(FwdPumpL, CbFwdPumpL) || Pump(AftPumpL, CbAftPumpL), Pump(FwdPumpR, CbFwdPumpR) || Pump(AftPumpR, CbAftPumpR) };
+	const bool bCtr = Pump(CtrPumpL, CbCtrPumpL) || Pump(CtrPumpR, CbCtrPumpR);
 	const bool bXfeed = On(XfeedFwd) || On(XfeedAft);
 	for (int32 E = 0; E < 2; ++E)
 	{
@@ -168,7 +229,69 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		// With AUTOSTART on, FUEL CONTROL goes to RUN with the starter and the engine control holds
 		// the fuel back until N2 is high enough to light it.
 		bCutoff[E] = !On(FuelSw[E]) || !bDc || (On(Autostart) && bStarting[E] && !In.bRunning[E] && In.N2[E] < 22.0);
+		// With its ignition breaker out an engine turns on the starter but never lights; one already
+		// running carries on.
+		if (!In.bRunning[E] && !On(E == 0 ? CbIgnL : CbIgnR))
+		{
+			bCutoff[E] = true;
+		}
 	}
+
+	// Hydraulics. Left and right: each engine's pump while the core turns, and an electric demand
+	// pump that AUTO runs when the engine pump isn't delivering. Centre: two electric pumps, two air
+	// driven demand pumps on bleed air that AUTO runs when the electric ones aren't, and the ram air
+	// turbine, which drops out by itself in flight with both engines out.
+	const bool bEngPump[2] = { On(EngPumpL) && In.N2[0] > 45.0, On(EngPumpR) && In.N2[1] > 45.0 };
+	const int32 DemSw[2] = { DemandL, DemandR }, DemCb[2] = { CbDemandL, CbDemandR };
+	bool bDrive[3];
+	for (int32 E = 0; E < 2; ++E)
+	{
+		const bool bDem = bAc && On(DemCb[E]) && (Pos[DemSw[E]] == 2 || (Pos[DemSw[E]] == 1 && !bEngPump[E]));
+		bDrive[E == 0 ? 0 : 2] = bEngPump[E] || bDem;
+		bFault[E == 0 ? EngPumpL : EngPumpR] = On(E == 0 ? EngPumpL : EngPumpR) && !bEngPump[E];
+	}
+	const bool bElecC[2] = { Pump(ElecPumpC1, CbElecPumpC1), Pump(ElecPumpC2, CbElecPumpC2) };
+	bFault[ElecPumpC1] = On(ElecPumpC1) && !bElecC[0];
+	bFault[ElecPumpC2] = On(ElecPumpC2) && !bElecC[1];
+	auto AirDem = [&](int32 Sw) { return bDuctPress && (Pos[Sw] == 2 || (Pos[Sw] == 1 && !bElecC[0] && !bElecC[1])); };
+	if (In.bAirborne && In.IasKts > 120.0 && !In.bRunning[0] && !In.bRunning[1])
+	{
+		bRat = true;   // it stays out until it is stowed on the ground
+	}
+	if (!In.bAirborne && In.IasKts < 5.0)
+	{
+		bRat = false;
+	}
+	bDrive[1] = bElecC[0] || bElecC[1] || AirDem(AirDemandC1) || AirDem(AirDemandC2) || bRat;
+	for (int32 S = 0; S < 3; ++S)
+	{
+		// Pressure builds in a second or two and bleeds away over about 20 s once nothing drives it.
+		HydPsi[S] = bDrive[S] ? FMath::Min(3000.0, HydPsi[S] + (3050.0 - HydPsi[S]) * FMath::Min(1.0, Dt * 2.5)) : FMath::Max(0.0, HydPsi[S] - Dt * 150.0);
+		bHyd[S] = HydPsi[S] >= 1500.0;
+	}
+	ControlPower = FMath::Clamp(FMath::Max3(HydPsi[0], HydPsi[1], HydPsi[2]) / 1500.0, 0.0, 1.0);
+	bFlapsWork = bHyd[1] && On(CbFlapCtrl);
+	bGearUpWorks = bHyd[1] && On(CbGearCtrl);
+	bAutoflight = bAc && (On(CbAfdcL) || On(CbAfdcC) || On(CbAfdcR));
+
+	// Air conditioning: a pack runs on bleed air and AC, and both close while an engine starts so the
+	// starter gets all the air. Either one keeps the cabin pressurized: it climbs with the aircraft to
+	// 6,000 ft and then slowly to 8,000 ft at 43,000. With neither, it leaks up towards the outside.
+	const bool bAnyStarter = bStarter[0] || bStarter[1];
+	for (int32 E = 0; E < 2; ++E)
+	{
+		const int32 Sw = E == 0 ? PackL : PackR;
+		bPack[E] = On(Sw) && On(E == 0 ? CbPackL : CbPackR) && bAc && bDuctPress && !bAnyStarter;
+		bFault[Sw] = On(Sw) && !bPack[E] && bDc && !bAnyStarter;
+	}
+	if (CabinAltFt < -1e8)
+	{
+		CabinAltFt = In.AltitudeFt;
+	}
+	const double Target = In.AltitudeFt <= 6000.0 ? In.AltitudeFt : FMath::Min(8000.0, 6000.0 + (In.AltitudeFt - 6000.0) * 2000.0 / 37000.0);
+	CabinRateFpm = bPack[0] || bPack[1] ? FMath::Clamp((Target - CabinAltFt) * 2.0, -1500.0, 1500.0)
+	                                    : FMath::Clamp((In.AltitudeFt - CabinAltFt) * 0.5, -3000.0, 3000.0);
+	CabinAltFt += CabinRateFpm * Dt / 60.0;
 
 	// The engine display's alert list.
 	const TCHAR* Side[2] = { TEXT("L"), TEXT("R") };
@@ -187,7 +310,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		{
 			Caution(FString::Printf(TEXT("FUEL PRESS ENG %s"), Side[E]));
 		}
-		if (In.bRunning[E] && !On(E == 0 ? GenL : GenR))
+		if (In.bRunning[E] && (!On(E == 0 ? GenL : GenR) || !On(E == 0 ? CbGenCtrlL : CbGenCtrlR)))
 		{
 			Caution(FString::Printf(TEXT("ELEC GEN OFF %s"), Side[E]));
 		}
@@ -199,6 +322,37 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		{
 			Caution(FString::Printf(TEXT("ENG %s START: NO BLEED AIR"), Side[E]));
 		}
+	}
+	if (CabinAltFt > 10000.0)
+	{
+		Caution(TEXT("CABIN ALTITUDE"));
+	}
+	const TCHAR* Sys[3] = { TEXT("L"), TEXT("C"), TEXT("R") };
+	for (int32 S = 0; S < 3; ++S)
+	{
+		if (!bHyd[S])
+		{
+			Caution(FString::Printf(TEXT("HYD PRESS SYS %s"), Sys[S]));
+		}
+	}
+	for (int32 E = 0; E < 2; ++E)
+	{
+		if (bFault[E == 0 ? PackL : PackR])
+		{
+			Caution(FString::Printf(TEXT("PACK %s"), Side[E]));
+		}
+	}
+	if (!On(CbFlapCtrl) || (In.bAirborne && !bHyd[1]))
+	{
+		Caution(TEXT("FLAPS PRIMARY FAIL"));
+	}
+	if (!On(CbAfdcL) && !On(CbAfdcC) && !On(CbAfdcR))
+	{
+		Caution(TEXT("AUTOPILOT"));
+	}
+	if (bRat)
+	{
+		Memo(TEXT("RAM AIR TURBINE"));
 	}
 	if (On(Apu) && ApuN > 0 && !bApuRunning)
 	{
@@ -219,7 +373,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 			Memo(FString::Printf(TEXT("ENG %s STARTING  N2 %.0f%%"), Side[E], In.N2[E]));
 		}
 	}
-	if (!On(Adiru))
+	if (!On(Adiru) || (!On(CbAdiruDc) && !On(CbAdiruAc)))
 	{
 		Memo(TEXT("ADIRU OFF"));
 	}

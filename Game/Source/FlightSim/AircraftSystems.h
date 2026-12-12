@@ -23,6 +23,12 @@ public:
 		StartL, StartR, Autostart, Ignition, FuelCtlL, FuelCtlR,
 		EngPumpL, EngPumpR, ElecPumpC1, ElecPumpC2,
 		Beacon, Nav, Logo, Wing, Strobe, Taxi, LandingL, LandingN, LandingR, TurnoffL, TurnoffR,
+		DemandL, AirDemandC1, AirDemandC2, DemandR,
+		// Circuit breakers on P11, IN or PULLED. They start in, even cold and dark.
+		CbFlapCtrl, CbGearCtrl, CbAfdcL, CbAfdcC, CbAfdcR, CbApuStart, CbGenCtrlL, CbGenCtrlR, CbIgnL, CbIgnR,
+		CbFwdPumpL, CbAftPumpL, CbFwdPumpR, CbAftPumpR, CbCtrPumpL, CbCtrPumpR,
+		CbElecPumpC1, CbElecPumpC2, CbDemandL, CbDemandR, CbAdiruDc, CbAdiruAc, CbPackL, CbPackR,
+		CbBeacon, CbNav, CbLogo, CbWing, CbStrobe, CbLanding, CbTaxi, CbTurnoff,
 		Count
 	};
 
@@ -35,6 +41,10 @@ public:
 	void Init(bool bColdDark);
 	int32 Get(int32 Switch) const { return Pos[Switch]; }
 	bool On(int32 Switch) const { return Pos[Switch] > 0; }
+	/** An exterior light switch is on and its circuit breaker is in. */
+	bool Powered(int32 LightSwitch) const;
+	/** A pump or pack switch is on but it isn't delivering: its FAULT light. */
+	bool Fault(int32 Switch) const { return bFault[Switch]; }
 	/** Moves a switch Steps positions; a two-position one flips whichever way it is clicked. */
 	void Step(int32 Switch, int32 Steps);
 
@@ -45,6 +55,8 @@ public:
 		bool bRunning[2] = { false, false };
 		/** Ground power is plugged in: at the gate, before pushback. */
 		bool bExtAvailable = false;
+		double AltitudeFt = 0, IasKts = 0;
+		bool bAirborne = false;
 	};
 	void Tick(double Dt, const FInputs& In);
 
@@ -54,6 +66,18 @@ public:
 	bool bApuRunning = false;
 	bool bStarter[2] = { false, false }, bCutoff[2] = { true, true }, bFuelPress[2] = { false, false };
 	bool bDuctPress = false;
+	/** Hydraulic pressure in the left, centre and right systems, psi. Each needs 1,500 to work. */
+	double HydPsi[3] = { 0, 0, 0 };
+	bool bHyd[3] = { false, false, false };
+	bool bRat = false;   // the ram air turbine is out, powering the centre system
+	/** How much the flight controls can move: 0 with all three systems flat, 1 with any one working. */
+	double ControlPower = 1.0;
+	/** The flaps (centre hydraulics and their control breaker) and the gear's retraction can move. */
+	bool bFlapsWork = true, bGearUpWorks = true;
+	/** At least one autopilot flight director computer has its breaker in and AC to run on. */
+	bool bAutoflight = true;
+	bool bPack[2] = { false, false };
+	double CabinAltFt = -1e9, CabinRateFpm = 0;
 	/** EICAS lines: cautions (amber) first, then memos (white). */
 	TArray<TPair<FString, bool>> Messages;   // text, bCaution
 
@@ -62,4 +86,5 @@ private:
 	double ApuStartHold = 0;   // the APU selector springs back from START to ON
 	bool bApuStarting = false;
 	bool bStarting[2] = { false, false };
+	bool bFault[Count] = {};
 };

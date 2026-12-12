@@ -821,6 +821,36 @@ angles (21 degrees down over the nose, 32 up, and 125 to the side).
 
 ![The 777's centre panel and pedestal, with round knobs and lettering](docs/screens/cockpit_777_lettering.png)
 
+### The 777's systems
+
+`FAircraftSystems` (`AircraftSystems.*`) runs the 777's switches. Click one in the cockpit to work
+it, and hover to see its name, position and what it does. `-ColdDark` with `-Gate=` starts with
+everything off, and `-FlightTestColdStart` runs a crew's start from there and logs it.
+
+- **Electrics and engines:** the battery, ground power, the APU, the generators, the fuel pumps and
+  crossfeed, the bleed air, and the engine start selectors and fuel control switches.
+- **Hydraulics:** three systems, left, centre and right, each at 3,000 psi when it is driven. The
+  left and right ones run off their engine's pump, with an electric demand pump that AUTO starts
+  when the engine pump isn't delivering. The centre one has two electric pumps, two air driven
+  demand pumps on bleed air, and the ram air turbine, which drops out by itself in flight with both
+  engines out. A system with nothing driving it bleeds down over about 20 s. The flight controls
+  need any one system, and with all three flat they trail to neutral. The flaps, the gear's
+  retraction and the nosewheel steering need the centre system (the gear always comes down).
+- **Air conditioning:** each pack runs on bleed air and AC and shuts while an engine starts. Either
+  pack holds the cabin at the airfield's height up to 6,000 ft, then 8,000 ft at 43,000 ft, at no
+  more than 1,500 fpm. With both off the cabin leaks up towards the outside, and CABIN ALTITUDE shows
+  above 10,000 ft.
+- **Circuit breakers:** P11, over and behind the pilots, has 32 working breakers among its
+  static ones. Pulling one cuts what it powers, such as a fuel or hydraulic pump, a pack, the
+  igniters, the APU starter, the flap control, the gear lever, the autopilot computers or a set of
+  exterior lights. A pulled breaker shows its white collar.
+- **Lights:** pumps and packs light FAULT when they are on but not delivering. The engine display
+  lists the cautions (HYD PRESS SYS L, C or R, PACK L or R, FLAPS PRIMARY FAIL, AUTOPILOT, ENG FAIL,
+  FUEL PRESS and the rest) and memos such as APU RUNNING and RAM AIR TURBINE.
+
+`-SwitchOn=WING,TAXI` and `-SwitchOff=CB_PACK_L,ENG_PUMP_L` set switches by name at the start, for
+tests (`_` for spaces).
+
 ![The Cessna's G1000 screens, 4:3 with softkey labels and the engine strip](docs/screens/cockpit_c172_g1000.png)
 
 ## Other aircraft

@@ -138,6 +138,9 @@ private:
 	/** The fuel control switches' handles, up at RUN and down at CUTOFF. */
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Handles;
 	TArray<int32> HandleControl;
+	/** P11's working circuit breakers: a black cap on a white collar that shows when it is pulled. */
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Breakers;
+	TArray<int32> BreakerControl;
 	/** Each light's setting, 0 (off) to 1 (bright), in fifths; the storm switch is 0 or 1. */
 	float LightLevel[int32(ECockpitLight::Count)] = {};
 	bool bLightsSet = false;

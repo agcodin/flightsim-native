@@ -19,6 +19,7 @@ struct FFlightSoundState
 	float GearMoving = 0.0f;        // 0 to 1, how fast the gear is travelling
 	float FlapsMoving = 0.0f;
 	float Volume = 1.0f;            // 0 when paused
+	float Inside = 0.0f;            // 1 on the flight deck or in the cabin: the airframe muffles the engines
 	bool bShaker = false;           // the stick shaker, with the stall warning
 	bool bClacker = false;          // the overspeed clacker, above Vmo
 	/** The engines: fan rpm at 100% N1 and blade count, or one piston engine and propeller. */
@@ -50,6 +51,27 @@ public:
 	void Render(float* Out, int32 Frames, int32 Channels);
 
 private:
+	/** A two-pole band-pass (RBJ, 0 dB at the centre), for the fan's moan round its blade-passing frequency. */
+	struct FBand
+	{
+		float B0 = 0, B2 = 0, A1 = 0, A2 = 0, Z1 = 0, Z2 = 0;
+		void Tune(float Hz, float Q, float Rate)
+		{
+			const float W = 2.0f * UE_PI * FMath::Clamp(Hz, 20.0f, 0.45f * Rate) / Rate;
+			const float Alpha = FMath::Sin(W) / (2.0f * Q), A0 = 1.0f + Alpha;
+			B0 = Alpha / A0; B2 = -Alpha / A0; A1 = -2.0f * FMath::Cos(W) / A0; A2 = (1.0f - Alpha) / A0;
+		}
+		float Step(float X)
+		{
+			const float Y = B0 * X + Z1;
+			Z1 = -A1 * Y + Z2;
+			Z2 = B2 * X - A2 * Y;
+			return Y;
+		}
+	};
+	FBand Moan[2], Moan2[2];
+	int32 TuneTick = 0;
+	float InLp[4] = { 0, 0, 0, 0 };
 	float Noise();
 	float SampleRate = 48000.0f;
 	FFlightSoundState Target, Now;

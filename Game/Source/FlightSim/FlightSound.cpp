@@ -40,7 +40,7 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 	// Parameters glide to their targets over about 0.1 s, so steps in the sim don't click.
 	const float Glide = 1.0f - FMath::Exp(-1.0f / (0.1f * Rate));
 	const float ThumpDecay = FMath::Exp(-1.0f / (0.22f * Rate));
-	const float LightOffDecay = FMath::Exp(-1.0f / (0.7f * Rate));
+	const float LightOffDecay = FMath::Exp(-1.0f / (3.5f * Rate));   // the start's roar fades over about 10 s, as in recordings of GE90 starts
 	for (int32 F = 0; F < Frames; ++F)
 	{
 		for (int32 E = 0; E < 2; ++E)
@@ -65,6 +65,8 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 		Now.GearMoving = Approach(Now.GearMoving, Target.GearMoving, Glide);
 		Now.FlapsMoving = Approach(Now.FlapsMoving, Target.FlapsMoving, Glide);
 		Now.Volume = Approach(Now.Volume, Target.Volume, Glide);
+		Now.Inside = Approach(Now.Inside, Target.Inside, Glide * 0.1f);
+		const bool bRetune = (TuneTick++ & 15) == 0;
 
 		float L = 0.0f, R = 0.0f;
 		const double ShaftHzAt100 = Target.FanRpmAt100 / 60.0;
@@ -110,7 +112,7 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 				const float Tone = float(FMath::Sin(StarterPhase[E])) + 0.45f * float(FMath::Sin(2.0 * StarterPhase[E])) + 0.2f * float(FMath::Sin(3.0 * StarterPhase[E]));
 				const float Hiss = OnePole(HissLp[E], Noise(), 5000.0f, Rate);
 				const float Duct = Hiss - OnePole(HissHp[E], Hiss, 1500.0f, Rate);
-				Engine += StarterAmp[E] * ((0.015f + 0.03f * FMath::Min(C / 0.4f, 1.0f)) * Tone + 0.22f * Duct);
+				Engine += StarterAmp[E] * ((0.006f + 0.012f * FMath::Min(C / 0.4f, 1.0f)) * Tone + 0.12f * Duct);
 			}
 			// The core: its compressor's first stage passing (38 blades at 155.5 Hz shaft speed at
 			// 100% N2), the shaft's own hum, and once lit the rumble of the combustor.
@@ -119,7 +121,7 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 				const double CoreHz = 155.5 * C;
 				WhinePhase[E] = FMath::Fmod(WhinePhase[E] + TwoPi * CoreHz * 38.0 / Rate, TwoPi);
 				CoreShaftPhase[E] = FMath::Fmod(CoreShaftPhase[E] + TwoPi * CoreHz / Rate, TwoPi);
-				Engine += (0.006f + 0.028f * C) * float(FMath::Sin(WhinePhase[E]));
+				Engine += (0.002f + 0.009f * C) * float(FMath::Sin(WhinePhase[E]));   // faint: 30-40 dB under the fan in recordings
 				Engine += 0.03f * C * C * (float(FMath::Sin(CoreShaftPhase[E])) + 0.5f * float(FMath::Sin(2.0 * CoreShaftPhase[E])));
 			}
 			if (LitAmp[E] > 0.001f || LightOff[E] > 0.001f)
@@ -127,10 +129,10 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 				// The combustor's rumble, deep and heavy: most of a big turbofan's sound at idle is
 				// below 150 Hz, a growl more felt than heard.
 				const float Burn = OnePole(BurnLp2[E], OnePole(BurnLp[E], Noise(), 140.0f, Rate), 140.0f, Rate);
-				Engine += Burn * LitAmp[E] * (1.1f + 2.0f * C);
+				Engine += Burn * LitAmp[E] * (0.5f + 1.5f * C);
 				// Light-off: the fuel catches all round the combustor at once, a long low whump.
-				const float Whump = OnePole(WhumpLp[E], Noise(), 60.0f, Rate);
-				Engine += LightOff[E] * 6.0f * Whump;
+				const float Whump = OnePole(WhumpLp[E], Noise(), 120.0f, Rate);
+				Engine += LightOff[E] * 5.0f * Whump;
 			}
 			if (N < 0.01f)
 			{
@@ -143,16 +145,24 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 			ShaftPhase[E] = FMath::Fmod(ShaftPhase[E] + TwoPi * Shaft / Rate, TwoPi);
 			// The fan's blade-passing tone and its second harmonic, roughened by noise in a band
 			// round it so it hums like a fan rather than whistling like an oscillator.
+			// The GE90's moan: noise in a band a fifth of an octave wide round the blade-passing
+			// frequency, and its second harmonic. In recordings of starts it is the loudest thing
+			// there is, climbing from about 100 Hz to 240 Hz at idle; at take-off thrust (near 770 Hz)
+			// it sits about 25 dB under the roar.
 			const float FanBpf = float(Shaft * FanBlades);
-			const float BandIn = OnePole(FanBandLp[E], Noise(), FanBpf * 1.4f, Rate);
-			const float Band = BandIn - OnePole(FanBandHp[E], BandIn, FanBpf * 0.7f, Rate);
-			Engine += (0.035f + 0.11f * N * N) * (float(FMath::Sin(FanPhase[E])) + 0.3f * float(FMath::Sin(2.0 * FanPhase[E])))
-				+ (0.25f + 0.6f * N) * Band;
+			if (bRetune)
+			{
+				Moan[E].Tune(FanBpf, 4.5f, Rate);
+				Moan2[E].Tune(2.0f * FanBpf, 6.0f, Rate);
+			}
+			const float MoanAmp = (11.0f + 6.0f * N) * FMath::Min(1.0f, N / 0.06f);
+			Engine += MoanAmp * (Moan[E].Step(Noise()) + 0.4f * Moan2[E].Step(Noise()));
+			Engine += (0.012f + 0.03f * N * N) * (float(FMath::Sin(FanPhase[E])) + 0.3f * float(FMath::Sin(2.0 * FanPhase[E])));
 			// The GE90's deep rumble: noise under 70 Hz that grows with thrust, swelling and fading
 			// slowly (the throb of air off a 3.25 m fan), so the engine has weight at idle too.
 			const float Sub = OnePole(SubLp2[E], OnePole(SubLp[E], Noise(), 70.0f, Rate), 70.0f, Rate);
 			const float Throb = 1.0f + 0.35f * OnePole(ThrobLp[E], Noise() * 40.0f, 1.5f, Rate);
-			Engine += Sub * (2.2f + 5.0f * N) * Throb;
+			Engine += Sub * (1.3f + 6.0f * N) * Throb;
 			// Above about 85% the fan tips go supersonic and the shaft's own harmonics come through as a buzz-saw.
 			const float Saw = FMath::Clamp((N - 0.85f) / 0.15f, 0.0f, 1.0f);
 			if (Saw > 0.0f)
@@ -246,8 +256,19 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 		R += 0.8f * OnePole(ShelfR, R, 180.0f, Rate);
 		const float Common = Wind + Rumble + Motor + Thud + Warn;
 		const float Gain = 0.55f * Now.Volume;
-		L = FMath::Tanh((L + Common) * Gain);
-		R = FMath::Tanh((R + Common) * Gain);
+		L += Common;
+		R += Common;
+		// Inside, the fuselage takes off most of what is above a few hundred hertz (in cabin
+		// recordings of a GE90 take-off the band above 1 kHz is about 22 dB under the band below 150 Hz).
+		if (Now.Inside > 0.001f)
+		{
+			const float Ml = OnePole(InLp[1], OnePole(InLp[0], L, 240.0f, Rate), 240.0f, Rate);
+			const float Mr = OnePole(InLp[3], OnePole(InLp[2], R, 240.0f, Rate), 240.0f, Rate);
+			L = FMath::Lerp(L, Ml * 1.25f, 0.96f * Now.Inside);
+			R = FMath::Lerp(R, Mr * 1.25f, 0.96f * Now.Inside);
+		}
+		L = FMath::Tanh(L * Gain);
+		R = FMath::Tanh(R * Gain);
 		if (Channels == 1)
 		{
 			Out[F] = 0.5f * (L + R);
@@ -327,8 +348,8 @@ bool UFlightSoundComponent::RenderTest(const FString& Path)
 			S.bStarter[1] = T >= 1 && Core[T] < 50.0f;
 			S.bLit[1] = Core[T] >= 22.0f;
 			Synth.SetState(S);
-			const int32 At = Samples.AddUninitialized(Rate * 2);
-			Synth.Render(&Samples[At], Rate, 2);
+			const int32 At = Samples.AddUninitialized(Rate * 5);   // 2.5 s a step: light-off to idle in about 25 s
+			Synth.Render(&Samples[At], Rate * 5 / 2, 2);
 		}
 	}
 	for (const FStep& St : Steps)
@@ -344,6 +365,7 @@ bool UFlightSoundComponent::RenderTest(const FString& Path)
 		S.Reverse = St.Rev;
 		S.bShaker = St.bShaker;
 		S.bClacker = St.bClacker;
+		S.Inside = 1.0f;   // the flight is heard from the cabin, like the recordings it is checked against
 		Synth.SetState(S);
 		if (St.bThump)
 		{

@@ -2026,6 +2026,7 @@ void AAircraftPawn::UpdateSound(float DeltaSeconds)
 	Out.Volume = DeltaSeconds > 0.0f ? Volume : 0.0f;
 	Out.bShaker = bShakerTone;
 	Out.bClacker = bClackerTone;
+	Out.Inside = (IsCockpitView() || (PaxCamera && PaxCamera->IsActive())) ? 1.0f : 0.0f;
 	Sound->Update(Out);
 }
 

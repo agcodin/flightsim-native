@@ -29,7 +29,7 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
-	enum class EPanel : int32 { Atc, Nav, Autopilot, Aircraft, Location, Map, Controls, Options, Count, None = -1 };
+	enum class EPanel : int32 { Atc, Flight, Nav, Autopilot, Aircraft, Location, Map, Controls, Options, Count, None = -1 };
 	/** Opens a panel, or closes it if it is open (None closes whichever is). */
 	void Toggle(EPanel Panel);
 	EPanel GetOpen() const { return Open; }
@@ -45,10 +45,12 @@ private:
 	AFlightSimHUD* Hud() const;
 
 	// Location's fields and the route's, kept between frames.
-	FString GoAirport, GoRunway, GoGate, GoTime, RouteEdit, CruiseEdit;
+	FString GoAirport, GoRunway, GoGate, GoTime, RouteEdit, CruiseEdit, FlightFrom, FlightTo, FlightCruise;
+	FText FlightError;
 	FText GoError;
 
 	TSharedRef<SWidget> MakeAtc();
+	TSharedRef<SWidget> MakeFlight();
 	TSharedRef<SWidget> MakeNav();
 	TSharedRef<SWidget> MakeAutopilot();
 	TSharedRef<SWidget> MakeAircraft();

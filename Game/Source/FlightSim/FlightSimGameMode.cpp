@@ -254,11 +254,11 @@ void AFlightSimGameMode::ShowPanels()
 		PC->SetShowMouseCursor(true);
 		PC->SetInputMode(FInputModeGameAndUI().SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock).SetHideCursorDuringCapture(true));
 	}
-	// -Panel=Nav (ATC, Nav, Autopilot, Aircraft, Location, Map, Controls, Options) opens one, for screenshots.
+	// -Panel=Nav (ATC, Flight, Nav, Autopilot, Aircraft, Location, Map, Controls, Options) opens one, for screenshots.
 	FString Open;
 	if (FParse::Value(FCommandLine::Get(), TEXT("Panel="), Open))
 	{
-		static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
+		static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Flight"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
 		for (int32 K = 0; K < UE_ARRAY_COUNT(Names); ++K)
 		{
 			if (Open.Equals(Names[K], ESearchCase::IgnoreCase))
@@ -575,6 +575,18 @@ FApproachRunway AFlightSimGameMode::MakeApproach(const FAirport& Airport, const 
 	R.Name = Airport.Icao + TEXT(" ") + Rwy.Ends[End].Ident;
 	R.bValid = true;
 	return R;
+}
+
+bool AFlightSimGameMode::ApproachFor(const FString& Icao, int32 Runway, int32 End, FApproachRunway& Out) const
+{
+	const FAirport* A = FAirportDatabase::Get().Find(Icao);
+	const ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
+	if (!A || !Geo || !A->Runways.IsValidIndex(Runway) || !A->Runways[Runway].bResolved)
+	{
+		return false;
+	}
+	Out = MakeApproach(*A, A->Runways[Runway], End, Geo);
+	return true;
 }
 
 bool AFlightSimGameMode::FindApproachRunway(const FVector& Location, double HeadingDeg, FApproachRunway& Out) const

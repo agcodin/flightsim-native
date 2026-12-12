@@ -571,6 +571,15 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		UE_LOG(LogTemp, Log, TEXT("ATC %s: %s"), *Station, *Msg);
 	};
 	const FString GroundStn = Icao + TEXT(" GROUND"), TowerStn = Icao + TEXT(" TOWER");
+	// The planned flight's approach control: vectors and the approach clearance, read back.
+	for (const AAircraftPawn::FAtcCall& Call : Plane->TakeAtcCalls())
+	{
+		auto Fill = [&](const FString& T, const TCHAR* Cs) { return T.Replace(TEXT("{CS}"), Cs); };
+		auto Speak = [](FString T) { return T.Replace(TEXT("ILS"), TEXT("I L S")); };
+		Transmit(Call.Station, Fill(Call.Text, CallsignText), Speak(Fill(Call.Text, Callsign)));
+		AtcMessages.Add({ FString(CallsignText), Fill(Call.Readback, CallsignText), Speak(Fill(Call.Readback, Callsign)), Now, false, TEXT("Eddy (English (US))") });
+		bAtcApproach |= Call.Text.Contains(TEXT("cleared ILS"));
+	}
 
 	// The two-way radio. C makes the request that fits the moment, read out in the pilot's voice,
 	// and the controller answers; read-backs follow. Departure and approach hand the aircraft on
@@ -685,6 +694,13 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		SetStopBars(false);
 		bStopBarsOff = true;
 	};
+	// The planned flight lined up on its runway asks for and gets its take-off clearance.
+	if (!bAtcTakeoff && Plane->IsLinedUpForFlight())
+	{
+		Pilot(FString::Printf(TEXT("%s tower, %s, runway %s, ready for departure."), *Icao, CallsignText, *Ident),
+			FString::Printf(TEXT("%s tower, %s, ready for departure, runway %s."), *Icao, Callsign, *Digits(Ident)));
+		TakeoffClearance();
+	}
 
 	if (Plane->GetRadioCalls() != RadioSeen)
 	{
@@ -857,6 +873,16 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	{
 		bTowerHandoff = true;
 		Transmit(AppIcao + TEXT(" APPROACH"), FString::Printf(TEXT("%s, contact tower."), CallsignText), FString::Printf(TEXT("%s, contact tower."), Callsign));
+	}
+	// The planned flight checks in with the tower by itself and is cleared to land.
+	if (bTowerHandoff && !bAtcLand && !bGround && Plane->IsOnFlight() && Radio < 2500.0)
+	{
+		bAtcLand = true;
+		Pilot(FString::Printf(TEXT("%s tower, %s, ILS runway %s."), *AppIcao, CallsignText, *AppIdent),
+			FString::Printf(TEXT("%s tower, %s, I L S runway %s."), *AppIcao, Callsign, *Digits(AppIdent)));
+		Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), CallsignText, *WindText, *AppIdent),
+			FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), Callsign, *WindSpoken, *Digits(AppIdent)), 4.0);
+		Pilot(FString::Printf(TEXT("Cleared to land %s, %s."), *AppIdent, CallsignText), FString::Printf(TEXT("Cleared to land %s, %s."), *Digits(AppIdent), Callsign));
 	}
 	if (bLanded && !bAtcVacate && bGround && St.GroundSpeedKts < 40.0)
 	{

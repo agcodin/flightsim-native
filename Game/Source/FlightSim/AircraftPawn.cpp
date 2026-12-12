@@ -29,6 +29,7 @@
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
 #include "FlightSimGameMode.h"
+#include "FlightPlan.h"
 #include "GeoData.h"
 #include "JSBSimMovementComponent.h"
 #include "Misc/CommandLine.h"
@@ -1241,6 +1242,7 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 		UpdateFlightTest(DeltaSeconds);
 	}
 	UpdateWind(DeltaSeconds);
+	UpdateFlight(DeltaSeconds);
 	UpdateAutopilot(DeltaSeconds);
 	UpdatePushback(DeltaSeconds);
 	UpdateControls(DeltaSeconds);
@@ -1338,7 +1340,7 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 
 void AAircraftPawn::UpdateControls(float DeltaSeconds)
 {
-	if (!bFlightTest)
+	if (!bFlightTest && Flight != EFlight::Takeoff)
 	{
 		// The stick or the thrust keys take over from the autopilot and autothrottle.
 		if (AP.bOn && (FMath::Abs(PitchInput) > 0.1f || FMath::Abs(RollInput) > 0.1f || FMath::Abs(StickPitch) > 0.3f || FMath::Abs(StickRoll) > 0.3f))

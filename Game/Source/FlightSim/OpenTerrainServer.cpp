@@ -937,11 +937,11 @@ void FOpenTerrainServer::RequestCityTile(int32 LatI, int32 LonI, bool bGreeneryO
 	const double S = LatI / double(CityTilesPerDegree), W = LonI / double(CityTilesPerDegree);
 	const double N = S + 1.0 / CityTilesPerDegree, E = W + 1.0 / CityTilesPerDegree;
 	const FString Box = FString::Printf(TEXT("%.6f,%.6f,%.6f,%.6f"), S, W, N, E);
-	const FString Green = FString::Printf(TEXT("way[\"natural\"=\"wood\"](%s);way[\"landuse\"=\"forest\"](%s);way[\"leisure\"~\"^(park|garden)$\"](%s);"
+	const FString GreenAreas = FString::Printf(TEXT("way[\"natural\"=\"wood\"](%s);way[\"landuse\"=\"forest\"](%s);way[\"leisure\"~\"^(park|garden)$\"](%s);"
 		"node[\"natural\"=\"tree\"](%s);"), *Box, *Box, *Box, *Box);
 	const FString Built = bGreeneryOnly ? FString()
 		: FString::Printf(TEXT("way[\"building\"](%s);relation[\"building\"][\"type\"=\"multipolygon\"](%s);"), *Box, *Box);
-	const FString Query = TEXT("[out:json][timeout:120];(") + Built + Green + TEXT(");out geom qt;");
+	const FString Query = TEXT("[out:json][timeout:120];(") + Built + GreenAreas + TEXT(");out geom qt;");
 	const FString File = FPaths::ProjectSavedDir() / TEXT("OsmCache") / TEXT("City")
 		/ FString::Printf(TEXT("%s%d_%d.json"), bGreeneryOnly ? TEXT("green_") : TEXT(""), LatI, LonI);
 	GetOsm(File, Query, FString::Printf(TEXT("city tile %d,%d"), LatI, LonI), bGreeneryOnly ? 2 : 1, MoveTemp(Done));

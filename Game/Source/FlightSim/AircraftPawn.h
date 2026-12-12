@@ -152,6 +152,25 @@ public:
 	void SetRouteText(const FString& Text);
 	const FString& GetRouteText() const { return RouteText; }
 	void SetCruiseFt(double Ft) { AP.CruiseFt = Ft; }
+
+	/**
+	 * Flies a planned flight (FlightPlan.h). On a runway of the departure airport, lined up and
+	 * stopped, it takes off; airborne it engages the autopilot at once. LNAV and VNAV fly the
+	 * route, then approach control vectors the aircraft onto the ILS and the autoland lands it.
+	 * Moving the stick or yoke during the take-off hands the controls back.
+	 */
+	void StartFlight(const struct FPlannedFlight& NewPlan);
+	void StopFlight();
+	bool IsOnFlight() const { return Flight != EFlight::Off; }
+	/** The planned flight is on its runway, about to roll or rolling: the tower clears it. */
+	bool IsLinedUpForFlight() const { return Flight == EFlight::Takeoff || (Flight == EFlight::Taxi && LinedUpFor > 0.0); }
+	const struct FPlannedFlight* GetPlannedFlight() const { return Plan.Get(); }
+	/** One line for the Flight panel: the phase and what comes next. */
+	FString GetFlightStatus() const;
+	/** A controller's call for the HUD's radio; "{CS}" stands for the callsign. */
+	struct FAtcCall { FString Station, Text, Readback; };
+	/** The calls made since the last time, oldest first. */
+	TArray<FAtcCall> TakeAtcCalls() const { TArray<FAtcCall> Out = MoveTemp(AtcCalls); AtcCalls.Reset(); return Out; }
 	/** The big map: the HUD draws the moving map across most of the screen. */
 	bool IsBigMap() const { return bBigMap; }
 	void ToggleBigMap() { bBigMap = !bBigMap; bShowMap = true; }
@@ -440,6 +459,19 @@ private:
 	void UpdateAnimation(float DeltaSeconds);
 	void UpdateFlightTest(float DeltaSeconds);
 	void UpdateLandingTest(float DeltaSeconds);
+
+	enum class EFlight : uint8 { Off, Taxi, Takeoff, Enroute, Vectors, Final };
+	EFlight Flight = EFlight::Off;
+	TSharedPtr<struct FPlannedFlight> Plan;
+	int32 VectorStep = 0, VectorSide = 1;
+	double LastVectorHdg = -1, LinedUpFor = 0, TakeoffHdg = 0;
+	bool bCleared = false;
+	mutable TArray<FAtcCall> AtcCalls;
+	FString PendingFlight;   // -Flight=KSFO-KLAX, planned and started 2 s in
+	void UpdateFlight(float DeltaSeconds);
+	void FlightTakeoff(float DeltaSeconds);
+	void FlightVectors();
+	void EngageRoute();
 	void LogTest();
 	double ReadProperty(const TCHAR* Name);
 public:

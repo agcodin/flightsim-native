@@ -262,6 +262,37 @@ the field. The log gets a `VNAV` line every 20 s.
 
 ![VNAV at 12,000 ft, with the top of descent on the map](docs/screens/vnav_top_of_descent.png)
 
+### Planned flights (the Flight panel)
+
+The Flight button, under ATC in the left-hand bar, plans and flies a whole trip between two
+airports. You type the departure and arrival codes and, if you want one, a cruise level. Leave the
+cruise blank and the planner picks one from the distance, using odd thousands going east and even
+going west, up to FL390. `-Flight=KSFO-KLAX` (with `-Cruise=` if wanted) does the same from the
+command line. The plan is built in `FlightPlan.cpp` from the data the game already has, which is
+OurAirports for runways and the navaid list for VORs.
+
+- The departure goes straight out from the runway you're on (or the longest one facing the
+  destination) to a fix 6 NM past its far end, climbing to 4,000 ft above the field.
+- En route it uses the VOR nearest the great circle roughly every 100 NM.
+- The arrival fix is the VOR nearest a point 35 NM short of the destination, crossed at up to
+  9,000 ft above the field. After it, approach control takes over and vectors you onto the ILS.
+
+Real SIDs, STARs and approach charts are licensed procedure data the game doesn't have, so the
+straight-out departure and the vectors stand in for them.
+
+Once you line up on a runway at the departure airport and stop, the tower clears you and the
+take-off starts after 3 seconds. At 800 ft the autopilot takes over with LNAV and VNAV. Moving the
+yoke during the roll hands the controls back, and so does the Hand back button. Started in the
+air, the flight engages the autopilot straight away.
+
+Approach control's vectors are spoken and written on the radio like the other ATC calls, with
+read-backs. A downwind leg comes first if you arrive from the far side, then a base leg to 3 NM
+from the 12 NM gate. After that comes a 30 degree intercept with "maintain 3,000 until
+established, cleared ILS approach". The autopilot flies each heading and slows to 220 and then 180
+kt, setting flaps 1, 5 and 20 on the way. On the glideslope it lowers the gear and sets landing
+flaps, and the autoland lands the aircraft. With the autopilot off, the calls still come and you
+fly the headings yourself.
+
 The yaw damper used to damp all yaw, including the yaw a coordinated turn needs, so a 23 degree
 bank turned the aircraft at only 1.3 degrees a second. It now damps only the yaw beyond that (except
 on the approach, where the bank holds a wing low rather than turning). The flight tests also stopped

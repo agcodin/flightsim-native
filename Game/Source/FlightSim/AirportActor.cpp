@@ -26,7 +26,7 @@ using namespace FlightMesh;
 
 namespace
 {
-	constexpr double M = 100.0;                // Unreal units per metre
+	constexpr double UuPerM = 100.0;                // Unreal units per metre
 	const FLinearColor Asphalt(0.035f, 0.035f, 0.038f);
 	const FLinearColor Paint(0.75f, 0.75f, 0.72f);
 
@@ -40,7 +40,7 @@ namespace
 		{
 			P0 = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(R.Ends[0].Lon, R.Ends[0].Lat, R.HeightM[0]));
 			const FVector P1 = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(R.Ends[1].Lon, R.Ends[1].Lat, R.HeightM[1]));
-			Length = FVector::Dist(P0, P1) / M;
+			Length = FVector::Dist(P0, P1) / UuPerM;
 			Along = (P1 - P0).GetSafeNormal();
 			Up = Geo->ComputeEastSouthUpToUnrealTransformation((P0 + P1) / 2).TransformVector(FVector::UpVector).GetSafeNormal();
 			Right = FVector::CrossProduct(Up, Along).GetSafeNormal();
@@ -50,7 +50,7 @@ namespace
 		FVector At(double T, double D, double Z) const
 		{
 			const double Bulge = T * (Length - T) / (2.0 * Geo::EarthRadiusM);
-			return P0 + Along * (T * M) + Right * (D * M) + Up * ((Z + Bulge) * M);
+			return P0 + Along * (T * UuPerM) + Right * (D * UuPerM) + Up * ((Z + Bulge) * UuPerM);
 		}
 	};
 
@@ -2260,7 +2260,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	DockText->SetupAttachment(Mesh);
 	DockText->SetHorizontalAlignment(EHTA_Center);
 	DockText->SetVerticalAlignment(EVRTA_TextCenter);
-	DockText->SetWorldSize(float(0.8 * M));
+	DockText->SetWorldSize(float(0.8 * UuPerM));
 	if (SignTextMaterial)
 	{
 		DockText->SetTextMaterial(SignTextMaterial);
@@ -2310,7 +2310,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				T->SetRelativeLocationAndRotation(Pos, Out.Rotation());
 				T->SetHorizontalAlignment(EHTA_Center);
 				T->SetVerticalAlignment(EVRTA_TextCenter);
-				T->SetWorldSize(float(Glyph * M));
+				T->SetWorldSize(float(Glyph * UuPerM));
 				T->SetTextRenderColor(Legend[Panel.Style]);
 				if (SignTextMaterial)
 				{
@@ -2318,7 +2318,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				}
 				T->SetText(FText::FromString(Side < 0 && !Panel.Back.IsEmpty() ? Panel.Back : Panel.Text));
 				T->SetCastShadow(false);
-				T->LDMaxDrawDistance = float(1500.0 * M);
+				T->LDMaxDrawDistance = float(1500.0 * UuPerM);
 				T->RegisterComponent();
 				SignTexts.Add(T);
 			}
@@ -2452,7 +2452,7 @@ UProceduralMeshComponent* AAirportActor::MakeVehicle(AActor* Owner, USceneCompon
 {
 	FMeshBuilder Out;
 	// Built facing +X in its own frame: metres forward, left and up to centimetres.
-	FPavedBuilder B{ Out, [](const FVector2D& P, double Z) { return FVector(P.X * M, -P.Y * M, Z * M); }, FVector::UpVector };
+	FPavedBuilder B{ Out, [](const FVector2D& P, double Z) { return FVector(P.X * UuPerM, -P.Y * UuPerM, Z * UuPerM); }, FVector::UpVector };
 	FlightGse::AddVehicle(B, { FlightGse::EKind(Kind), FVector2D::ZeroVector, FVector2D(1, 0), Lift });
 	UProceduralMeshComponent* C = NewObject<UProceduralMeshComponent>(Owner);
 	C->SetupAttachment(Parent);

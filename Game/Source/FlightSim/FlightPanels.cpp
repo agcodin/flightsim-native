@@ -1,4 +1,5 @@
 #include "FlightPanels.h"
+#include "FlightPlan.h"
 
 #include "AircraftPawn.h"
 #include "FlightSimHUD.h"
@@ -134,9 +135,10 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 	GoGate = Now.Start == 1 ? Now.Gate : FString();
 	GoTime = Now.Time;
 	RouteEdit = Now.Route;
+	FlightFrom = Now.Airport;
 	CruiseEdit = Now.Cruise;
 
-	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
+	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Flight"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
 	TSharedRef<SVerticalBox> Bar = SNew(SVerticalBox);
 	for (int32 K = 0; K < int32(EPanel::Count); ++K)
 	{
@@ -169,6 +171,7 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 			SAssignNew(Switcher, SWidgetSwitcher)
 			.Visibility_Lambda([this] { return Open == EPanel::None ? EVisibility::Collapsed : EVisibility::Visible; })
 			+ SWidgetSwitcher::Slot()[MakeAtc()]
+			+ SWidgetSwitcher::Slot()[MakeFlight()]
 			+ SWidgetSwitcher::Slot()[MakeNav()]
 			+ SWidgetSwitcher::Slot()[MakeAutopilot()]
 			+ SWidgetSwitcher::Slot()[MakeAircraft()]
@@ -205,6 +208,49 @@ TSharedRef<SWidget> SFlightPanels::MakeAtc()
 	}), [this] { if (AAircraftPawn* P = Plane()) { P->CallRadio(); } }));
 	Add(B, Btn(LOCTEXT("Atis", "Play the ATIS (I)"), [this] { if (AAircraftPawn* P = Plane()) { P->RequestAtis(); } }));
 	return Panel(LOCTEXT("AtcTitle", "Radio"), B);
+}
+
+TSharedRef<SWidget> SFlightPanels::MakeFlight()
+{
+	TSharedRef<SVerticalBox> B = SNew(SVerticalBox);
+	Add(B, Row({ Field(LOCTEXT("FlightFrom", "From"), FlightFrom, LOCTEXT("FromHint", "KSFO"), 90.0f),
+		Field(LOCTEXT("FlightTo", "To"), FlightTo, LOCTEXT("ToHint", "KLAX"), 90.0f),
+		Field(LOCTEXT("FlightCruise", "Cruise (blank picks one)"), FlightCruise, LOCTEXT("FlightCruiseHint", "FL350"), 120.0f) }), 10);
+	Add(B, Row({ Btn(LOCTEXT("FlyIt", "Plan and fly"), [this]
+		{
+			AAircraftPawn* P = Plane();
+			if (!P)
+			{
+				return;
+			}
+			FString C = FlightCruise.TrimStartAndEnd().ToUpper();
+			const bool bFl = C.RemoveFromStart(TEXT("FL"));
+			const double Ft = FCString::Atod(*C) * (bFl ? 100.0 : 1.0);
+			FPlannedFlight Plan;
+			FString Error;
+			if (FlightPlanner::Plan(FlightFrom, FlightTo, FString(), Ft, Plan, Error))
+			{
+				FlightError = FText::GetEmpty();
+				P->StartFlight(Plan);
+			}
+			else
+			{
+				FlightError = FText::FromString(Error);
+			}
+		}),
+		Btn(LOCTEXT("FlightStop", "Hand back"), [this] { if (AAircraftPawn* P = Plane()) { P->StopFlight(); } }) }), 10);
+	Add(B, Label(TAttribute<FText>::CreateLambda([this] { return FlightError; }), 10, FLinearColor(1.0f, 0.5f, 0.4f)), 4);
+	Add(B, Label(TAttribute<FText>::CreateLambda([this]
+	{
+		const AAircraftPawn* P = Plane();
+		const FPlannedFlight* F = P ? P->GetPlannedFlight() : nullptr;
+		if (!F)
+		{
+			return LOCTEXT("NoFlight", "Enter two airports. The route runs out over VORs, with a straight-out departure and approach control's vectors to the ILS at the other end. Lined up on a runway, the take-off starts by itself, and the autoland lands it.");
+		}
+		return Txt(F->Summary + TEXT("\n\n") + P->GetFlightStatus());
+	}), 11), 10);
+	return Panel(LOCTEXT("FlightTitle", "Flight"), B);
 }
 
 TSharedRef<SWidget> SFlightPanels::MakeNav()

@@ -33,6 +33,8 @@ public:
 	 * built airports' within 40 km ahead, facing within 60 degrees of the heading. False if none.
 	 */
 	bool FindApproachRunway(const FVector& Location, double HeadingDeg, struct FApproachRunway& Out) const;
+	/** That airport's runway end as an approach target; false until its runway heights are known. */
+	bool ApproachFor(const FString& Icao, int32 Runway, int32 End, struct FApproachRunway& Out) const;
 
 	/**
 	 * A taxi route from the point to the departure runway's end, as a path of lon/lat points and

@@ -1725,7 +1725,7 @@ bool AFlightSimHUD::DrawStartChecklist(const AAircraftPawn* Plane)
 		return FString::Printf(TEXT("Spooling up to idle, N2 %.0f%% of 60%%."), N2[E]);
 	};
 	struct FItem { FString Name, Action; bool bDone; FString Hint; };
-	const TArray<FItem> Items = {
+	TArray<FItem> Items = {
 		{ TEXT("BATTERY"), TEXT("ON"), Sys->On(FS::Battery), TEXT("Overhead panel, ELECTRICAL. Click the BATTERY button.") },
 		{ TEXT("GROUND POWER"), TEXT("EXT PWR PRI ON"), Sys->bAc, TEXT("EXT PWR PRI, next to the APU knob. AVAIL shows when it is plugged in.") },
 		{ TEXT("ADIRU"), TEXT("ON"), Sys->On(FS::Adiru), TEXT("Overhead, the ADIRU button. The inertial reference aligns.") },
@@ -1743,6 +1743,15 @@ bool AFlightSimHUD::DrawStartChecklist(const AAircraftPawn* Plane)
 		{ TEXT("GEN CTRL L, R"), TEXT("ON"), Sys->On(FS::GenL) && Sys->On(FS::GenR), TEXT("Electrical panel. The engines now make the power.") },
 		{ TEXT("APU"), TEXT("OFF"), !Sys->On(FS::Apu) && bRun[0] && bRun[1], TEXT("Turn the APU knob back to OFF once both engines run. Then U calls the pushback tug.") },
 	};
+	// A step stays ticked once done, so turning the APU off at the end doesn't undo its start.
+	for (int32 K = 0; K < Items.Num(); ++K)
+	{
+		if (Items[K].bDone)
+		{
+			ChecklistLatched |= 1u << K;
+		}
+		Items[K].bDone = (ChecklistLatched >> K) & 1u;
+	}
 	int32 Next = Items.IndexOfByPredicate([](const FItem& I) { return !I.bDone; });
 	// Once every item is done the list says so for a while, then goes away.
 	if (Next == INDEX_NONE)

@@ -55,6 +55,8 @@ private:
 	/** The cold and dark start's checklist, ticked off from the switches; false when not shown. */
 	bool DrawStartChecklist(const AAircraftPawn* Plane);
 	double ChecklistDoneAt = -1;
+	/** The checklist steps done so far, one bit each. */
+	uint32 ChecklistLatched = 0;
 	/** Set while a cockpit screen is being drawn rather than the flat HUD. */
 	bool bDrawingDisplay = false;
 	double LastRadioFt = -1;

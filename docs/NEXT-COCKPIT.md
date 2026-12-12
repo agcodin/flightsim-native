@@ -72,3 +72,18 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - `-CockpitPoke=NAME` aims at a control and clicks it, using `_` for spaces.
 - `-CockpitLamps=N` scales the lamps, and `-CockpitFill=N` sets the daylight fill in candelas.
 - `-DumpCockpitControls` writes Game/Saved/CockpitControls.csv.
+- `-OverheadView` starts in the overhead view (V reaches it after the flight deck).
+- `-PaxView=1..3` starts at a cabin window: behind the left wing, behind the right, ahead of the left.
+- `-Flight=KSFO-KSMF` plans and flies a flight 2 s in (add `-Cruise=FL350` for a set level).
+  `-Airport=KSMF -Runway=17R -Approach=25 -Flight=KSFO-KSMF` tests only the vectors and landing.
+
+## State on 2026-12-12
+
+- The Flight panel (FlightPlan.cpp, AircraftFlight.cpp) flew KSFO to KSMF end to end in tests.
+  The approach captured the localizer at 13.5 NM, captured the glideslope from below and touched
+  down at 322 fpm on 35L. Real SIDs, STARs and charts are not in the game's data, so the plan uses
+  a straight-out departure, VORs and approach control's vectors.
+- Not checked visually yet are the PAPI and approach light directionality, the street lights
+  (Overpass was too busy to return roads), and the taxi line on the ND after it was widened.
+- The module now builds with `bUseUnity = false`, because unity bundles kept merging files whose
+  anonymous-namespace helpers share names.

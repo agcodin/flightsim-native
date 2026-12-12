@@ -110,6 +110,10 @@ private:
 	void ClippedLine(FVector2D A, FVector2D B, const FBox2D& Box, const FLinearColor& Color, float Thickness);
 	void Text(const FString& S, const FLinearColor& Color, double X, double Y, UFont* Font, bool bCentre = false, bool bRight = false);
 	void Frame(const FBox2D& Box, const FLinearColor& Fill);
+	/** Draws the lines ClippedLine gathered while bBatchLines was set, as one canvas item. */
+	void FlushLines();
+	bool bBatchLines = false;
+	TArray<FCanvasUVTri> LineTris;
 
 	double S = 1.0; // pixels per design pixel (the layout is drawn for 1080 lines)
 };

@@ -55,6 +55,8 @@ struct FCockpitSpec
 	bool bLight = false;
 	/** The windows, as azimuth (from straight ahead, outwards) and elevation ranges in degrees seen from the pilot on that side. */
 	TArray<FVector4> Windows = { FVector4(-180, 27, -25, 18), FVector4(33, 67, -25, 15), FVector4(75, 108, -20, 10) };
+	/** Degrees the windshield's outer edge (the first two windows) moves inboard from its foot to its top, as the panes lean in. */
+	double WindshieldLean = 0.0;
 	/** A post on the centreline between the two halves of the windshield. */
 	bool bCentrePost = true;
 

@@ -497,11 +497,12 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 			TSharedRef<int32> Left = MakeShared<int32>(Missing.Num() + NoOsm.Num());
 			for (uint64 K : Missing)
 			{
-				Self->Request(K, [Left, Attempt] { if (--*Left == 0) (*Attempt)(); });
+				Self->Request(K, [Left, Attempt] { if (--*Left == 0 && *Attempt) (*Attempt)(); });
 			}
 			for (FAirport* A : NoOsm)
 			{
-				Self->RequestOsm(*A, [Left, Attempt] { if (--*Left == 0) (*Attempt)(); });
+				// The tile may already be served at the deadline, which unbinds Attempt, before this map data comes.
+				Self->RequestOsm(*A, [Left, Attempt] { if (--*Left == 0 && *Attempt) (*Attempt)(); });
 			}
 			return;
 		}

@@ -72,6 +72,8 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - `-CockpitPoke=NAME` aims at a control and clicks it, using `_` for spaces.
 - `-CockpitLamps=N` scales the lamps, and `-CockpitFill=N` sets the daylight fill in candelas.
 - `-DumpCockpitControls` writes Game/Saved/CockpitControls.csv.
+- `-CockpitPitch=N` starts the cockpit camera at that pitch, for screenshots.
+- `-CockpitScreenTimes` logs each screen's slowest draw, and `-CockpitSkipScreen=N` skips one (99 skips all).
 - `-OverheadView` starts in the overhead view (V reaches it after the flight deck).
 - `-PaxView=1..3` starts at a cabin window: behind the left wing, behind the right, ahead of the left.
 - `-Flight=KSFO-KSMF` plans and flies a flight 2 s in (add `-Cruise=FL350` for a set level).
@@ -93,3 +95,11 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
   A runway start waits 20 s for the start airport's OSM data, and a gate start waits 100 s.
 - 777 model: the main gear side brace folds on its own bone, the canoes' back halves ride on the
   flaps, and a dark fan frame sits behind the fan blades. Rebuild with build.py and re-import.
+- The cockpit frame rate fell from about 80 to 35 fps once the 777 was powered at a big airport.
+  The ND's ground map drew some 650 thick canvas lines per redraw, and Canvas draws those one at a
+  time, about 100 ms of render time each redraw. ClippedLine now turns lines into triangles and
+  DrawMap sends the whole map as one batch, which brought it back to about 73 fps at JFK.
+- A crash when OSM data arrived after a terrain tile had already been served at its deadline is
+  fixed (the tile's retry callback had been unbound).
+- The 777 windscreen opens 20 degrees up instead of 32, with its outer edge leaning in 11 degrees,
+  to match the exterior panes.

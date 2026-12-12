@@ -1091,6 +1091,7 @@ void AAircraftPawn::ApplyType()
 	NoseCamera->SetRelativeLocation(EyeRel);
 	// A light aircraft's panel sits lower in the view, so its pilot looks further down at it.
 	CockpitPitch = T.Cockpit.bLight ? -20.0 : -12.0;
+	FParse::Value(FCommandLine::Get(), TEXT("CockpitPitch="), CockpitPitch);   // for screenshots
 	Cockpit->Build(T.Cockpit);
 }
 

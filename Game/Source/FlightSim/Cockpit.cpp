@@ -51,10 +51,14 @@ FCockpitSpec FCockpitSpec::B777()
 	// deck windows of its own side view, so the height stays where those windows work.
 	FCockpitSpec S = FromTable(FVector(2.28, -0.53, 6.2), 5.07, 1.53, 1.05, 4.4, Table, UE_ARRAY_COUNT(Table));
 	S.Layout = ECockpitLayout::B777;
-	// Its vision angles: 21 degrees down and 32 up through the windscreen, and the side windows out to
-	// 125 degrees from straight ahead, 27 down at the side. The windscreen's outer corner and the first
+	// Its vision angles: 21 degrees down through the windscreen, and the side windows out to 125
+	// degrees from straight ahead, 27 down at the side. The windscreen's outer corner and the first
 	// side window stop 8 and 10 degrees down, where the glareshield and the panel's side meet them.
-	S.Windows = { FVector4(-180, 20, -21, 32), FVector4(20, 29, -8, 32), FVector4(32, 67, -10, 20), FVector4(75, 125, -27, 15) };
+	// The windscreen's top sits 20 degrees up and its outer edge leans in 11 degrees towards the top,
+	// as on the exterior model, whose panes are 0.62 m tall about a metre ahead of the eye. It used to
+	// open 32 degrees up as a plain rectangle, half as tall again as the panes seen from outside.
+	S.Windows = { FVector4(-180, 20, -21, 20), FVector4(20, 29, -8, 20), FVector4(32, 67, -10, 20), FVector4(75, 125, -27, 15) };
+	S.WindshieldLean = 11.0;
 	return S;
 }
 
@@ -124,9 +128,17 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		const double Ahead = -D.X, Out = Side * D.Y;
 		const double Az = FMath::RadiansToDegrees(FMath::Atan2(Out, Ahead));
 		const double El = FMath::RadiansToDegrees(FMath::Atan2(D.Z, FMath::Sqrt(Ahead * Ahead + Out * Out)));
-		for (const FVector4& W : Spec.Windows)
+		for (int32 Wi = 0; Wi < Spec.Windows.Num(); ++Wi)
 		{
-			if (Az > W.X && Az < W.Y && El > W.Z && El < W.W)
+			const FVector4& W = Spec.Windows[Wi];
+			// The windshield's outer edge is the second window's, leaning in above its foot.
+			double Outer = W.Y;
+			if (Wi < 2 && Spec.Windows.Num() > 1 && Spec.WindshieldLean > 0.0)
+			{
+				const FVector4& W1 = Spec.Windows[1];
+				Outer = FMath::Min(W.Y, W1.Y - Spec.WindshieldLean * FMath::Clamp((El - W1.Z) / FMath::Max(W1.W - W1.Z, 1.0), 0.0, 1.0));
+			}
+			if (Az > W.X && Az < Outer && El > W.Z && El < W.W)
 			{
 				return true;
 			}
@@ -532,7 +544,7 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	for (const int32 K : Draw)
 	{
 		static const int32 Skip = [] { int32 V = -1; FParse::Value(FCommandLine::Get(), TEXT("CockpitSkipScreen="), V); return V; }();   // for profiling
-		if (K == Skip)
+		if (K == Skip || Skip == 99)   // 99 skips every screen
 		{
 			continue;
 		}

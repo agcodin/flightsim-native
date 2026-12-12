@@ -10,6 +10,7 @@
 #include "AircraftPawn.h"
 #include "AircraftTypes.h"
 #include "Engine/Canvas.h"
+#include "CanvasItem.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
 #include "JSBSimMovementComponent.h"
@@ -1193,6 +1194,8 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 	const FBox2D Box = Fixed ? *Fixed : bBig ? FBox2D(FVector2D(Canvas->ClipX / 2 - Size / 2, 24 * S), FVector2D(Canvas->ClipX / 2 + Size / 2, 24 * S + Size))
 		: FBox2D(FVector2D(Canvas->ClipX - Size - 24 * S, 24 * S), FVector2D(Canvas->ClipX - 24 * S, 24 * S + Size));
 	Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.82f));
+	// The map's thousand-odd lines go to the canvas as one batch (see ClippedLine).
+	bBatchLines = true;
 	// The aircraft sits a quarter of the way up, so most of the map is ahead of it.
 	const FVector2D Me = bBig ? Box.GetCenter() : FVector2D(Box.GetCenter().X, Box.Max.Y - Size * 0.25);
 	const double PxPerM = (Me.Y - Box.Min.Y) / RangeM;
@@ -1265,6 +1268,7 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 				const FVector2D P = ToScreen(Sd.Lat, Sd.Lon);
 				if (Inside(P))
 				{
+					FlushLines();
 					Canvas->K2_DrawBox(P - FVector2D(2, 2) * S, FVector2D(4, 4) * S, 1.0f, FLinearColor(0.4f, 0.8f, 1.0f));
 					if (PxPerM * 1000.0 > 250 * S)
 					{
@@ -1410,6 +1414,8 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 			ClippedLine(Me + FVector2D(FMath::Sin(A0), -FMath::Cos(A0)) * Ring, Me + FVector2D(FMath::Sin(A1), -FMath::Cos(A1)) * Ring, Box, FLinearColor(1, 1, 1, 0.3f), 1.0f);
 		}
 	}
+	FlushLines();
+	bBatchLines = false;
 }
 
 void AFlightSimHUD::DrawIls(const AAircraftPawn* Plane, const FBox2D& Att)
@@ -1696,11 +1702,42 @@ void AFlightSimHUD::ClippedLine(FVector2D A, FVector2D B, const FBox2D& Box, con
 		}
 	}
 	const FVector2D A2 = A + D * T0, B2 = A + D * T1;
-	DrawLine(A2.X, A2.Y, B2.X, B2.Y, Color, Thickness);
+	// Each line becomes two triangles in one batch. Canvas draws thick lines one at a time, and the
+	// ~650 taxiway and runway lines of a big airport on the ground map cost about 100 ms of render
+	// time per redraw of the cockpit ND, which took the flight deck from 80 fps to 35 once powered.
+	const FVector2D Dir = (B2 - A2).GetSafeNormal();
+	if (Dir.IsZero())
+	{
+		return;
+	}
+	const FVector2D Side = FVector2D(-Dir.Y, Dir.X) * (FMath::Max(Thickness, 1.0f) * 0.5);
+	const FVector2D C[4] = { A2 - Side, A2 + Side, B2 + Side, B2 - Side };
+	const int32 First = LineTris.AddDefaulted(2);
+	FCanvasUVTri* T = &LineTris[First];
+	T[0].V0_Pos = C[0]; T[0].V1_Pos = C[1]; T[0].V2_Pos = C[2];
+	T[1].V0_Pos = C[0]; T[1].V1_Pos = C[2]; T[1].V2_Pos = C[3];
+	T[0].V0_Color = T[0].V1_Color = T[0].V2_Color = T[1].V0_Color = T[1].V1_Color = T[1].V2_Color = Color;
+	if (!bBatchLines)
+	{
+		FlushLines();
+	}
+}
+
+void AFlightSimHUD::FlushLines()
+{
+	if (LineTris.IsEmpty())
+	{
+		return;
+	}
+	FCanvasTriangleItem Item(LineTris, GWhiteTexture);
+	Item.BlendMode = SE_BLEND_Translucent;
+	Canvas->DrawItem(Item);
+	LineTris.Reset();
 }
 
 void AFlightSimHUD::Text(const FString& Str, const FLinearColor& Color, double X, double Y, UFont* Font, bool bCentre, bool bRight)
 {
+	FlushLines();   // text goes over the lines gathered so far
 	float W = 0, H = 0;
 	const float Scale = float(S);
 	GetTextSize(Str, W, H, Font, Scale);

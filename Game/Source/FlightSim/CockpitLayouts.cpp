@@ -412,7 +412,10 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 	// Overhead: two flat panels on the 737, a longer curve on the 777.
 	if (b777)
 	{
-		const FVector2D Edge[] = { { 0.35, 0.17 }, { -0.25, 0.39 }, { -0.65, 0.46 } };
+		// From photos of the real deck: the panel's forward edge meets the top of the windshield and
+		// the system panels sit above and just ahead of the pilots' heads, ending a little behind
+		// them (it used to run 0.65 m back, where the electrical panel was hard to see or read).
+		const FVector2D Edge[] = { { 0.40, 0.25 }, { 0.0, 0.385 }, { -0.30, 0.43 } };
 		Overhead(K, E, Edge, 0.425, Grey, 501);
 	}
 	else
@@ -520,7 +523,8 @@ namespace
 {
 // The 777's warm tan panels, its darker MCP housing and its dark brown glareshield hood, matched by
 // eye to photos of 777-200LR and -300ER flight decks on Wikimedia Commons, as linear colours.
-const FLinearColor Tan777(0.17f, 0.105f, 0.055f), Mcp777(0.11f, 0.075f, 0.045f), Hood777(0.035f, 0.026f, 0.02f),
+const FLinearColor Tan777(0.115f, 0.085f, 0.055f),   // the grey-brown of the photos (was a lighter, redder tan)
+	 Mcp777(0.11f, 0.075f, 0.045f), Hood777(0.035f, 0.026f, 0.02f),
 	Cream(0.55f, 0.52f, 0.44f), Unlit(0.09f, 0.09f, 0.085f);
 
 /** One control in a panel's spec: its kind letter, its name and what it does. */
@@ -891,7 +895,10 @@ void BuildB777Deck(const FCockpitKit& K)
 	// Overhead: one long panel curving up into the ceiling, three columns of system panels. The rows
 	// run from the windshield back over the pilots' heads.
 	{
-		const FVector2D Edge[] = { { 0.35, 0.17 }, { -0.25, 0.39 }, { -0.65, 0.46 } };
+		// From photos of the real deck: the panel's forward edge meets the top of the windshield and
+		// the system panels sit above and just ahead of the pilots' heads, ending a little behind
+		// them (it used to run 0.65 m back, where the electrical panel was hard to see or read).
+		const FVector2D Edge[] = { { 0.40, 0.25 }, { 0.0, 0.385 }, { -0.30, 0.43 } };
 		const double HalfW = 0.425, Cl = -0.425, C0 = -0.15, C1 = 0.16, Cr = 0.425;
 		// Close the overhead in, as on the real deck: a header from its forward edge up to the roof over
 		// the windshield, and side fairings from its edges up to the ceiling, so no dark gap shows
@@ -928,37 +935,38 @@ void BuildB777Deck(const FCockpitKit& K)
 		}
 		struct FPanel { int32 Seg; double V0, V1; double U0, U1; const TCHAR* Name; const TCHAR* Rows; };
 		// V as a fraction of the segment's length from its forward end.
+		// Rows from the windshield back, as on the real panel: the lights nearest the windshield;
+		// then hydraulics, fuel and anti-ice; then emergency lights and window heat, engine start
+		// and bleed air; and over the pilots' heads the ADIRU and flight controls, electrical and
+		// APU, and air conditioning with pressurization.
 		const FPanel Panels[] = {
-			{ 0, 0.0, 0.2, Cl, C0, TEXT("LANDING LIGHTS   WIPER"),
+			{ 0, 0.0, 0.22, Cl, C0, TEXT("LANDING LIGHTS   WIPER"),
 				TEXT("Y LANDING L: left landing light;Y LANDING N: nose landing light;Y LANDING R: right landing light;Y TURNOFF L: left runway turnoff light;Y TURNOFF R: right runway turnoff light|"
 					 "K WIPER L: captain's windshield wiper, OFF, INT, LOW or HIGH") },
-			{ 0, 0.0, 0.2, C0, C1, TEXT("PASS SIGNS   FLIGHT DECK LIGHTS"),
+			{ 0, 0.0, 0.22, C0, C1, TEXT("PASS SIGNS   FLIGHT DECK LIGHTS"),
 				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|L DOME: dome light, OFF to BRIGHT;L MASTER BRIGHT: backlighting of every panel;L GLARESHIELD FLOOD: floods the main instrument panel;Y STORM: all flight deck lights full bright") },
-			{ 0, 0.0, 0.2, C1, Cr, TEXT("EXTERIOR LIGHTS   WIPER"),
+			{ 0, 0.0, 0.22, C1, Cr, TEXT("EXTERIOR LIGHTS   WIPER"),
 				TEXT("Y BEACON: red anti-collision beacons;Y NAV: navigation lights;Y LOGO: tail logo lights;Y WING: wing inspection lights;Y STROBE: white strobes;Y TAXI: nose gear taxi light|"
 					 "K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH") },
-			{ 0, 0.2, 0.55, Cl, C0, TEXT("EMERGENCY LIGHTS   PASS OXYGEN   EVAC"),
-				TEXT("G EMER LIGHTS: emergency lights, OFF, ARMED or ON;G PASS OXYGEN: drops the cabin oxygen masks|P EVAC COMMAND: sounds the evacuation alarm in the cabin;P EVAC HORN: silences the evacuation horn") },
-			{ 0, 0.2, 0.55, C0, C1, TEXT("ENGINE START"),
-				TEXT("L START L: left engine start selector, START or NORM;L START R: right engine start selector, START or NORM|P AUTOSTART: automatic start sequence on or off;L IGNITION: igniters 1, 2 or BOTH|"
-					 "P EEC MODE L: left engine control, NORM or ALTN;P EEC MODE R: right engine control, NORM or ALTN") },
-			{ 0, 0.2, 0.55, C1, Cr, TEXT("BLEED AIR   ANTI-ICE   WINDOW HEAT"),
-				TEXT("P ENG BLEED L: left engine bleed valve;P ISLN L: left isolation valve;P APU BLEED: APU bleed valve;P ISLN R: right isolation valve;P ENG BLEED R: right engine bleed valve|"
-					 "K ENG ANTI-ICE L: left engine anti-ice, OFF, AUTO or ON;K WING ANTI-ICE: wing anti-ice, OFF, AUTO or ON;K ENG ANTI-ICE R: right engine anti-ice, OFF, AUTO or ON|"
-					 "P WDO HEAT L SIDE: heats the captain's side window;P WDO HEAT L FWD: heats the captain's windshield;P WDO HEAT R FWD: heats the first officer's windshield;P WDO HEAT R SIDE: heats the first officer's side window") },
-			{ 0, 0.55, 1.0, Cl, C0, TEXT("HYDRAULIC"),
+			{ 0, 0.22, 0.6, Cl, C0, TEXT("HYDRAULIC"),
 				TEXT("P ENG PUMP L: left engine-driven pump;P ENG PUMP R: right engine-driven pump|P ELEC PUMP C1: centre system electric pump 1;P ELEC PUMP C2: centre system electric pump 2|"
 					 "K DEMAND L: left demand pump, OFF, AUTO or ON;K AIR DEMAND C1: centre air demand pump 1, OFF, AUTO or ON;K AIR DEMAND C2: centre air demand pump 2, OFF, AUTO or ON;K DEMAND R: right demand pump, OFF, AUTO or ON|"
 					 "G RAM AIR TURBINE: deploys the ram air turbine") },
-			{ 0, 0.55, 1.0, C0, C1, TEXT("FUEL"),
+			{ 0, 0.22, 0.6, C0, C1, TEXT("FUEL JETTISON   FUEL"),
 				TEXT("G JETTISON ARM: arms fuel jettison;K NOZZLE L: opens the left jettison nozzle;K NOZZLE R: opens the right jettison nozzle;K FUEL TO REMAIN: sets the fuel left after jettison|"
 					 "P FWD PUMP L: left forward boost pump;P AFT PUMP L: left aft boost pump;P FWD PUMP R: right forward boost pump;P AFT PUMP R: right aft boost pump|"
 					 "P CTR PUMP L: centre tank left pump;P XFEED FWD: forward crossfeed valve;P XFEED AFT: aft crossfeed valve;P CTR PUMP R: centre tank right pump") },
-			{ 0, 0.55, 1.0, C1, Cr, TEXT("AIR CONDITIONING   CARGO FIRE"),
-				TEXT("K TEMP FLT DECK: flight deck temperature;K TEMP CABIN: cabin temperature;K TEMP CARGO: aft cargo temperature|"
-					 "P PACK L: left air conditioning pack;P TRIM AIR L: left trim air;P TRIM AIR R: right trim air;P PACK R: right air conditioning pack|"
-					 "P RECIRC UPPER: upper recirculation fans;P RECIRC LOWER: lower recirculation fans|"
+			{ 0, 0.22, 0.6, C1, Cr, TEXT("ANTI-ICE   CARGO FIRE"),
+				TEXT("K ENG ANTI-ICE L: left engine anti-ice, OFF, AUTO or ON;K WING ANTI-ICE: wing anti-ice, OFF, AUTO or ON;K ENG ANTI-ICE R: right engine anti-ice, OFF, AUTO or ON|"
 					 "G CARGO FIRE FWD: arms the forward cargo fire bottles;P CARGO DISCH: discharges the armed cargo fire bottles;G CARGO FIRE AFT: arms the aft cargo fire bottles") },
+			{ 0, 0.6, 1.0, Cl, C0, TEXT("EMER LIGHTS   PASS OXYGEN   WINDOW HEAT"),
+				TEXT("G EMER LIGHTS: emergency lights, OFF, ARMED or ON;G PASS OXYGEN: drops the cabin oxygen masks|P EVAC COMMAND: sounds the evacuation alarm in the cabin;P EVAC HORN: silences the evacuation horn|"
+					 "P WDO HEAT L SIDE: heats the captain's side window;P WDO HEAT L FWD: heats the captain's windshield;P WDO HEAT R FWD: heats the first officer's windshield;P WDO HEAT R SIDE: heats the first officer's side window") },
+			{ 0, 0.6, 1.0, C0, C1, TEXT("EEC MODE   ENGINE START"),
+				TEXT("P EEC MODE L: left engine control, NORM or ALTN;P EEC MODE R: right engine control, NORM or ALTN|"
+					 "L START L: left engine start selector, START or NORM;L START R: right engine start selector, START or NORM|P AUTOSTART: automatic start sequence on or off;L IGNITION: igniters 1, 2 or BOTH") },
+			{ 0, 0.6, 1.0, C1, Cr, TEXT("BLEED AIR"),
+				TEXT("P ENG BLEED L: left engine bleed valve;P ISLN L: left isolation valve;P APU BLEED: APU bleed valve;P ISLN R: right isolation valve;P ENG BLEED R: right engine bleed valve") },
 			{ 1, 0.0, 1.0, Cl, C0, TEXT("ADIRU   FLIGHT CONTROLS"),
 				TEXT("P ADIRU: powers the air data inertial reference unit|G PRIMARY FLT COMPUTERS: disconnects the flight computers for direct mode|P THRUST ASYM COMP: thrust asymmetry compensation, on or off") },
 			{ 1, 0.0, 1.0, C0, C1, TEXT("ELECTRICAL   APU"),
@@ -966,9 +974,11 @@ void BuildB777Deck(const FCockpitKit& K)
 					 "P IFE PASS SEATS: power to the cabin entertainment;P CABIN UTILITY: power to galleys and cabin;P BUS TIE L: left bus tie breaker;P BUS TIE R: right bus tie breaker|"
 					 "P APU GEN: APU generator;P GEN CTRL L: left engine generator;P GEN CTRL R: right engine generator;P EXT PWR SEC: connects secondary ground power|"
 					 "P BACKUP GEN L: left backup generator;G DRIVE DISC L: disconnects the left generator drive;G DRIVE DISC R: disconnects the right generator drive;P BACKUP GEN R: right backup generator") },
-			{ 1, 0.0, 1.0, C1, Cr, TEXT("PRESSURIZATION"),
-				TEXT("P OUTFLOW FWD: forward outflow valve, AUTO or MAN;P OUTFLOW AFT: aft outflow valve, AUTO or MAN|K OUTFLOW MAN: drives the outflow valves open or closed in manual|"
-					 "K LANDING ALT: sets the landing altitude by hand, push for AUTO;D LDG ALT: shows the selected landing altitude") },
+			{ 1, 0.0, 1.0, C1, Cr, TEXT("AIR CONDITIONING   PRESSURIZATION"),
+				TEXT("K TEMP FLT DECK: flight deck temperature;K TEMP CABIN: cabin temperature;K TEMP CARGO: aft cargo temperature|"
+					 "P PACK L: left air conditioning pack;P TRIM AIR L: left trim air;P TRIM AIR R: right trim air;P PACK R: right air conditioning pack|"
+					 "P RECIRC UPPER: upper recirculation fans;P RECIRC LOWER: lower recirculation fans;P OUTFLOW FWD: forward outflow valve, AUTO or MAN;P OUTFLOW AFT: aft outflow valve, AUTO or MAN|"
+					 "K OUTFLOW MAN: drives the outflow valves open or closed in manual;K LANDING ALT: sets the landing altitude by hand, push for AUTO;D LDG ALT: shows the selected landing altitude") },
 		};
 		const FVector Eye = E(0, 0, 0);
 		for (int32 S = 0; S < 2; ++S)

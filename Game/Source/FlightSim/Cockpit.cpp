@@ -15,6 +15,30 @@
 #include "CockpitLayouts.h"
 #include "AircraftSystems.h"
 
+namespace
+{
+	/** The systems switch a control works, by its name, or -1. NAV is also a display select key; only the exterior lights panel's is the light switch. */
+	int32 SwitchOf(const FCockpitControlTag& T)
+	{
+		if (T.Name == TEXT("NAV") && !T.Panel.Contains(TEXT("EXTERIOR")))
+		{
+			return -1;
+		}
+		return FAircraftSystems::Find(T.Name);
+	}
+
+	/** A systems knob's pointer angle (degrees, anticlockwise from twelve o'clock) at a position. */
+	double KnobDeg(int32 Switch, int32 Pos)
+	{
+		if (Switch == FAircraftSystems::StartL || Switch == FAircraftSystems::StartR)
+		{
+			return Pos ? -50.0 : 0.0;   // NORM up, START a turn to the right
+		}
+		const int32 N = FAircraftSystems::Positions(Switch).Num();
+		return 45.0 * ((N - 1) / 2.0 - Pos);
+	}
+}
+
 FCockpitSpec FCockpitSpec::B777()
 {
 	// From the exterior model's fuselage table (Aircraft/B777_300ER/build.py): x, crown, keel, half width.
@@ -264,6 +288,7 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	}
 
 	BuildLights(Spec);
+	BuildSwitchParts();
 
 	// A render target per kind of screen (both pilots' PFDs show the same one, as do the NDs).
 	for (int32 K = 0; K < int32(ECockpitDisplay::Count); ++K)
@@ -271,7 +296,8 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		const bool bMcp = ECockpitDisplay(K) == ECockpitDisplay::Mcp;
 		// The G1000's screens are 4:3.
 		const bool bG1000 = Spec.bLight && (ECockpitDisplay(K) == ECockpitDisplay::Pfd || ECockpitDisplay(K) == ECockpitDisplay::Nd);
-		UTextureRenderTarget2D* Rt = UKismetRenderingLibrary::CreateRenderTarget2D(this, bMcp ? 1280 : 1024, bMcp ? 128 : bG1000 ? 768 : 1024, RTF_RGBA8_SRGB, FLinearColor::Black);
+		const bool bStandby = ECockpitDisplay(K) == ECockpitDisplay::Standby;
+		UTextureRenderTarget2D* Rt = UKismetRenderingLibrary::CreateRenderTarget2D(this, bMcp ? 1280 : bStandby ? 512 : 1024, bMcp ? 128 : bStandby ? 512 : bG1000 ? 768 : 1024, RTF_RGBA8_SRGB, FLinearColor::Black);
 		Screens.Add(Rt);
 		ScreenDecks[K].To(Shell, 2 + K);
 		if (Display)
@@ -396,13 +422,16 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		// Up (towards the face's top) when on, down when off, 25 degrees each way.
 		const FCockpitControlTag& T = Controls[LeverControl[K]];
 		const FVector Right = FVector::CrossProduct(T.Up, T.Normal);
-		Levers[K]->SetRelativeRotation(FQuat(NormalToUe(Right), FMath::DegreesToRadians(LightLevel[T.Light] > 0.5f ? 25.0 : -25.0)));
+		const int32 Sw = SwitchOf(T);
+		const bool bOn = T.Light >= 0 ? LightLevel[T.Light] > 0.5f : (!Systems || Systems->On(Sw));
+		Levers[K]->SetRelativeRotation(FQuat(NormalToUe(Right), FMath::DegreesToRadians(bOn ? 25.0 : -25.0)));
 	}
 	for (int32 K = 0; K < Pointers.Num(); ++K)
 	{
 		// OFF at seven o'clock, turning clockwise to BRIGHT at five o'clock.
 		const FCockpitControlTag& T = Controls[PointerControl[K]];
-		const double Deg = 140.0 - 280.0 * LightLevel[T.Light];
+		const int32 Sw = SwitchOf(T);
+		const double Deg = T.Light >= 0 ? 140.0 - 280.0 * LightLevel[T.Light] : KnobDeg(Sw, Systems ? Systems->Get(Sw) : 0);
 		Pointers[K]->SetRelativeRotation(FQuat(NormalToUe(T.Normal), FMath::DegreesToRadians(Deg)));
 	}
 	if (Legends)
@@ -419,12 +448,15 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	{
 		Structure->SetScalarParameterValue(TEXT("Glow"), float(0.04 * Night * Level(ECockpitLight::GlareFlood)));   // the flood's spill
 	}
-	for (UMaterialInstanceDynamic* M : ScreenMaterials)
+	for (int32 K = 0; K < ScreenMaterials.Num(); ++K)
 	{
 		static double Day = [] { double B = 250.0; FParse::Value(FCommandLine::Get(), TEXT("ScreenBrightness="), B); return B; }();
-		M->SetScalarParameterValue(TEXT("Brightness"), float(Ac * FMath::Lerp(Day, 0.35, FMath::Pow(Night, 0.25))));
+		// The standby display runs off the battery, the rest off AC.
+		const double Power = K == int32(ECockpitDisplay::Standby) ? Dc : Ac;
+		ScreenMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(Power * FMath::Lerp(Day, 0.35, FMath::Pow(Night, 0.25))));
 	}
-	if (Ac == 0.0)
+	UpdateSwitchParts(Dc);
+	if (Dc == 0.0)
 	{
 		return;   // dark screens: nothing to draw
 	}
@@ -441,7 +473,17 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		return;
 	}
 	NextScreen = bLight ? int32(ECockpitDisplay::Nd) : NextScreen % (int32(ECockpitDisplay::Count) - 1) + 1;
-	for (const int32 K : { int32(ECockpitDisplay::Pfd), NextScreen })
+	// On the battery alone only the standby display has power.
+	TArray<int32, TInlineAllocator<2>> Draw;
+	if (Ac == 0.0)
+	{
+		Draw.Add(int32(ECockpitDisplay::Standby));
+	}
+	else
+	{
+		Draw = { int32(ECockpitDisplay::Pfd), NextScreen };
+	}
+	for (const int32 K : Draw)
 	{
 		static const int32 Skip = [] { int32 V = -1; FParse::Value(FCommandLine::Get(), TEXT("CockpitSkipScreen="), V); return V; }();   // for profiling
 		if (K == Skip)
@@ -504,7 +546,7 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 	for (int32 K = 0; K < Controls.Num(); ++K)
 	{
 		const FCockpitControlTag& T = Controls[K];
-		if (T.Light < 0 || T.Kind != ECockpitControl::Toggle || T.Normal.IsZero())
+		if ((T.Light < 0 && SwitchOf(T) < 0) || T.Kind != ECockpitControl::Toggle || T.Normal.IsZero())
 		{
 			continue;
 		}
@@ -538,7 +580,7 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 	for (int32 K = 0; K < Controls.Num(); ++K)
 	{
 		const FCockpitControlTag& T = Controls[K];
-		if (T.Light < 0 || T.Kind != ECockpitControl::Knob || T.Normal.IsZero())
+		if ((T.Light < 0 && SwitchOf(T) < 0) || T.Kind != ECockpitControl::Knob || T.Normal.IsZero())
 		{
 			continue;
 		}
@@ -604,6 +646,124 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 	Spot(ECockpitLight::AisleFlood, FVector(0.15, C, 0.42), FVector(0.25, 0, -1), 40.0, 10.0, 1.8);
 }
 
+void UCockpitComponent::BuildSwitchParts()
+{
+	UMaterialInterface* SignLit = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_SignLit.M_SignLit"));
+	if (SignLit)
+	{
+		AnnunMaterial = UMaterialInstanceDynamic::Create(SignLit, this);
+		AnnunMaterial->SetScalarParameterValue(TEXT("Glow"), 2.0f);
+	}
+	auto NewMesh = [&](const FDeck& D, const FVector& At, UMaterialInterface* Mat)
+	{
+		UProceduralMeshComponent* M = NewObject<UProceduralMeshComponent>(this);
+		M->SetupAttachment(this);
+		M->SetRelativeLocation(ToUe(At));
+		M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		M->SetCastShadow(false);
+		M->RegisterComponent();
+		D.To(M, 0);
+		if (Mat)
+		{
+			M->SetMaterial(0, Mat);
+		}
+		return M;
+	};
+	const FLinearColor White(0.95f, 0.95f, 0.9f), Amber(1.0f, 0.6f, 0.1f);
+	for (int32 K = 0; K < Controls.Num(); ++K)
+	{
+		const FCockpitControlTag& T = Controls[K];
+		const int32 Sw = SwitchOf(T);
+		if (Sw < 0)
+		{
+			continue;
+		}
+		// The fuel control switches: a handle that sits up at RUN and down at CUTOFF.
+		if (T.Name.StartsWith(TEXT("FUEL CONTROL")))
+		{
+			FDeck D;
+			D.Origin = T.At;
+			D.Box(T.At + FVector(-0.012, -0.008, -0.007), T.At + FVector(0.012, 0.008, 0.007), FLinearColor(0.06f, 0.06f, 0.065f));
+			D.Box(T.At + FVector(-0.0125, -0.0085, 0.001), T.At + FVector(0.0125, 0.0085, 0.003), FLinearColor(0.5f, 0.5f, 0.48f));   // a pale band to see it by
+			Handles.Add(NewMesh(D, T.At, Structure));
+			HandleControl.Add(K);
+			continue;
+		}
+		// A push button's legend: the lower bar of its cap, lit with a word when the switch needs
+		// noticing (OFF, fuel pump PRESS, bus tie ISLN), and ground power's AVAIL above its ON.
+		if (T.Kind != ECockpitControl::Button || T.Normal.IsZero() || Sw == FAircraftSystems::XfeedFwd || Sw == FAircraftSystems::XfeedAft)
+		{
+			continue;
+		}
+		const bool bPump = Sw >= FAircraftSystems::FwdPumpL && Sw <= FAircraftSystems::CtrPumpR;
+		const bool bTie = Sw == FAircraftSystems::BusTieL || Sw == FAircraftSystems::BusTieR;
+		const bool bExt = Sw == FAircraftSystems::ExtPwrPri || Sw == FAircraftSystems::ExtPwrSec;
+		const double S = T.Radius / 0.3;   // the panel cell's size (see SubPanel)
+		const FVector Right = FVector::CrossProduct(T.Up, T.Normal);
+		auto Legend = [&](double V, const TCHAR* Word, const FLinearColor& Col, uint8 Mode)
+		{
+			const FVector C = T.At - T.Normal * 0.0023 + T.Up * V * S;
+			const double W = S * 0.19, H = S * 0.05;
+			FDeck D;
+			D.Origin = C;
+			D.Quad(C - Right * W - T.Up * H, C + Right * W - T.Up * H, C + Right * W + T.Up * H, C - Right * W + T.Up * H, T.Normal, Col);
+			UProceduralMeshComponent* M = NewMesh(D, C, AnnunMaterial);
+			UTextRenderComponent* Text = NewObject<UTextRenderComponent>(this);
+			Text->SetupAttachment(M);
+			Text->SetRelativeLocationAndRotation(ToUe(T.Normal * 0.0003), FRotationMatrix::MakeFromXZ(NormalToUe(T.Normal), NormalToUe(T.Up)).Rotator());
+			Text->SetHorizontalAlignment(EHTA_Center);
+			Text->SetVerticalAlignment(EVRTA_TextCenter);
+			Text->SetWorldSize(float(H * 1.5 * 100.0));
+			Text->SetTextRenderColor(FColor(20, 18, 15));
+			Text->SetText(FText::FromString(Word));
+			Text->SetCastShadow(false);
+			Text->RegisterComponent();
+			M->SetVisibility(false, true);
+			Annuns.Add(M);
+			AnnunControl.Add(K);
+			AnnunMode.Add(Mode);
+		};
+		if (bExt)
+		{
+			Legend(0.1, TEXT("AVAIL"), White, 3);
+			Legend(-0.12, TEXT("ON"), White, 2);
+		}
+		else
+		{
+			Legend(-0.12, bPump ? TEXT("PRESS") : bTie ? TEXT("ISLN") : TEXT("OFF"), bPump || bTie ? Amber : White, 1);
+		}
+	}
+}
+
+void UCockpitComponent::UpdateSwitchParts(double Dc)
+{
+	for (int32 K = 0; K < Handles.Num(); ++K)
+	{
+		const int32 Sw = SwitchOf(Controls[HandleControl[K]]);
+		const bool bRun = !Systems || Systems->On(Sw);
+		Handles[K]->SetRelativeLocation(ToUe(Controls[HandleControl[K]].At + FVector(0, 0, bRun ? -0.004 : -0.024)));
+	}
+	for (int32 K = 0; K < Annuns.Num(); ++K)
+	{
+		const int32 Sw = SwitchOf(Controls[AnnunControl[K]]);
+		bool bLit = false;
+		if (Systems && Dc > 0.0)
+		{
+			switch (AnnunMode[K])
+			{
+			case 1: bLit = !Systems->On(Sw); break;                               // OFF, PRESS or ISLN
+			case 2: bLit = Systems->On(Sw) && Systems->bExtAvailable; break;     // ground power ON
+			case 3: bLit = !Systems->On(Sw) && Systems->bExtAvailable; break;    // ground power AVAIL
+			default: break;
+			}
+		}
+		if (Annuns[K]->IsVisible() != bLit)
+		{
+			Annuns[K]->SetVisibility(bLit, true);
+		}
+	}
+}
+
 int32 UCockpitComponent::ControlAt(const FVector& Origin, const FVector& Dir) const
 {
 	// Into this component's space (UE centimetres), where the tags sit at ToUe of their model metres.
@@ -636,13 +796,7 @@ int32 UCockpitComponent::SystemSwitch(int32 Index) const
 	{
 		return -1;
 	}
-	// NAV is also a display select key; only the exterior lights panel's is the light switch.
-	const FCockpitControlTag& T = Controls[Index];
-	if (T.Name == TEXT("NAV") && !T.Panel.Contains(TEXT("EXTERIOR")))
-	{
-		return -1;
-	}
-	return FAircraftSystems::Find(T.Name);
+	return SwitchOf(Controls[Index]);
 }
 
 bool UCockpitComponent::WorkControl(int32 Index, int32 Steps)

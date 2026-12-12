@@ -51,6 +51,7 @@ public:
 	virtual void StartPlay() override;
 	/** F10: back to the start menu, with the settings of this flight filled in. */
 	void ReturnToMenu();
+	bool IsMenuShown() const { return Menu.IsValid(); }
 	/** Starts again with this setup: the command line takes its flags and the level reloads. */
 	void Fly(const struct FFlightSetup& Setup);
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;

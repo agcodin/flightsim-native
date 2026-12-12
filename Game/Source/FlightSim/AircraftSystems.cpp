@@ -165,7 +165,9 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 			Pos[StartSw[E]] = 0;
 		}
 		bStarter[E] = bStarting[E] && bDuctPress && bDc;
-		bCutoff[E] = !On(FuelSw[E]) || !bDc;
+		// With AUTOSTART on, FUEL CONTROL goes to RUN with the starter and the engine control holds
+		// the fuel back until N2 is high enough to light it.
+		bCutoff[E] = !On(FuelSw[E]) || !bDc || (On(Autostart) && bStarting[E] && !In.bRunning[E] && In.N2[E] < 22.0);
 	}
 
 	// The engine display's alert list.
@@ -189,7 +191,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		{
 			Caution(FString::Printf(TEXT("ELEC GEN OFF %s"), Side[E]));
 		}
-		if (!In.bRunning[E] && On(FuelSw[E]) && !bStarter[E] && In.N2[E] < 15.0)
+		if (!In.bRunning[E] && On(FuelSw[E]) && !bStarter[E] && !bStarting[E] && In.N2[E] < 15.0)
 		{
 			Caution(FString::Printf(TEXT("ENG FAIL %s"), Side[E]));
 		}

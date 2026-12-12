@@ -532,7 +532,7 @@ struct FItem
 
 /**
  * Parses a panel's spec: rows split by '|', controls by ';', each a kind letter, the name, a colon and
- * what it does, as in "K APU: APU selector, OFF, ON or START". A lone '.' is a gap.
+ * what it does, as in "L APU: APU selector, OFF, ON or START". A lone '.' is a gap.
  */
 TArray<TArray<FItem>> ParseRows(const TCHAR* Rows)
 {
@@ -772,11 +772,12 @@ void BuildB777Deck(const FCockpitKit& K)
 			TEXT("P AIR DATA ATT: switches to the alternate air data and attitude source;P NAV SOURCE: switches the navigation source;P FMC SEL: picks the left or right FMC;P DSPL CTRL: switches display control to the alternate source"));
 	}
 	K.Label(Face, 0, -0.165, TEXT("BOEING 777"), 0.014, 0.001, FColor(205, 200, 185));
-	// Captain-side centre column: a blank cover over the standby display (ISFD).
+	// Captain-side centre column: the standby display (ISFD) under a blank cover.
 	Face.Block(K.Body, -0.223, 0.05, -0.133, 0.11, 0.008, Tan777 * 1.1f);
 	Face.Block(K.Body, -0.226, -0.085, -0.13, 0.035, 0.01, Bezel * 2.0f);
-	K.Light(Face, -0.178, -0.005, 0.07, 0.035, 0.0105, Cyan * 0.6f);
-	K.Light(Face, -0.178, -0.04, 0.07, 0.035, 0.0105, Tan * 3.0f);
+	// Its picture, drawn like the other screens but powered from the battery.
+	K.Screens[int32(ECockpitDisplay::Standby)].Quad(Face.P(-0.213, 0.0125, 0.0105), Face.P(-0.143, 0.0125, 0.0105), Face.P(-0.143, -0.0575, 0.0105), Face.P(-0.213, -0.0575, 0.0105),
+		Face.Normal, FLinearColor::White);
 	K.Dial(Face, -0.215, -0.074, 0.006);
 	K.Control(TEXT("STANDBY"), TEXT("ISFD BARO"), ECockpitControl::Knob, Face.P(-0.215, -0.074, 0.01), 0.01, TEXT("sets the standby display's altimeter setting; push for STD"));
 	// First-officer-side centre column: ground proximity buttons, the gear lever and the autobrake.
@@ -929,17 +930,17 @@ void BuildB777Deck(const FCockpitKit& K)
 		// V as a fraction of the segment's length from its forward end.
 		const FPanel Panels[] = {
 			{ 0, 0.0, 0.2, Cl, C0, TEXT("LANDING LIGHTS   WIPER"),
-				TEXT("T LANDING L: left landing light;T LANDING N: nose landing light;T LANDING R: right landing light;T TURNOFF L: left runway turnoff light;T TURNOFF R: right runway turnoff light|"
+				TEXT("Y LANDING L: left landing light;Y LANDING N: nose landing light;Y LANDING R: right landing light;Y TURNOFF L: left runway turnoff light;Y TURNOFF R: right runway turnoff light|"
 					 "K WIPER L: captain's windshield wiper, OFF, INT, LOW or HIGH") },
 			{ 0, 0.0, 0.2, C0, C1, TEXT("PASS SIGNS   FLIGHT DECK LIGHTS"),
 				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|L DOME: dome light, OFF to BRIGHT;L MASTER BRIGHT: backlighting of every panel;L GLARESHIELD FLOOD: floods the main instrument panel;Y STORM: all flight deck lights full bright") },
 			{ 0, 0.0, 0.2, C1, Cr, TEXT("EXTERIOR LIGHTS   WIPER"),
-				TEXT("T BEACON: red anti-collision beacons;T NAV: navigation lights;T LOGO: tail logo lights;T WING: wing inspection lights;T STROBE: white strobes;T TAXI: nose gear taxi light|"
+				TEXT("Y BEACON: red anti-collision beacons;Y NAV: navigation lights;Y LOGO: tail logo lights;Y WING: wing inspection lights;Y STROBE: white strobes;Y TAXI: nose gear taxi light|"
 					 "K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH") },
 			{ 0, 0.2, 0.55, Cl, C0, TEXT("EMERGENCY LIGHTS   PASS OXYGEN   EVAC"),
 				TEXT("G EMER LIGHTS: emergency lights, OFF, ARMED or ON;G PASS OXYGEN: drops the cabin oxygen masks|P EVAC COMMAND: sounds the evacuation alarm in the cabin;P EVAC HORN: silences the evacuation horn") },
 			{ 0, 0.2, 0.55, C0, C1, TEXT("ENGINE START"),
-				TEXT("K START L: left engine start selector, START or NORM;K START R: right engine start selector, START or NORM|P AUTOSTART: automatic start sequence on or off;K IGNITION: igniters 1, 2 or BOTH|"
+				TEXT("L START L: left engine start selector, START or NORM;L START R: right engine start selector, START or NORM|P AUTOSTART: automatic start sequence on or off;L IGNITION: igniters 1, 2 or BOTH|"
 					 "P EEC MODE L: left engine control, NORM or ALTN;P EEC MODE R: right engine control, NORM or ALTN") },
 			{ 0, 0.2, 0.55, C1, Cr, TEXT("BLEED AIR   ANTI-ICE   WINDOW HEAT"),
 				TEXT("P ENG BLEED L: left engine bleed valve;P ISLN L: left isolation valve;P APU BLEED: APU bleed valve;P ISLN R: right isolation valve;P ENG BLEED R: right engine bleed valve|"
@@ -961,7 +962,7 @@ void BuildB777Deck(const FCockpitKit& K)
 			{ 1, 0.0, 1.0, Cl, C0, TEXT("ADIRU   FLIGHT CONTROLS"),
 				TEXT("P ADIRU: powers the air data inertial reference unit|G PRIMARY FLT COMPUTERS: disconnects the flight computers for direct mode|P THRUST ASYM COMP: thrust asymmetry compensation, on or off") },
 			{ 1, 0.0, 1.0, C0, C1, TEXT("ELECTRICAL   APU"),
-				TEXT("P BATTERY: connects the main battery;K APU: APU selector, OFF, ON or START;P EXT PWR PRI: connects primary ground power|"
+				TEXT("P BATTERY: connects the main battery;L APU: APU selector, OFF, ON or START;P EXT PWR PRI: connects primary ground power|"
 					 "P IFE PASS SEATS: power to the cabin entertainment;P CABIN UTILITY: power to galleys and cabin;P BUS TIE L: left bus tie breaker;P BUS TIE R: right bus tie breaker|"
 					 "P APU GEN: APU generator;P GEN CTRL L: left engine generator;P GEN CTRL R: right engine generator;P EXT PWR SEC: connects secondary ground power|"
 					 "P BACKUP GEN L: left backup generator;G DRIVE DISC L: disconnects the left generator drive;G DRIVE DISC R: disconnects the right generator drive;P BACKUP GEN R: right backup generator") },
@@ -1040,7 +1041,7 @@ void BuildB777Deck(const FCockpitKit& K)
 			E(LeverX - 0.11, C + S * 0.042 + 0.005, StandZ + 0.001), E(LeverX + 0.11, C + S * 0.042 + 0.005, StandZ + 0.001), FVector(0, 0, 1), Bezel);
 		// Stabilizer cutout (red, guarded) on the left, fuel control (RUN / CUTOFF) on the right.
 		K.Body.Box(E(0.32, C - 0.06 + S * 0.018 - 0.01, StandZ), E(0.29, C - 0.06 + S * 0.018 + 0.01, StandZ + 0.03), Red * 0.4f);
-		K.Body.Box(E(0.32, C + 0.06 + S * 0.03 - 0.006, StandZ), E(0.29, C + 0.06 + S * 0.03 + 0.006, StandZ + 0.045), Bezel * 3.0f);
+		K.Body.Box(E(0.32, C + 0.06 + S * 0.03 - 0.006, StandZ), E(0.29, C + 0.06 + S * 0.03 + 0.006, StandZ + 0.02), Bezel * 3.0f);   // the handle on top moves
 		K.Label(Flat(0.27, 0.06 + S * 0.03, StandZ + 0.001), 0, 0, S < 0 ? TEXT("L") : TEXT("R"), 0.008);
 		const TCHAR* Side = S < 0 ? TEXT(" L") : TEXT(" R");
 		K.Control(TEXT("CONTROL STAND"), FString(TEXT("THRUST LEVER")) + Side, ECockpitControl::Lever, At + FVector(0, 0, 0.21), 0.04, TEXT("sets the engine's thrust, idle to full"));

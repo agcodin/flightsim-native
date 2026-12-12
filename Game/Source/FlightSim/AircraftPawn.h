@@ -100,6 +100,10 @@ public:
 	const class UCockpitComponent* GetCockpit() const { return Cockpit; }
 	/** The battery, power, fuel and engine start systems, or null when this flight deck has no switches for them. */
 	const FAircraftSystems* GetSystems() const { return bSystems ? &Systems : nullptr; }
+	/** The flight began cold and dark at a gate. */
+	bool IsColdDarkStart() const { return bColdDarkStart; }
+	/** Ground power is still plugged in. */
+	bool HasGroundPower() const { return bGroundPower; }
 	/** The aircraft flown (-Aircraft=777, 737, A320 or C172). */
 	const struct FAircraftType& GetType() const;
 	/** Engine E's N1, or for a piston engine its rpm as a share of 2700. */
@@ -327,6 +331,7 @@ private:
 	bool bSystems = false;
 	/** Ground power is plugged in: at the gate until pushback or the aircraft moves. */
 	bool bGroundPower = false;
+	bool bColdDarkStart = false;
 	bool bShowMap = true;
 	/**
 	 * Notices take-offs and touchdowns (the main gear leaving or meeting the ground after 5 s the

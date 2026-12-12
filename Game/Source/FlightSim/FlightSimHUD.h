@@ -12,7 +12,7 @@ class AAircraftPawn;
  * right, drawn straight onto the canvas from the player's aircraft.
  */
 /** The cockpit's screens, drawn into textures by AFlightSimHUD::DrawDisplay. */
-enum class ECockpitDisplay : uint8 { Pfd, Nd, Eicas, Lower, Mcp, Count };
+enum class ECockpitDisplay : uint8 { Pfd, Nd, Eicas, Lower, Mcp, Standby, Count };
 
 UCLASS()
 class FLIGHTSIM_API AFlightSimHUD : public AHUD
@@ -52,6 +52,11 @@ private:
 	 * when the game isn't running unattended.
 	 */
 	void DrawWarnings(const AAircraftPawn* Plane);
+	/** The cold and dark start's checklist, ticked off from the switches; false when not shown. */
+	bool DrawStartChecklist(const AAircraftPawn* Plane);
+	double ChecklistDoneAt = -1;
+	/** Set while a cockpit screen is being drawn rather than the flat HUD. */
+	bool bDrawingDisplay = false;
 	double LastRadioFt = -1;
 	FString Callout;
 	double CalloutUntil = 0, NextWarningSpeech = 0;

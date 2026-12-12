@@ -49,8 +49,6 @@ private:
 	TDelegate<void(const FFlightSetup&)> OnFly;
 	FText Error;
 	TSharedRef<SWidget> Field(const FText& Label, FString& Value, const FText& Hint, float Width = 140.0f);
-	TSharedRef<SWidget> AircraftChoices();
-	TSharedRef<SWidget> StartChoice(int32 Which, const FText& Label, FString& Value, const FText& Hint);
 	/** A labelled dropdown over Items, showing Show(item) and setting Value when one is picked. */
 	TSharedRef<SWidget> Dropdown(const FText& Label, TArray<TSharedPtr<FString>>& Items, FString& Value, TFunction<FString(const FString&)> Show,
 		float Width, TSharedPtr<SComboBox<TSharedPtr<FString>>>* Out = nullptr, TFunction<void()> OnPicked = nullptr);
@@ -58,6 +56,8 @@ private:
 	void LoadAirport();
 	/** A gate's ref with its size: L for wide bodies (777), S for narrow bodies (737, A320). */
 	FString GateLabel(const FString& Ref) const;
+	/** The chosen aircraft has its systems modelled, so it can start cold and dark (the 777). */
+	bool HasSystems() const;
 
 	TArray<TSharedPtr<FString>> AirportItems, RunwayItems, GateItems;
 	TMap<FString, TCHAR> GateCodes;

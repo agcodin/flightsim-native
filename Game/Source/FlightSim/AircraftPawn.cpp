@@ -1,4 +1,5 @@
 #include "AircraftPawn.h"
+#include "Misc/App.h"
 #include "FlightSound.h"
 #include "FlightJoystick.h"
 #include "Cockpit.h"
@@ -251,7 +252,14 @@ void AAircraftPawn::BeginPlay()
 		const FString Path = FPaths::ProjectSavedDir() / TEXT("SoundTest.wav");
 		UE_LOG(LogAircraft, Display, TEXT("SOUNDTEST %s %s"), UFlightSoundComponent::RenderTest(Path) ? TEXT("wrote") : TEXT("failed to write"), *Path);
 	}
-	if (!FParse::Param(FCommandLine::Get(), TEXT("nosound")))
+	// Test runs (-FlightTest, offscreen or unattended) are always silent, as is -nosound.
+	const bool bSilent = FParse::Param(FCommandLine::Get(), TEXT("nosound")) || FParse::Param(FCommandLine::Get(), TEXT("FlightTest"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")) || FApp::IsUnattended();
+	if (bSilent)
+	{
+		FApp::SetVolumeMultiplier(0.0f);
+	}
+	else
 	{
 		Sound = NewObject<UFlightSoundComponent>(this);
 		Sound->SetupAttachment(RootComponent);
@@ -330,6 +338,7 @@ void AAircraftPawn::BeginPlay()
 		Cockpit->Systems = &Systems;
 		FDM->bStartWithEngineRunning = !bColdDark;
 		bGroundPower = bColdDark;
+		bColdDarkStart = bColdDark;
 		UE_LOG(LogTemp, Log, TEXT("Systems: %s"), bColdDark ? TEXT("cold and dark") : TEXT("ready, engines running"));
 	}
 	Super::BeginPlay();
@@ -1217,8 +1226,13 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 				const FVector Eye = NoseCamera->GetComponentLocation();
 				const FVector To = Cockpit->GetComponentTransform().TransformPosition(CockpitDeck::ToUe(Cockpit->GetControls()[Want].At)) - Eye;
 				const FRotator Look = GetActorTransform().InverseTransformVectorNoScale(To).Rotation();
-				CockpitPitch = Look.Pitch;
-				CockpitYaw = Look.Yaw;
+				// After the last click the view goes back to where -CockpitPitch and -CockpitLook put it.
+				static const double PitchWas = CockpitPitch, YawWas = CockpitYaw;
+				static int32 Clicks = 0;
+				static const int32 MaxClicks = [] { int32 V = 5; FParse::Value(FCommandLine::Get(), TEXT("CockpitPokeClicks="), V); return V; }();
+				const bool bAiming = Clicks < MaxClicks;
+				CockpitPitch = bAiming ? Look.Pitch : PitchWas;
+				CockpitYaw = bAiming ? Look.Yaw : YawWas;
 				// Picked through the screen's centre, the same deprojection the mouse cursor goes through.
 				int32 Hit = INDEX_NONE;
 				const APlayerController* PC = Cast<APlayerController>(GetController());
@@ -1228,8 +1242,6 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 				{
 					Hit = Cockpit->ControlAt(RayAt, RayDir);
 				}
-				static int32 Clicks = 0;
-				static const int32 MaxClicks = [] { int32 V = 5; FParse::Value(FCommandLine::Get(), TEXT("CockpitPokeClicks="), V); return V; }();
 				if (Hit != INDEX_NONE && Clicks < MaxClicks && GetWorld()->GetTimeSeconds() > 4.0 + Clicks * 0.3)
 				{
 					Cockpit->WorkControl(Hit, 1);

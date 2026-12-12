@@ -20,7 +20,7 @@ const FLinearColor White(0.95f, 0.95f, 0.95f);
 const FLinearColor Green(0.2f, 0.95f, 0.35f);
 const FLinearColor Amber(1.0f, 0.7f, 0.1f);
 const FLinearColor Magenta(1.0f, 0.3f, 1.0f);
-const FLinearColor Panel(0.02f, 0.03f, 0.05f, 0.55f);
+const FLinearColor Panel(0.015f, 0.022f, 0.035f, 0.62f);
 const FLinearColor Sky(0.1f, 0.35f, 0.75f, 0.55f);
 const FLinearColor Ground(0.45f, 0.28f, 0.1f, 0.55f);
 }
@@ -32,6 +32,11 @@ void AFlightSimHUD::DrawHUD()
 	// -NoHud: nothing drawn, for screenshots of the world.
 	static const bool bNoHud = FParse::Param(FCommandLine::Get(), TEXT("NoHud"));
 	if (!Canvas || !Plane || !Plane->FDM || bNoHud)
+	{
+		return;
+	}
+	// Nothing over the start menu.
+	if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>(); Mode && Mode->IsMenuShown())
 	{
 		return;
 	}
@@ -132,6 +137,7 @@ void AFlightSimHUD::DrawHUD()
 	}
 	DrawWarnings(Plane);
 	DrawAtc(Plane);
+	const bool bChecklist = DrawStartChecklist(Plane);
 	// The keys, on H, and as a hint for the first 12 s.
 	const double Since = GetWorld()->GetTimeSeconds();
 	if (Plane->IsHelpShown())
@@ -157,7 +163,7 @@ void AFlightSimHUD::DrawHUD()
 			Y += LineH;
 		}
 	}
-	else if (Since < 12.0)
+	else if (Since < 12.0 && !bChecklist)
 	{
 		Text(TEXT("H shows the keys, and the buttons on the left open the panels"), FLinearColor(1, 1, 1, 0.8f), 96 * S, 24 * S, GEngine->GetSmallFont());
 	}
@@ -235,6 +241,7 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 	}
 	// Draw with the HUD's own instruments, on the screen's canvas instead of the viewport's.
 	TGuardValue<TObjectPtr<UCanvas>> UseCanvas(Canvas, Target);
+	TGuardValue<bool> OnDisplay(bDrawingDisplay, true);
 	Target->SetClip(Size.X, Size.Y);
 	DrawRect(FLinearColor::Black, 0, 0, Size.X, Size.Y);
 	const TGuardValue<double> UseScale(S, Size.Y / (Which == ECockpitDisplay::Mcp ? 100.0 : Which == ECockpitDisplay::Pfd ? 560.0 : 600.0));
@@ -377,6 +384,17 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 		}
 		break;
 	}
+	case ECockpitDisplay::Standby:
+	{
+		// The standby display: attitude in the middle, speed and altitude down the sides, 600 units square.
+		const FAircraftState& St = Plane->FDM->AircraftState;
+		const FBox2D Att(FVector2D(135, 50) * S, FVector2D(465, 520) * S);
+		DrawAttitude(Plane, Att);
+		DrawSpeedTape(St.CalibratedAirSpeedKts, FBox2D(FVector2D(15, 50) * S, FVector2D(125, 520) * S));
+		DrawAltitudeTape(St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.AltitudeRateFtps * 60.0, FBox2D(FVector2D(475, 50) * S, FVector2D(585, 520) * S));
+		Text(FString::Printf(TEXT("%03.0f"), FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0)), White, 300 * S, 540 * S, Medium, true);
+		break;
+	}
 	case ECockpitDisplay::Mcp:
 	{
 		// The mode control panel's windows and the lit mode buttons, 1000 by 100 units.
@@ -454,6 +472,11 @@ void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
 {
 	const FAutopilot& AP = Plane->GetAutopilot();
 	const FBox2D Box(FVector2D(Att.Min.X - 100 * S, Att.Min.Y - 84 * S), FVector2D(Att.Max.X + 112 * S, Att.Min.Y - 38 * S));
+	// On the flat screen the mode strip only shows while something is engaged; the cockpit's PFD always has it.
+	if (!AP.bOn && !AP.bAutoThrottle && !bDrawingDisplay)
+	{
+		return;
+	}
 	Frame(Box, Panel);
 	UFont* Font = GEngine->GetSmallFont();
 	const double Y = Box.Min.Y + 6 * S, Y2 = Box.Min.Y + 24 * S;
@@ -497,7 +520,8 @@ void AFlightSimHUD::Say(const FString& Words, const TCHAR* Voice)
 FProcHandle AFlightSimHUD::Speak(const FString& Words, const FString& Voice)
 {
 #if PLATFORM_MAC
-	static const bool bSilent = FApp::IsUnattended() || FParse::Param(FCommandLine::Get(), TEXT("nosound"));
+	static const bool bSilent = FApp::IsUnattended() || FParse::Param(FCommandLine::Get(), TEXT("nosound")) || FParse::Param(FCommandLine::Get(), TEXT("FlightTest"))
+		|| FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"));
 	if (!bSilent)
 	{
 		const FString Args = (Voice.IsEmpty() ? FString() : FString::Printf(TEXT("-v \"%s\" "), *Voice)) + TEXT("\"") + Words.Replace(TEXT("\""), TEXT("")) + TEXT("\"");
@@ -1568,6 +1592,12 @@ void AFlightSimHUD::DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D&
 		const double F = FMath::Clamp(N1 / 110.0, 0.0, 1.0);
 		DrawRect(N1 > 100.5 ? Amber : Green, X, Top + Hgt * (1 - F), 50 * S, Hgt * F);
 		Text(FString::Printf(TEXT("%.1f"), N1), White, X + 25 * S, Top + Hgt + 6 * S, Medium, true);
+		// N2 too where the systems are modelled, since a start is watched on it.
+		if (Plane->GetSystems())
+		{
+			const double N2 = FDM->EngineStates[i].N2;
+			Text(FString::Printf(TEXT("N2 %.0f"), N2), N2 < 59.0 ? Amber : FLinearColor(0.75f, 0.85f, 0.95f), X + 25 * S, Top - 18 * S, Small, true);
+		}
 	}
 	// Where the controls sit (they stay where the keys leave them; 5 centres them): a box for the
 	// elevator and ailerons and a bar under it for the rudder.
@@ -1655,4 +1685,122 @@ void AFlightSimHUD::Text(const FString& Str, const FLinearColor& Color, double X
 void AFlightSimHUD::Frame(const FBox2D& Box, const FLinearColor& Fill)
 {
 	DrawRect(Fill, Box.Min.X, Box.Min.Y, Box.GetSize().X, Box.GetSize().Y);
+	// A faint edge on the see-through panels, so they read as panels over a busy picture.
+	if (Fill.A < 0.8f && Box.GetSize().X > 40.0 * S && Box.GetSize().Y > 30.0 * S)
+	{
+		const FLinearColor Edge(0.6f, 0.75f, 0.9f, 0.22f);
+		const FVector2D A = Box.Min, B = Box.Max;
+		DrawLine(A.X, A.Y, B.X, A.Y, Edge, 1.0f);
+		DrawLine(A.X, B.Y, B.X, B.Y, Edge, 1.0f);
+		DrawLine(A.X, A.Y, A.X, B.Y, Edge, 1.0f);
+		DrawLine(B.X, A.Y, B.X, B.Y, Edge, 1.0f);
+	}
+}
+
+bool AFlightSimHUD::DrawStartChecklist(const AAircraftPawn* Plane)
+{
+	const FAircraftSystems* Sys = Plane->GetSystems();
+	if (!Sys || !Plane->IsColdDarkStart())
+	{
+		return false;
+	}
+	using FS = FAircraftSystems;
+	const UJSBSimMovementComponent* FDM = Plane->FDM;
+	const bool bRun[2] = { FDM->EngineStates.IsValidIndex(0) && FDM->EngineStates[0].Running, FDM->EngineStates.IsValidIndex(1) && FDM->EngineStates[1].Running };
+	const double N2[2] = { FDM->EngineStates.IsValidIndex(0) ? FDM->EngineStates[0].N2 : 0.0, FDM->EngineStates.IsValidIndex(1) ? FDM->EngineStates[1].N2 : 0.0 };
+	const bool bAuto = Sys->On(FS::Autostart);
+	auto StartHint = [&](int32 E)
+	{
+		const TCHAR* Side = E ? TEXT("R") : TEXT("L");
+		if (!Sys->On(E ? FS::StartR : FS::StartL) && N2[E] < 1.0)
+		{
+			return FString::Printf(TEXT("Turn START %s to START."), Side);
+		}
+		if (!Sys->On(E ? FS::FuelCtlR : FS::FuelCtlL))
+		{
+			return bAuto ? FString::Printf(TEXT("FUEL CONTROL %s to RUN now. Autostart adds the fuel when N2 is high enough."), Side)
+				: N2[E] < 22.0 ? FString::Printf(TEXT("Wait for N2 to reach 25%% (now %.0f%%), then FUEL CONTROL %s to RUN."), N2[E], Side)
+				: FString::Printf(TEXT("FUEL CONTROL %s to RUN now."), Side);
+		}
+		return FString::Printf(TEXT("Spooling up to idle, N2 %.0f%% of 60%%."), N2[E]);
+	};
+	struct FItem { FString Name, Action; bool bDone; FString Hint; };
+	const TArray<FItem> Items = {
+		{ TEXT("BATTERY"), TEXT("ON"), Sys->On(FS::Battery), TEXT("Overhead panel, ELECTRICAL. Click the BATTERY button.") },
+		{ TEXT("GROUND POWER"), TEXT("EXT PWR PRI ON"), Sys->bAc, TEXT("EXT PWR PRI, next to the APU knob. AVAIL shows when it is plugged in.") },
+		{ TEXT("ADIRU"), TEXT("ON"), Sys->On(FS::Adiru), TEXT("Overhead, the ADIRU button. The inertial reference aligns.") },
+		{ TEXT("APU"), TEXT("START, then ON"), Sys->bApuRunning, Sys->On(FS::Apu) ? FString::Printf(TEXT("APU spooling, %.0f%%. It takes about 40 seconds."), Sys->ApuN)
+			: FString(TEXT("Click the APU knob twice, OFF to ON to START. It springs back to ON.")) },
+		{ TEXT("APU GEN, APU BLEED"), TEXT("ON"), Sys->On(FS::ApuGen) && Sys->On(FS::ApuBleed), TEXT("APU GEN on the electrical panel, APU BLEED on the bleed air panel.") },
+		{ TEXT("FUEL PUMPS"), TEXT("4 MAIN ON"), Sys->On(FS::FwdPumpL) && Sys->On(FS::AftPumpL) && Sys->On(FS::FwdPumpR) && Sys->On(FS::AftPumpR),
+			TEXT("FWD and AFT pumps, left and right. Their amber PRESS lights go out.") },
+		{ TEXT("HYDRAULIC PUMPS"), TEXT("ON"), Sys->On(FS::EngPumpL) && Sys->On(FS::EngPumpR) && Sys->On(FS::ElecPumpC1) && Sys->On(FS::ElecPumpC2),
+			TEXT("ENG PUMP L and R, ELEC PUMP C1 and C2.") },
+		{ TEXT("BEACON"), TEXT("ON"), Sys->On(FS::Beacon), TEXT("Exterior lights panel. The beacon goes on before the engines turn.") },
+		{ TEXT("AUTOSTART"), TEXT("ON"), bAuto, TEXT("ENGINE START panel. Optional, without it you add the fuel yourself at 25% N2.") },
+		{ TEXT("ENGINE R"), TEXT("START"), bRun[1], StartHint(1) },
+		{ TEXT("ENGINE L"), TEXT("START"), bRun[0], StartHint(0) },
+		{ TEXT("GEN CTRL L, R"), TEXT("ON"), Sys->On(FS::GenL) && Sys->On(FS::GenR), TEXT("Electrical panel. The engines now make the power.") },
+		{ TEXT("APU"), TEXT("OFF"), !Sys->On(FS::Apu) && bRun[0] && bRun[1], TEXT("Turn the APU knob back to OFF once both engines run. Then U calls the pushback tug.") },
+	};
+	int32 Next = Items.IndexOfByPredicate([](const FItem& I) { return !I.bDone; });
+	// Once every item is done the list says so for a while, then goes away.
+	if (Next == INDEX_NONE)
+	{
+		if (ChecklistDoneAt < 0)
+		{
+			ChecklistDoneAt = GetWorld()->GetTimeSeconds();
+		}
+		if (GetWorld()->GetTimeSeconds() - ChecklistDoneAt > 15.0)
+		{
+			return false;
+		}
+	}
+	else
+	{
+		ChecklistDoneAt = -1;
+	}
+	UFont* Small = GEngine->GetSmallFont();
+	const double LineH = 21 * S, W = 430 * S;
+	const FVector2D O(130 * S, 24 * S);   // clear of the panel buttons down the left
+	const double H = 40 * S + LineH * Items.Num() + 52 * S;
+	Frame(FBox2D(O, O + FVector2D(W, H)), FLinearColor(0.015f, 0.022f, 0.035f, 0.82f));
+	DrawRect(FLinearColor(0.3f, 0.82f, 1.0f, 0.9f), O.X, O.Y, W, 3 * S);
+	Text(TEXT("COLD AND DARK START"), FLinearColor(0.3f, 0.82f, 1.0f), O.X + 14 * S, O.Y + 12 * S, Small);
+	const int32 Done = Next == INDEX_NONE ? Items.Num() : Items.FilterByPredicate([](const FItem& I) { return I.bDone; }).Num();
+	Text(FString::Printf(TEXT("%d / %d"), Done, Items.Num()), FLinearColor(0.6f, 0.7f, 0.8f), O.X + W - 14 * S, O.Y + 12 * S, Small, false, true);
+	double Y = O.Y + 40 * S;
+	for (int32 K = 0; K < Items.Num(); ++K)
+	{
+		const FItem& I = Items[K];
+		const bool bNow = K == Next;
+		if (bNow)
+		{
+			DrawRect(FLinearColor(1.0f, 0.7f, 0.1f, 0.14f), O.X + 4 * S, Y - 3 * S, W - 8 * S, LineH);
+		}
+		// A box, filled green when done.
+		const FLinearColor Box = I.bDone ? Green : bNow ? Amber : FLinearColor(0.5f, 0.55f, 0.6f);
+		const double Bx = O.X + 14 * S, By = Y + 2 * S, B = 11 * S;
+		if (I.bDone)
+		{
+			DrawRect(Box, Bx, By, B, B);
+		}
+		else
+		{
+			DrawLine(Bx, By, Bx + B, By, Box, 1.5f);
+			DrawLine(Bx, By + B, Bx + B, By + B, Box, 1.5f);
+			DrawLine(Bx, By, Bx, By + B, Box, 1.5f);
+			DrawLine(Bx + B, By, Bx + B, By + B, Box, 1.5f);
+		}
+		const FLinearColor Col = I.bDone ? FLinearColor(0.55f, 0.65f, 0.6f) : bNow ? FLinearColor::White : FLinearColor(0.75f, 0.8f, 0.85f);
+		Text(I.Name, Col, O.X + 36 * S, Y, Small);
+		Text(I.Action, I.bDone ? FLinearColor(0.55f, 0.65f, 0.6f) : bNow ? Amber : Col, O.X + W - 14 * S, Y, Small, false, true);
+		Y += LineH;
+	}
+	// What to do next, in words.
+	DrawLine(O.X + 10 * S, Y + 4 * S, O.X + W - 10 * S, Y + 4 * S, FLinearColor(1, 1, 1, 0.15f), 1.0f);
+	Text(Next == INDEX_NONE ? FString(TEXT("Ready for pushback. Press C to ask ATC, then U for the tug.")) : Items[Next].Hint,
+		Next == INDEX_NONE ? Green : FLinearColor(1.0f, 0.85f, 0.5f), O.X + 14 * S, Y + 14 * S, Small);
+	Text(TEXT("Hover a switch to see it, click to work it."), FLinearColor(0.55f, 0.63f, 0.72f), O.X + 14 * S, Y + 32 * S, Small);
+	return true;
 }

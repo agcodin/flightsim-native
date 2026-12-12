@@ -37,19 +37,27 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 2. EXT PWR PRI on, for AC. That powers the screens and panel lights.
 3. APU knob to START (two clicks, OFF to ON to START). It springs back to ON and spools up in about 40 s, until the display shows APU RUNNING.
 4. APU GEN and APU BLEED on, then the four main fuel pumps, BEACON and NAV.
-5. START R to START. At about 25% N2 put FUEL CONTROL R to RUN. The engine lights, the selector drops back at 50%, and it runs at idle (60% N2) after about 30 s.
+5. START R to START. At about 25% N2 put FUEL CONTROL R to RUN, or with AUTOSTART on put it to RUN straight away. The engine lights, the selector drops back at 50%, and it runs at idle (60% N2) after about 30 s.
 6. The same for the left engine, then GEN CTRL L and R on.
 
 `-FlightTestColdStart` runs that sequence and logs the state every 5 s. The systems model is `AircraftSystems.cpp`, which is simplified (one AC bus, no load shedding, packs and hydraulic pumps have positions but no effect yet).
 
+## Added on 2026-12-12: the start menu, switch lights and a start checklist
+
+- **Start menu:** redone as one dark screen with the aircraft as cards down the left and departure, weather and the flight plan on the right. The start is a row of buttons, On the runway, At the gate, Gate cold and dark (777 only) and On final. The HUD stays hidden behind it.
+- **Checklist:** a cold and dark start shows a 13-item checklist at the top left. It ticks each item off from the switches themselves, highlights the next one and says where to find it. It goes away 15 s after the last item.
+- **Switch lights:** the overhead push buttons light their legends from the battery. OFF is white, the fuel pumps show amber PRESS, the bus ties amber ISLN, and ground power shows AVAIL and ON. The APU, START and IGNITION knobs turn to their positions, the exterior and landing light switches flip, and the FUEL CONTROL handles sit up at RUN and down at CUTOFF.
+- **AUTOSTART:** with it on, FUEL CONTROL can go to RUN together with START, and the fuel is held back until N2 reaches 22%.
+- **Standby display:** the ISFD is now a real screen with attitude, speed, altitude and heading, and it works on the battery alone.
+- **HUD:** the panels have a faint edge, the autopilot mode strip only shows while something is engaged, and turbofans show N2 over the N1 bars.
+- **Test runs are silent:** -FlightTest, -RenderOffscreen and -unattended runs mute the game and the spoken callouts even without -nosound.
+
 ## Next steps, in order
 
-1. **Switches that show their state.** The pushbuttons should light ON/OFF (and the APU, START and IGNITION knobs and the FUEL CONTROL levers should move), as the light knobs' pointers do. Right now only the hover tag shows a switch's position.
-2. **AUTOSTART.** With AUTOSTART on, the real 777 puts fuel in by itself; here FUEL CONTROL must still be moved by hand.
-3. **Standby instrument on battery.** The small standby screen stays lit with no power.
-4. **Seats in sun.** The seats read pale only where direct sun lands on them. Their leather is already near-black, so this is the lighting.
-
-Done on 2026-12-12: the STORM switch's lever flips with the switch, forward (toward the panel's top) for ON.
+1. **Screens in direct sun.** By day, sunlight on the display glass washes every screen out to white. The display material needs much less reflection.
+2. **Seats in sun.** The seats read pale only where direct sun lands on them. Their leather is already near-black, so this is the lighting, the same problem as the screens.
+3. **Switch legends by day.** The lit legends are easy to see at night but faint in daylight on the bright overhead.
+4. **Packs and hydraulics.** Their switches move and light but do nothing yet.
 
 ## Deferred by the user (exterior)
 

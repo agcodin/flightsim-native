@@ -103,6 +103,9 @@ public:
 
 private:
 	void BuildLights(const FCockpitSpec& Spec);
+	/** The parts that show the systems switches' positions: lit button legends and the fuel control handles. */
+	void BuildSwitchParts();
+	void UpdateSwitchParts(double Dc);
 
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Parts;
@@ -123,6 +126,14 @@ private:
 	/** The light switches' levers, flipped to each switch's state. */
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Levers;
 	TArray<int32> LeverControl;
+	/** Push button legends (OFF, PRESS, ISLN, AVAIL, ON), each shown while it should be lit. */
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Annuns;
+	TArray<int32> AnnunControl;
+	TArray<uint8> AnnunMode;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> AnnunMaterial;
+	/** The fuel control switches' handles, up at RUN and down at CUTOFF. */
+	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Handles;
+	TArray<int32> HandleControl;
 	/** Each light's setting, 0 (off) to 1 (bright), in fifths; the storm switch is 0 or 1. */
 	float LightLevel[int32(ECockpitLight::Count)] = {};
 	bool bLightsSet = false;

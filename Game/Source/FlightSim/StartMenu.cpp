@@ -3,6 +3,7 @@
 #include "GeoData.h"
 #include "AircraftTypes.h"
 #include "Widgets/Input/SButton.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -21,7 +22,23 @@ namespace
 	{
 		return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
 	}
-	const FLinearColor Ink(0.85f, 0.92f, 1.0f), Dim(0.55f, 0.65f, 0.75f), Accent(0.35f, 0.9f, 1.0f);
+	/** A flat rounded button whose colour comes from ButtonColorAndOpacity: a little brighter on hover, darker pressed. */
+	const FButtonStyle& FlatButton()
+	{
+		static const FButtonStyle Style = []
+		{
+			FButtonStyle B;
+			B.SetNormal(FSlateRoundedBoxBrush(FLinearColor(0.82f, 0.82f, 0.82f), 5.0f));
+			B.SetHovered(FSlateRoundedBoxBrush(FLinearColor::White, 5.0f));
+			B.SetPressed(FSlateRoundedBoxBrush(FLinearColor(0.65f, 0.65f, 0.65f), 5.0f));
+			B.SetDisabled(FSlateRoundedBoxBrush(FLinearColor(0.4f, 0.4f, 0.4f, 0.5f), 5.0f));
+			B.SetNormalPadding(FMargin(0)).SetPressedPadding(FMargin(0));
+			return B;
+		}();
+		return Style;
+	}
+	const FLinearColor Ink(0.88f, 0.93f, 1.0f), Dim(0.55f, 0.63f, 0.72f), Accent(0.3f, 0.82f, 1.0f), CardColor(0.045f, 0.06f, 0.08f, 1.0f),
+		SelectedColor(0.02f, 0.22f, 0.55f), IdleColor(0.03f, 0.04f, 0.055f);
 }
 
 FFlightSetup FFlightSetup::FromCommandLine(const TCHAR* Cmd)
@@ -82,7 +99,7 @@ FString FFlightSetup::ToArgs() const
 	A += bTraffic ? TEXT("") : TEXT(" -NoTraffic");
 	A += bParked ? TEXT("") : TEXT(" -NoParked");
 	A += bLiveWeather ? TEXT(" -LiveWeather") : TEXT("");
-	A += bColdDark && Start == 1 ? TEXT(" -ColdDark") : TEXT("");
+	A += bColdDark && Start == 1 && FAircraftType::Find(Aircraft).Id == TEXT("777") ? TEXT(" -ColdDark") : TEXT("");
 	return A;
 }
 
@@ -131,53 +148,6 @@ TSharedRef<SWidget> SFlightStartMenu::Field(const FText& Label, FString& Value, 
 		+ SVerticalBox::Slot().AutoHeight()
 		[
 			SNew(SBox).WidthOverride(Width)
-			[
-				SNew(SEditableTextBox)
-				.Text(FText::FromString(Value))
-				.HintText(Hint)
-				.Font(Font(12))
-				.OnTextChanged_Lambda([Target](const FText& T) { *Target = T.ToString(); })
-			]
-		];
-}
-
-TSharedRef<SWidget> SFlightStartMenu::AircraftChoices()
-{
-	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
-	for (const FAircraftType& T : FAircraftType::All())
-	{
-		const FString Id = T.Id;
-		Row->AddSlot().AutoWidth().Padding(0, 0, 20, 0)
-		[
-			SNew(SCheckBox)
-			.Style(FCoreStyle::Get(), "RadioButton")
-			.IsChecked_Lambda([this, Id] { return FAircraftType::Find(Setup.Aircraft).Id == Id ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-			.OnCheckStateChanged_Lambda([this, Id](ECheckBoxState) { Setup.Aircraft = Id; })
-			[
-				SNew(STextBlock).Text(FText::FromString(Id)).Font(Font(12)).ColorAndOpacity(Ink)
-			]
-		];
-	}
-	return Row;
-}
-
-TSharedRef<SWidget> SFlightStartMenu::StartChoice(int32 Which, const FText& Label, FString& Value, const FText& Hint)
-{
-	FString* Target = &Value;
-	return SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0, 0, 6, 0)
-		[
-			SNew(SCheckBox)
-			.Style(FCoreStyle::Get(), "RadioButton")
-			.IsChecked_Lambda([this, Which] { return Setup.Start == Which ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-			.OnCheckStateChanged_Lambda([this, Which](ECheckBoxState) { Setup.Start = Which; })
-			[
-				SNew(STextBlock).Text(Label).Font(Font(12)).ColorAndOpacity(Ink)
-			]
-		]
-		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-		[
-			SNew(SBox).WidthOverride(80.0f)
 			[
 				SNew(SEditableTextBox)
 				.Text(FText::FromString(Value))
@@ -328,7 +298,7 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 		AirportItems.Add(MakeShared<FString>(M.Icao));
 	}
 	LoadAirport();
-	auto Check = [this](const FText& Label, bool* Flag)
+	auto Check = [](const FText& Label, bool* Flag)
 	{
 		return SNew(SCheckBox)
 			.IsChecked_Lambda([Flag] { return *Flag ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
@@ -337,160 +307,273 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 				SNew(STextBlock).Text(Label).Font(Font(12)).ColorAndOpacity(Ink)
 			];
 	};
-	auto Heading = [](const FText& T)
+	// A section: a heading over its own darker card.
+	auto Card = [](const FText& Title, const TSharedRef<SWidget>& Body)
 	{
-		return SNew(STextBlock).Text(T).Font(Font(13, true)).ColorAndOpacity(Accent);
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight().Padding(2, 0, 0, 6)
+			[
+				SNew(STextBlock).Text(Title).Font(Font(11, true)).ColorAndOpacity(Accent)
+			]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBorder)
+				.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+				.BorderBackgroundColor(CardColor)
+				.Padding(FMargin(16, 12))
+				[ Body ]
+			];
+	};
+	// Where to start, as one row of buttons: the runway, a gate ready to go, a gate cold and dark
+	// (the 777 only, the one aircraft whose systems are modelled) or out on final.
+	auto Segment = [this](const FText& Label, int32 Start, bool bCold)
+	{
+		return SNew(SBox).HeightOverride(34.0f)
+			[
+				SNew(SButton)
+				.ButtonStyle(&FlatButton())
+				.HAlign(HAlign_Center)
+				.VAlign(VAlign_Center)
+				.ContentPadding(FMargin(14, 0))
+				.IsEnabled_Lambda([this, bCold] { return !bCold || HasSystems(); })
+				.ButtonColorAndOpacity_Lambda([this, Start, bCold]
+				{
+					const bool bOn = Setup.Start == Start && (Start != 1 || (Setup.bColdDark && HasSystems()) == bCold);
+					return FSlateColor(bOn ? SelectedColor : IdleColor);
+				})
+				.OnClicked_Lambda([this, Start, bCold] { Setup.Start = Start; Setup.bColdDark = bCold; return FReply::Handled(); })
+				[
+					SNew(STextBlock).Text(Label).Font(Font(11, true)).ColorAndOpacity(FLinearColor::White)
+				]
+			];
 	};
 
+	TSharedRef<SVerticalBox> Aircraft = SNew(SVerticalBox);
+	for (const FAircraftType& T : FAircraftType::All())
+	{
+		const FString Id = T.Id;
+		Aircraft->AddSlot().AutoHeight().Padding(0, 0, 0, 8)
+		[
+			SNew(SButton)
+			.ButtonStyle(&FlatButton())
+			.ContentPadding(FMargin(14, 10))
+			.ButtonColorAndOpacity_Lambda([this, Id]
+			{
+				return FSlateColor(FAircraftType::Find(Setup.Aircraft).Id == Id ? SelectedColor : IdleColor);
+			})
+			.OnClicked_Lambda([this, Id]
+			{
+				Setup.Aircraft = Id;
+				if (!HasSystems())
+				{
+					Setup.bColdDark = false;
+				}
+				return FReply::Handled();
+			})
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock).Text(FText::FromString(T.Name)).Font(Font(14, true)).ColorAndOpacity(FLinearColor::White)
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 2, 0, 0)
+				[
+					SNew(STextBlock).Text(FText::FromString(T.Engines))
+					.Font(Font(10)).ColorAndOpacity(FLinearColor(0.8f, 0.86f, 0.92f))
+				]
+			]
+		];
+	}
+
+	const TSharedRef<SWidget> Where = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 14, 0)
+			[
+				Dropdown(LOCTEXT("Airport", "Airport"), AirportItems, Setup.Airport, [](const FString& S) { return S; }, 120.0f, nullptr, [this] { LoadAirport(); })
+			]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 14, 0)
+			[
+				Dropdown(LOCTEXT("RunwayLabel", "Runway"), RunwayItems, Setup.Runway, [](const FString& S) { return S; }, 100.0f, &RunwayCombo)
+			]
+			+ SHorizontalBox::Slot().AutoWidth()
+			[
+				Dropdown(LOCTEXT("GateLabel", "Gate   (L wide body, S narrow body)"), GateItems, Setup.Gate, [this](const FString& S) { return GateLabel(S); }, 250.0f, &GateCombo,
+					[this] { Setup.Start = 1; })
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
+		[
+			SNew(STextBlock).Text(LOCTEXT("StartAt", "Start")).Font(Font(10)).ColorAndOpacity(Dim)
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0) [ Segment(LOCTEXT("OnRunway", "On the runway"), 0, false) ]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0) [ Segment(LOCTEXT("AtGate", "At the gate"), 1, false) ]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0) [ Segment(LOCTEXT("ColdDark", "Gate, cold and dark"), 1, true) ]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 8, 0) [ Segment(LOCTEXT("OnFinal", "On final"), 2, false) ]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				SNew(SBox).WidthOverride(56.0f).Visibility_Lambda([this] { return Setup.Start == 2 ? EVisibility::Visible : EVisibility::Hidden; })
+				[
+					SNew(SEditableTextBox)
+					.Text(FText::FromString(Setup.FinalNm))
+					.HintText(LOCTEXT("FinalHint", "5"))
+					.Font(Font(12))
+					.OnTextChanged_Lambda([this](const FText& T) { Setup.FinalNm = T.ToString(); })
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(6, 0, 0, 0)
+			[
+				SNew(STextBlock).Text(LOCTEXT("Nm", "nm out")).Font(Font(11)).ColorAndOpacity(Dim)
+				.Visibility_Lambda([this] { return Setup.Start == 2 ? EVisibility::Visible : EVisibility::Hidden; })
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
+		[
+			SNew(STextBlock)
+			.Text_Lambda([this]
+			{
+				return Setup.Start == 1 && Setup.bColdDark && HasSystems()
+					? LOCTEXT("ColdNote", "Every switch starts off, with ground power plugged in. A checklist on screen walks you through the start.")
+					: Setup.Start == 1 ? FText::FromString(TEXT("Engines running at gate ") + GateLabel(Setup.Gate) + TEXT(", ready for pushback."))
+					: Setup.Start == 2 ? LOCTEXT("FinalNote", "Configured for landing, on the extended centre line.")
+					: LOCTEXT("RunwayNote", "Lined up on the runway, ready for takeoff.");
+			})
+			.Font(Font(10)).ColorAndOpacity(Dim).AutoWrapText(true)
+		];
+
+	const TSharedRef<SWidget> Weather = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 14, 0) [ Field(LOCTEXT("Time", "Local time (hours)"), Setup.Time, LOCTEXT("TimeHint", "now"), 120.0f) ]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 14, 0) [ Field(LOCTEXT("Wind", "Wind (from/kt)"), Setup.Wind, LOCTEXT("WindHint", "calm"), 110.0f) ]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 14, 0) [ Field(LOCTEXT("Gust", "Gusts to (kt)"), Setup.Gust, LOCTEXT("GustHint", "none"), 90.0f) ]
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 14, 0) [ Field(LOCTEXT("Clouds", "Clouds"), Setup.Clouds, LOCTEXT("CloudsHint", "BKN015"), 100.0f) ]
+			+ SHorizontalBox::Slot().AutoWidth() [ Field(LOCTEXT("Visibility", "Visibility (m)"), Setup.Visibility, LOCTEXT("VisHint", "10 sm"), 100.0f) ]
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			Check(LOCTEXT("LiveWeather", "Fill the blanks from live weather (METAR)"), &Setup.bLiveWeather)
+		];
+
+	const TSharedRef<SWidget> Plan = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 14, 0)
+			[
+				Field(LOCTEXT("Route", "Route   (N flies it with LNAV, J adds VNAV)"), Setup.Route, LOCTEXT("RouteHint", "SAU@8000+PYE+OAK@4000+KOAK"), 430.0f)
+			]
+			+ SHorizontalBox::Slot().AutoWidth() [ Field(LOCTEXT("Cruise", "Cruise"), Setup.Cruise, LOCTEXT("CruiseHint", "FL350"), 100.0f) ]
+		]
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 28, 0) [ Check(LOCTEXT("Traffic", "AI traffic"), &Setup.bTraffic) ]
+			+ SHorizontalBox::Slot().AutoWidth() [ Check(LOCTEXT("Parked", "Parked airliners at the gates"), &Setup.bParked) ]
+		];
+
 	ChildSlot
-	.HAlign(HAlign_Center)
-	.VAlign(VAlign_Center)
 	[
 		SNew(SBorder)
 		.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-		.BorderBackgroundColor(FLinearColor(0.02f, 0.03f, 0.05f, 0.92f))
-		.Padding(28.0f)
+		.BorderBackgroundColor(FLinearColor(0.008f, 0.012f, 0.02f, 0.82f))
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Center)
 		[
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
+			SNew(SBorder)
+			.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+			.BorderBackgroundColor(FLinearColor(0.025f, 0.035f, 0.05f, 0.98f))
+			.Padding(FMargin(32, 26))
 			[
-				SNew(STextBlock).Text(LOCTEXT("Title", "FlightSim")).Font(Font(26, true)).ColorAndOpacity(Ink)
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6) [ Heading(LOCTEXT("AircraftHeading", "Aircraft")) ]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4) [ AircraftChoices() ]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 18)
-			[
-				SNew(STextBlock).Text_Lambda([this]
-				{
-					const FAircraftType& T = FAircraftType::Find(Setup.Aircraft);
-					return FText::FromString(T.Name + TEXT(", ") + T.Engines);
-				}).Font(Font(12)).ColorAndOpacity(Dim)
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6) [ Heading(LOCTEXT("Where", "Where")) ]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
+				SNew(SVerticalBox)
+				// Title bar.
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 20)
 				[
-					Dropdown(LOCTEXT("Airport", "Airport"), AirportItems, Setup.Airport, [](const FString& S) { return S; }, 110.0f, nullptr, [this] { LoadAirport(); })
-				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
-				[
-					Dropdown(LOCTEXT("RunwayLabel", "Runway"), RunwayItems, Setup.Runway, [](const FString& S) { return S; }, 90.0f, &RunwayCombo)
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					Dropdown(LOCTEXT("GateLabel", "Gate (L wide body, S narrow body)"), GateItems, Setup.Gate, [this](const FString& S) { return GateLabel(S); }, 230.0f, &GateCombo,
-						[this] { Setup.Start = 1; })
-				]
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16)
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 20, 0)
-				[
-					SNew(SCheckBox)
-					.Style(FCoreStyle::Get(), "RadioButton")
-					.IsChecked_Lambda([this] { return Setup.Start == 0 ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-					.OnCheckStateChanged_Lambda([this](ECheckBoxState) { Setup.Start = 0; })
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
 					[
-						SNew(STextBlock).Text(LOCTEXT("OnRunway", "On the runway")).Font(Font(12)).ColorAndOpacity(Ink)
+						SNew(STextBlock).Text(LOCTEXT("Title", "FLIGHTSIM")).Font(Font(28, true)).ColorAndOpacity(FLinearColor::White)
+					]
+					+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Bottom).Padding(16, 0, 0, 5)
+					[
+						SNew(STextBlock).Text(LOCTEXT("Subtitle", "Plan your flight")).Font(Font(13)).ColorAndOpacity(Dim)
 					]
 				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 20, 0)
+				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(SCheckBox)
-					.Style(FCoreStyle::Get(), "RadioButton")
-					.IsChecked_Lambda([this] { return Setup.Start == 1 ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
-					.OnCheckStateChanged_Lambda([this](ECheckBoxState) { Setup.Start = 1; })
+					SNew(SHorizontalBox)
+					// The aircraft down the left.
+					+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 24, 0)
 					[
-						SNew(STextBlock).Text_Lambda([this] { return FText::FromString(TEXT("At gate ") + GateLabel(Setup.Gate)); }).Font(Font(12)).ColorAndOpacity(Ink)
+						SNew(SBox).WidthOverride(270.0f)
+						[
+							Card(LOCTEXT("AircraftHeading", "AIRCRAFT"), Aircraft)
+						]
+					]
+					// Everything else on the right.
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SBox).WidthOverride(620.0f)
+						[
+							SNew(SVerticalBox)
+							+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16) [ Card(LOCTEXT("Where", "DEPARTURE"), Where) ]
+							+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16) [ Card(LOCTEXT("When", "TIME AND WEATHER"), Weather) ]
+							+ SVerticalBox::Slot().AutoHeight() [ Card(LOCTEXT("Plan", "FLIGHT PLAN AND TRAFFIC"), Plan) ]
+						]
 					]
 				]
-				+ SHorizontalBox::Slot().AutoWidth()
+				// The bottom bar: a problem with the setup, the keys, and Fly.
+				+ SVerticalBox::Slot().AutoHeight().Padding(0, 22, 0, 0)
 				[
-					StartChoice(2, LOCTEXT("OnFinal", "On final, nm"), Setup.FinalNm, LOCTEXT("FinalHint", "5"))
-				]
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6) [ Heading(LOCTEXT("When", "Time and weather")) ]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16)
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
-				[
-					Field(LOCTEXT("Time", "Time (hours)"), Setup.Time, LOCTEXT("TimeHint", "now"), 90.0f)
-				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
-				[
-					Field(LOCTEXT("Wind", "Wind (from/kt)"), Setup.Wind, LOCTEXT("WindHint", "calm"), 110.0f)
-				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
-				[
-					Field(LOCTEXT("Gust", "Gusts to (kt)"), Setup.Gust, LOCTEXT("GustHint", "none"), 90.0f)
-				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
-				[
-					Field(LOCTEXT("Clouds", "Clouds"), Setup.Clouds, LOCTEXT("CloudsHint", "BKN015"), 100.0f)
-				]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
-				[
-					Field(LOCTEXT("Visibility", "Visibility (m)"), Setup.Visibility, LOCTEXT("VisHint", "10 sm"), 100.0f)
-				]
-				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0, 0, 0, 4)
-				[
-					Check(LOCTEXT("LiveWeather", "Live weather (METAR)"), &Setup.bLiveWeather)
-				]
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6) [ Heading(LOCTEXT("Plan", "Flight plan")) ]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 16)
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 16, 0)
-				[
-					Field(LOCTEXT("Route", "Route (N for LNAV, J for VNAV)"), Setup.Route, LOCTEXT("RouteHint", "SAU@8000+PYE+OAK@4000+KOAK"), 380.0f)
-				]
-				+ SHorizontalBox::Slot().AutoWidth()
-				[
-					Field(LOCTEXT("Cruise", "Cruise"), Setup.Cruise, LOCTEXT("CruiseHint", "FL350"), 90.0f)
-				]
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 18)
-			[
-				SNew(SHorizontalBox)
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 24, 0) [ Check(LOCTEXT("Traffic", "AI traffic"), &Setup.bTraffic) ]
-				+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 24, 0) [ Check(LOCTEXT("ColdDark", "Cold and dark (777 at a gate)"), &Setup.bColdDark) ]
-				+ SHorizontalBox::Slot().AutoWidth() [ Check(LOCTEXT("Parked", "Parked airliners"), &Setup.bParked) ]
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 10)
-			[
-				SNew(STextBlock)
-				.Text_Lambda([this] { return Error; })
-				.Font(Font(11))
-				.ColorAndOpacity(FLinearColor(1.0f, 0.55f, 0.3f))
-				.AutoWrapText(true)
-			]
-			+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)
-			[
-				SNew(SBox).WidthOverride(160.0f).HeightOverride(40.0f)
-				[
-					SNew(SButton)
-					.HAlign(HAlign_Center)
-					.VAlign(VAlign_Center)
-					.OnClicked(this, &SFlightStartMenu::Fly)
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center).Padding(0, 0, 20, 0)
 					[
-						SNew(STextBlock).Text(LOCTEXT("Fly", "Fly")).Font(Font(15, true))
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SNew(STextBlock)
+							.Text_Lambda([this] { return Error; })
+							.Font(Font(12, true))
+							.ColorAndOpacity(FLinearColor(1.0f, 0.55f, 0.3f))
+							.AutoWrapText(true)
+						]
+						+ SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+						[
+							SNew(STextBlock)
+							.Text(LOCTEXT("Keys", "In flight, H lists the keys, C calls ATC and F10 comes back here."))
+							.Font(Font(10))
+							.ColorAndOpacity(Dim)
+						]
+					]
+					+ SHorizontalBox::Slot().AutoWidth()
+					[
+						SNew(SBox).WidthOverride(200.0f).HeightOverride(52.0f)
+						[
+							SNew(SButton)
+							.ButtonStyle(&FlatButton())
+							.HAlign(HAlign_Center)
+							.VAlign(VAlign_Center)
+							.ButtonColorAndOpacity(FLinearColor(0.02f, 0.3f, 0.8f))
+							.OnClicked(this, &SFlightStartMenu::Fly)
+							[
+								SNew(STextBlock).Text(LOCTEXT("Fly", "FLY")).Font(Font(18, true)).ColorAndOpacity(FLinearColor::White)
+							]
+						]
 					]
 				]
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)
-			[
-				SNew(STextBlock)
-				.Text(LOCTEXT("Keys", "In flight, H lists the keys and C calls ATC. F10 comes back here."))
-				.Font(Font(10))
-				.ColorAndOpacity(Dim)
 			]
 		]
 	];
+}
+
+bool SFlightStartMenu::HasSystems() const
+{
+	return FAircraftType::Find(Setup.Aircraft).Id == TEXT("777");
 }
 
 FReply SFlightStartMenu::Fly()

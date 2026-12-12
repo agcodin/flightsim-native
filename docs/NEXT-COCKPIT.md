@@ -87,3 +87,9 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
   (Overpass was too busy to return roads), and the taxi line on the ND after it was widened.
 - The module now builds with `bUseUnity = false`, because unity bundles kept merging files whose
   anonymous-namespace helpers share names.
+- Terrain tiles wait at most 15 s for OpenStreetMap before they are served without the taxiway
+  flattening. Cesium never re-asks for a tile that timed out after 30 s, which had left holes.
+  Airports now spawn once their runway heights are known, and the taxiways follow when OSM answers.
+  A runway start waits 20 s for the start airport's OSM data, and a gate start waits 100 s.
+- 777 model: the main gear side brace folds on its own bone, the canoes' back halves ride on the
+  flaps, and a dark fan frame sits behind the fan blades. Rebuild with build.py and re-import.

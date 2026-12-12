@@ -355,7 +355,10 @@ void AFlightSimGameMode::SetUpWorld()
 	bOpenWorld = bServing && (FParse::Param(FCommandLine::Get(), TEXT("OpenWorld")) || !Ion || Ion->DefaultIonAccessToken.IsEmpty());
 
 	// Both georeferences go to the threshold, so the aircraft starts near Unreal's origin.
-	Terrain->PrepareBlocking(*Airport);
+	// A gate start needs the stands from OpenStreetMap, so it waits for them (up to 100 s). A
+	// runway start only needs the runways; its taxiways arrive later and the airport is rebuilt.
+	const bool bNeedsStands = FCString::Stristr(FCommandLine::Get(), TEXT("-Gate=")) != nullptr;
+	Terrain->PrepareBlocking(*Airport, bNeedsStands ? 100.0 : 20.0);
 	const FRunwayEnd& Start = Rwy->Ends[End];
 	DepartureIcao = Airport->Icao;
 	DepartureIdent = Start.Ident;

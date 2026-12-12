@@ -358,20 +358,28 @@ def build_wings(K):
                         if v.co.y > 0: v.co.y = -v.co.y
                     bmesh.ops.reverse_faces(p.bm, faces=p.bm.faces[:])
                     p.mirrored = True
-        # Flap track fairings ("canoes"), hanging about 0.5 m under the trailing edge.
+        # Flap track fairings ("canoes"), hanging about 0.5 m under the trailing edge. As on the
+        # real aircraft the front half is fixed to the wing and the back half rides on the flap,
+        # so the flap doesn't cut through a fixed fairing as it runs aft and down.
         for y in P['canoes']:
-            fx = K.part(f'Canoe_{sname}_{y:.0f}')
             le, c, th, tw = wing_frame(y)
             x0 = le.x + c * 0.55
             x1 = le.x + c * 1.15
             up, lo = airfoil_at(y)
             zt = wing_point(y, 0.7, pchip([p[0] for p in lo], [p[1] for p in lo])(0.7)).z
             prof = [(0, 0.05), (0.1, 0.2), (0.35, 0.3), (0.7, 0.27), (0.92, 0.15), (1.0, 0.03)]
-            fx.revolve((x0, side * y, zt - 0.22), (1, 0, 0.04), [(s_ * (x1 - x0), r) for s_, r in prof], 'WingPaint', n=16,
-                       cap_start='WingPaint', cap_end='WingPaint')
-            # Flatten the top into the wing.
-            for v in fx.bm.verts:
-                if v.co.z > zt + 0.05: v.co.z = zt + 0.05
+            split = min(0.9, max(0.1, (le.x + c * (rear_spar(y) + 0.03) - x0) / (x1 - x0)))
+            r_split = float(np.interp(split, [q[0] for q in prof], [q[1] for q in prof]))
+            front = [q for q in prof if q[0] < split] + [(split, r_split)]
+            back = [(split, r_split)] + [q for q in prof if q[0] > split]
+            flap = next(nm for nm, (a, b) in SURFACES() if a - 0.3 <= y <= b + 0.3)
+            for piece, bone in ((front, None), (back, f'{flap}_{sname}')):
+                fx = K.part(f'Canoe{"Aft" if bone else ""}_{sname}_{y:.0f}', bone) if bone else K.part(f'Canoe_{sname}_{y:.0f}')
+                fx.revolve((x0, side * y, zt - 0.22), (1, 0, 0.04), [(s_ * (x1 - x0), r) for s_, r in piece], 'WingPaint', n=16,
+                           cap_start='WingPaint', cap_end='WingPaint')
+                # Flatten the top into the wing.
+                for v in fx.bm.verts:
+                    if v.co.z > zt + 0.05: v.co.z = zt + 0.05
 
 
 # ====================================================================== engine
@@ -402,6 +410,11 @@ def build_engines(K):
         inlet = [(0.0, hl), (0.06, hl - 0.07), (0.25, rfan + 0.04), (P['fan_depth'], rfan + 0.01)]
         _, fs = nac.revolve(o, ax, inlet, 'Inlet', n=n, ref=(0, 0, 1))
         for fc in fs: fc.normal_flip()
+        # Fan frame: a dark disc just behind the blades (the outlet guide vanes and the frame), so
+        # the gaps between the blades don't show the sky through the engine.
+        dz = P['fan_depth'] + 0.32
+        for ring in ([(dz, 0.5), (dz, rfan + 0.02)], [(dz + 0.01, rfan + 0.02), (dz + 0.01, 0.5)]):
+            nac.revolve(o, ax, ring, 'DarkMetal', n=n, ref=(0, 0, 1))
         # Bypass duct (inside of the fan cowl) from the fan to the nozzle exit.
         duct = [(P['fan_depth'] + 0.3, rfan + 0.01), (3.2, rfan - 0.03), (s_fan_exit, rex)]
         _, fs = nac.revolve(o, ax, duct, 'DarkMetal', n=n, ref=(0, 0, 1))
@@ -606,7 +619,11 @@ def build_gear(K):
         piston_top = bogie_c + Vector((0, 0, 1.15))
         mg.tube(trunnion + Vector((0, 0, 0.4)), piston_top + Vector((0, 0, 0.1)), 0.26, 'GearPaint', n=24)
         mg.tube(piston_top + Vector((0, 0, 0.12)), bogie_c + Vector((0, 0, 0.18)), 0.17, 'Chrome', n=20)
-        mg.tube(Vector((gx - 0.1, gy, 1.75)), Vector((gx - 0.1, s * 4.0, 3.35)), 0.09, 'GearPaint', n=12)   # side brace
+        # Side brace on its own bone at its top: it folds inboard under the wing as the leg comes
+        # up, rather than turning with the leg and swinging up through the wing's upper skin.
+        K.bone(f'SideBrace_{nm}', 'Root', Vector((gx - 0.1, s * 4.0, 3.35)), (1, 0, 0))
+        sb = K.part(f'SideBrace_{nm}', f'SideBrace_{nm}')
+        sb.tube(Vector((gx - 0.1, gy, 1.75)), Vector((gx - 0.1, s * 4.0, 3.35)), 0.09, 'GearPaint', n=12)
         mg.tube(trunnion + Vector((-1.6, 0, 0.1)), trunnion + Vector((-0.1, 0, -1.5)), 0.1, 'GearPaint', n=12)   # drag brace
         # Torque links.
         mg.box(piston_top + Vector((0.32, 0, -0.35)), (0.08, 0.2, 0.75), 'GearPaint', rot=Matrix.Rotation(0.35, 3, 'Y'), bevel=0.02)
@@ -766,6 +783,8 @@ def build_animations(K):
         return both({
             'MainDoor_R': rigid((1, 0, 0), -88 * door, head('MainDoor_R')),
             'MainGear_R': rigid((1, 0, 0), -88 * leg, head('MainGear_R')),
+            # Down and outboard to inboard and nearly level, sweeping under its pivot, not over it.
+            'SideBrace_R': rigid((1, 0, 0), -128 * leg, head('SideBrace_R')),
             'NoseDoor_R': rigid(axis('NoseDoor_R'), 90 * door, head('NoseDoor_R')),
             'NoseGear': rigid((0, 1, 0), 105 * leg, head('NoseGear')),
         })

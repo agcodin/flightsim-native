@@ -459,13 +459,23 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 	}
 
 	// Fetch everything, then (once every tile is in memory together) build on a worker thread.
+	// Cesium gives up on a tile after 30 s and never asks again, leaving a hole in the ground, so a
+	// tile waits at most 15 s for OpenStreetMap (Overpass can take minutes when busy) and is then
+	// served without the taxiways pressed into it.
 	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
 	TSharedRef<TFunction<void()>> Attempt = MakeShared<TFunction<void()>>();
-	*Attempt = [Weak, Keys, Runways, Paved, Z, X, Y, Done, Attempt]() mutable
+	TSharedRef<bool> bServed = MakeShared<bool>(false);
+	const double Deadline = FPlatformTime::Seconds() + 15.0;
+	*Attempt = [Weak, Keys, Runways, Paved, Z, X, Y, Done, Attempt, bServed, Deadline]() mutable
 	{
+		if (*bServed)
+		{
+			return;
+		}
 		const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
 		if (!Self)
 		{
+			*bServed = true;
 			Done(FHttpServerResponse::Error(EHttpServerResponseCodes::ServiceUnavail));
 			*Attempt = nullptr;  // breaks the self-reference; nothing in this closure is touched after
 			return;
@@ -474,9 +484,16 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 		// Airports whose map data failed and wait for a retry are served without it, or this would
 		// ask for them again at once, forever.
 		const double Now = FPlatformTime::Seconds();
-		TArray<FAirport*> NoOsm = Paved.FilterByPredicate([Now](const FAirport* A) { return A->Osm != FAirport::EOsm::Loaded && !(A->bOsmFailed && Now < A->OsmRetryAt); });
+		TArray<FAirport*> NoOsm = Now >= Deadline ? TArray<FAirport*>()
+			: Paved.FilterByPredicate([Now](const FAirport* A) { return A->Osm != FAirport::EOsm::Loaded && !(A->bOsmFailed && Now < A->OsmRetryAt); });
 		if (!Missing.IsEmpty() || !NoOsm.IsEmpty())
 		{
+			if (Missing.IsEmpty())
+			{
+				// Only map data is outstanding: try again at the deadline whether or not it comes.
+				FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Attempt](float) { if (*Attempt) { (*Attempt)(); } return false; }),
+					float(FMath::Max(Deadline - Now, 0.1)));
+			}
 			TSharedRef<int32> Left = MakeShared<int32>(Missing.Num() + NoOsm.Num());
 			for (uint64 K : Missing)
 			{
@@ -511,6 +528,7 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 			}
 		}
 		++Self->Served;
+		*bServed = true;
 		Async(EAsyncExecution::ThreadPool, [Snapshot = MoveTemp(Snapshot), Flat = MoveTemp(Flat), PavedCopy = MoveTemp(PavedCopy), Z, X, Y, Done]() mutable
 		{
 			TArray<uint8> Bytes = BuildTile(Z, X, Y, Snapshot, Flat, PavedCopy);
@@ -1045,12 +1063,16 @@ void FOpenTerrainServer::PrepareAsync(FAirport& A, TFunction<void()> Done)
 	}
 	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
 	FAirport* Ap = &A;
+	// The airport is built as soon as its runways' heights are known; its taxiways, aprons and
+	// stands follow when OpenStreetMap answers (the game mode rebuilds it then), so a busy Overpass
+	// no longer leaves an empty field for minutes.
 	ResolveAsync(Runways, [Weak, Ap, Done = MoveTemp(Done)]() mutable
 	{
 		if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
 		{
-			Self->RequestOsm(*Ap, MoveTemp(Done));
+			Self->RequestOsm(*Ap, [] {});
 		}
+		Done();
 	});
 }
 

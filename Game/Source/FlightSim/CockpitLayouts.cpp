@@ -189,54 +189,13 @@ void BoeingYoke(const FCockpitKit& K, bool bLeft, const FVector& Base, const FVe
 	W->Box(Hub + FVector(-0.03, -0.055, 0.0), Hub + FVector(-0.02, 0.055, 0.045), Bezel);   // the checklist clip
 }
 
-void Pedals(const FCockpitKit& K, bool bLeft, const FVector& Centre, double Spread, double W, double H)
-{
-	for (const double S : { -1.0, 1.0 })
-	{
-		const EPart P = bLeft ? (S < 0 ? UCockpitComponent::PedalLL : UCockpitComponent::PedalLR) : (S < 0 ? UCockpitComponent::PedalRL : UCockpitComponent::PedalRR);
-		const FVector At = Centre + FVector(0, S * Spread, 0);
-		FDeck* D = K.Pivot(P, At);
-		D->Mat = ECockpitMat::Rubber;
-		D->Box(At + FVector(-0.015, -W / 2, -H / 2), At + FVector(0.015, W / 2, H / 2), Bezel);
-		// Raised rubber treads across the face.
-		for (int32 T = 0; T < 5; ++T)
-		{
-			const double Z = -H / 2 + H * (T + 0.75) / 5.5;
-			D->Box(At + FVector(-0.019, -W / 2 + 0.012, Z - 0.006), At + FVector(-0.015, W / 2 - 0.012, Z + 0.006), Bezel * 1.6f);
-		}
-		D->Mat = ECockpitMat::Metal;
-		D->Box(At + FVector(0.015, -0.015, -H / 2), At + FVector(0.12, 0.015, -H / 2 + 0.03), Glare * 3.0f);
-	}
-}
-
-/** A pilot seat: pan, back leaning aft and headrest, with armrests. */
-void Seat(const FCockpitKit& K, const FEye& E, double Y, double PanX, double PanZ, double Width, double TopZ, const FLinearColor& Col)
-{
-	K.Body.Box(E(PanX + 0.25, Y - Width / 2, PanZ - 0.1), E(PanX - 0.25, Y + Width / 2, PanZ), Col);
-	K.Body.Box(E(PanX + 0.15, Y - 0.12, PanZ - 0.45), E(PanX - 0.15, Y + 0.12, PanZ - 0.1), Bezel);
-	// The back, in three steps leaning aft.
-	for (int32 S = 0; S < 3; ++S)
-	{
-		const double Z0 = PanZ + (TopZ - PanZ) * S / 3.0, Z1 = PanZ + (TopZ - PanZ) * (S + 1) / 3.0, Xb = PanX - 0.26 - 0.04 * S;
-		K.Body.Box(E(Xb + 0.04, Y - Width / 2 + 0.02 * S, Z0), E(Xb - 0.08, Y + Width / 2 - 0.02 * S, Z1), Col);
-	}
-	for (const double S : { -1.0, 1.0 })
-	{
-		K.Body.Box(E(PanX + 0.15, Y + S * (Width / 2 + 0.01) - 0.03, PanZ + 0.18), E(PanX - 0.25, Y + S * (Width / 2 + 0.01) + 0.03, PanZ + 0.23), Col * 0.8f);
-	}
-}
-
 /**
- * A cushion: a superellipsoid (a box with rounded edges, Round 0 square to 1 an ellipsoid) centred at
- * C in the eye frame with half sizes Half along x, y and z, its x and z axes tilted aft by RakeDeg
- * about y, smooth-shaded from its own analytic normals.
+ * A cushion or rounded case: a superellipsoid (a box with rounded edges, Round 0 square to 1 an
+ * ellipsoid) centred at Ctr with half sizes Half along the axes Ax, Ay and Az (model frame, unit,
+ * at right angles), smooth-shaded from its own analytic normals, into deck D.
  */
-void Pillow(const FCockpitKit& K, const FEye& E, const FVector& C, const FVector& Half, double RakeDeg, double Round, const FLinearColor& Col)
+void RoundedBox(FDeck& D, const FVector& Ctr, const FVector& Ax, const FVector& Ay, const FVector& Az, const FVector& Half, double Round, const FLinearColor& Col)
 {
-	const double Rk = FMath::DegreesToRadians(RakeDeg);
-	const FVector O = E(0, 0, 0);
-	const FVector Ax = E(FMath::Cos(Rk), 0, FMath::Sin(Rk)) - O, Ay = E(0, 1, 0) - O, Az = E(-FMath::Sin(Rk), 0, FMath::Cos(Rk)) - O;
-	const FVector Ctr = E(C.X, C.Y, C.Z);
 	auto Sp = [](double V, double P) { return FMath::Sign(V) * FMath::Pow(FMath::Abs(V), P); };
 	constexpr int32 Nu = 28, Nv = 14;
 	auto At = [&](int32 Iu, int32 Iv, FVector& Nrm)
@@ -258,9 +217,59 @@ void Pillow(const FCockpitKit& K, const FEye& E, const FVector& C, const FVector
 		{
 			FVector N0, N1, N2, N3;
 			const FVector P0 = At(Iu, Iv, N0), P1 = At(Iu + 1, Iv, N1), P2 = At(Iu + 1, Iv + 1, N2), P3 = At(Iu, Iv + 1, N3);
-			K.Body.Tri(P0, P1, P2, N0, N1, N2, Col);
-			K.Body.Tri(P0, P2, P3, N0, N2, N3, Col);
+			D.Tri(P0, P1, P2, N0, N1, N2, Col);
+			D.Tri(P0, P2, P3, N0, N2, N3, Col);
 		}
+	}
+}
+
+/** RoundedBox in the eye frame: centred at C, half sizes along x, y and z, x and z tilted aft by RakeDeg about y. */
+void Pillow(const FCockpitKit& K, const FEye& E, const FVector& C, const FVector& Half, double RakeDeg, double Round, const FLinearColor& Col)
+{
+	const double Rk = FMath::DegreesToRadians(RakeDeg);
+	const FVector O = E(0, 0, 0);
+	RoundedBox(K.Body, E(C.X, C.Y, C.Z), (E(FMath::Cos(Rk), 0, FMath::Sin(Rk)) - O).GetSafeNormal(), (E(0, 1, 0) - O).GetSafeNormal(),
+		(E(-FMath::Sin(Rk), 0, FMath::Cos(Rk)) - O).GetSafeNormal(), Half, Round, Col);
+}
+
+void Pedals(const FCockpitKit& K, bool bLeft, const FVector& Centre, double Spread, double W, double H)
+{
+	// Each pedal: a rounded plate leaning forward at the top with raised rubber treads across its
+	// face, hung from the rudder linkage under the panel on a curved steel arm.
+	const double Lean = FMath::DegreesToRadians(18.0);
+	const FVector Ax(FMath::Cos(Lean), 0, FMath::Sin(Lean)), Ay(0, 1, 0), Az(-FMath::Sin(Lean), 0, FMath::Cos(Lean));   // aft, right, up the face
+	for (const double S : { -1.0, 1.0 })
+	{
+		const EPart P = bLeft ? (S < 0 ? UCockpitComponent::PedalLL : UCockpitComponent::PedalLR) : (S < 0 ? UCockpitComponent::PedalRL : UCockpitComponent::PedalRR);
+		const FVector At = Centre + FVector(0, S * Spread, 0);
+		FDeck* D = K.Pivot(P, At);
+		D->Mat = ECockpitMat::Rubber;
+		RoundedBox(*D, At, Ax, Ay, Az, FVector(0.014, W / 2, H / 2), 0.3, Bezel * 1.4f);
+		for (int32 T = 0; T < 6; ++T)
+		{
+			const double Z = -H / 2 + H * (T + 1) / 7.0;
+			RoundedBox(*D, At + Az * Z + Ax * 0.013, Ax, Ay, Az, FVector(0.004, W / 2 - 0.015, 0.006), 0.5, Bezel * 2.2f);
+		}
+		D->Mat = ECockpitMat::Metal;
+		const FVector Arm[] = { At + Az * (H * 0.3) + Ax * 0.016, At + Az * (H * 0.55) + Ax * 0.04, At + FVector(-0.06, 0, H * 0.75 + 0.06), At + FVector(-0.16, 0, H * 0.7 + 0.12) };
+		D->Path(Arm, 0.011, Steel777 * 0.5f);
+	}
+}
+
+/** A pilot seat: pan, back leaning aft and headrest, with armrests. */
+void Seat(const FCockpitKit& K, const FEye& E, double Y, double PanX, double PanZ, double Width, double TopZ, const FLinearColor& Col)
+{
+	K.Body.Box(E(PanX + 0.25, Y - Width / 2, PanZ - 0.1), E(PanX - 0.25, Y + Width / 2, PanZ), Col);
+	K.Body.Box(E(PanX + 0.15, Y - 0.12, PanZ - 0.45), E(PanX - 0.15, Y + 0.12, PanZ - 0.1), Bezel);
+	// The back, in three steps leaning aft.
+	for (int32 S = 0; S < 3; ++S)
+	{
+		const double Z0 = PanZ + (TopZ - PanZ) * S / 3.0, Z1 = PanZ + (TopZ - PanZ) * (S + 1) / 3.0, Xb = PanX - 0.26 - 0.04 * S;
+		K.Body.Box(E(Xb + 0.04, Y - Width / 2 + 0.02 * S, Z0), E(Xb - 0.08, Y + Width / 2 - 0.02 * S, Z1), Col);
+	}
+	for (const double S : { -1.0, 1.0 })
+	{
+		K.Body.Box(E(PanX + 0.15, Y + S * (Width / 2 + 0.01) - 0.03, PanZ + 0.18), E(PanX - 0.25, Y + S * (Width / 2 + 0.01) + 0.03, PanZ + 0.23), Col * 0.8f);
 	}
 }
 
@@ -1363,6 +1372,17 @@ void BuildB777Deck(const FCockpitKit& K)
 	Stand(K, E, 0.62, 0.22, 0.52, StandZ, StandZ, Floor, Tan777 * 0.75f);
 	Stand(K, E, 0.22, -0.42, 0.52, StandZ - 0.02, StandZ - 0.02, Floor, Tan777 * 0.75f);
 	{
+		// Rounded nosings along the control and aft stands' top side edges, and the control stand's
+		// darker side trim, so the stand reads as a moulding and not a box.
+		const FMatScope M(K.Body, ECockpitMat::Lining);
+		for (const double S : { -1.0, 1.0 })
+		{
+			K.Body.Rod(E(0.62, C + S * 0.255, StandZ - 0.012), E(0.22, C + S * 0.255, StandZ - 0.012), 0.013, Tan777 * 0.8f, 14);
+			K.Body.Rod(E(0.22, C + S * 0.255, StandZ - 0.032), E(-0.42, C + S * 0.255, StandZ - 0.032), 0.013, Tan777 * 0.8f, 14);
+			K.Body.Box(E(0.62, C + S * 0.2615 - 0.0015, Floor + 0.08), E(-0.42, C + S * 0.2615 + 0.0015, StandZ - 0.06), Tan777 * 0.55f);
+		}
+	}
+	{
 		const FFace Aft = StandTop(E, 0.22, -0.42, StandZ - 0.02, StandZ - 0.02);
 		const double L = 0.32;
 		const TCHAR* Rtp = TEXT("D FREQ: active and standby frequencies|P VHF L: tunes the left VHF;P VHF C: tunes the centre VHF;P VHF R: tunes the right VHF;P HF: tunes the HF radio|K TUNE: sets the standby frequency;P TRANSFER: swaps active and standby");
@@ -1402,6 +1422,14 @@ void BuildB777Deck(const FCockpitKit& K)
 		}
 		K.Body.Quad(E(LeverX + 0.11, C + S * 0.042 - 0.005, StandZ + 0.001), E(LeverX - 0.11, C + S * 0.042 - 0.005, StandZ + 0.001),
 			E(LeverX - 0.11, C + S * 0.042 + 0.005, StandZ + 0.001), E(LeverX + 0.11, C + S * 0.042 + 0.005, StandZ + 0.001), FVector(0, 0, 1), Bezel);
+		{
+			// The slot's brush seals, a dark lip each side.
+			const FMatScope M(K.Body, ECockpitMat::Fabric);
+			for (const double G : { -1.0, 1.0 })
+			{
+				K.Body.Rod(E(LeverX + 0.11, C + S * 0.042 + G * 0.006, StandZ + 0.001), E(LeverX - 0.11, C + S * 0.042 + G * 0.006, StandZ + 0.001), 0.0025, Bezel * 1.5f, 8);
+			}
+		}
 		// Stabilizer cutout (red, guarded) on the left, fuel control (RUN / CUTOFF) on the right.
 		{
 			// The stab cutout switch: a black base and toggle under a hinged red guard, open at the front.
@@ -1474,10 +1502,21 @@ void BuildB777Deck(const FCockpitKit& K)
 	K.Control(TEXT("CONTROL STAND"), TEXT("PARKING BRAKE"), ECockpitControl::Lever, E(0.285, C - 0.2, StandZ + 0.035), 0.025, TEXT("pull with the brake pedals pressed to set the parking brake"));
 	for (const double S : { -1.0, 1.0 })
 	{
-		// The cursor control devices with their palm rests, at the aft stand's outboard edges.
-		K.Body.Box(E(0.2, C + S * 0.2 - 0.05, StandZ - 0.02), E(0.08, C + S * 0.2 + 0.05, StandZ + 0.03), Hood777 * 2.0f);
-		K.Light(StandTop(E, 0.2, 0.08, StandZ + 0.03, StandZ + 0.03), S * 0.2, 0.02, 0.06, 0.05, 0.001, Bezel * 2.0f);
-		K.Control(TEXT("AFT AISLE STAND"), S < 0 ? TEXT("CURSOR CONTROL L") : TEXT("CURSOR CONTROL R"), ECockpitControl::Button, E(0.14, C + S * 0.2, StandZ + 0.03), 0.05,
+		// The cursor control devices with their palm rests, standing out from the aft stand's sides
+		// under the pilots' inboard hands, clear of the radio panels on its top.
+		{
+			// A rounded palm rest rising aft, the dark touch pad at its front and the cursor select
+			// buttons along its outboard side.
+			const FMatScope M(K.Body, ECockpitMat::Paint);
+			Pillow(K, E, FVector(0.14, C + S * 0.3, StandZ - 0.012), FVector(0.065, 0.05, 0.03), 10, 0.3, Hood777 * 2.0f);
+			K.Body.Mat = ECockpitMat::Rubber;
+			Pillow(K, E, FVector(0.165, C + S * 0.3, StandZ + 0.015), FVector(0.03, 0.032, 0.004), 10, 0.3, Bezel);
+			for (const double Bx : { 0.17, 0.13, 0.09 })
+			{
+				K.Body.Rod(E(Bx, C + S * 0.347, StandZ - 0.005), E(Bx, C + S * 0.352, StandZ - 0.005), 0.007, Bezel * 2.0f, 10);
+			}
+		}
+		K.Control(TEXT("AFT AISLE STAND"), S < 0 ? TEXT("CURSOR CONTROL L") : TEXT("CURSOR CONTROL R"), ECockpitControl::Button, E(0.14, C + S * 0.3, StandZ + 0.02), 0.05,
 			TEXT("touch pad and select buttons that move a cursor on the displays"));
 	}
 

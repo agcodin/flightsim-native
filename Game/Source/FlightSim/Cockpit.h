@@ -37,7 +37,7 @@ struct FCockpitControlTag
 };
 
 /** The flight deck lights the pilots set with their knobs (and the storm switch). */
-enum class ECockpitLight : uint8 { Dome, MasterBright, GlareFlood, AisleFlood, Map, Chart, Storm, Count };
+enum class ECockpitLight : uint8 { Dome, MasterBright, GlareFlood, AisleFlood, Map, Chart, Storm, Displays, Count };
 
 struct FCockpitSpec
 {
@@ -93,6 +93,9 @@ public:
 	bool WorkControl(int32 Index, int32 Steps);
 	/** A control's hover tag: its name, its setting if it has one, and what it does. */
 	FString DescribeControl(int32 Index) const;
+	/** A flight deck light knob's setting, 0 (off) to 1, in fifths; Displays is the screens' brightness. */
+	float GetLightLevel(ECockpitLight L) const { return LightLevel[int32(L)]; }
+	void SetLightLevel(ECockpitLight L, float Level) { LightLevel[int32(L)] = FMath::Clamp(FMath::RoundToFloat(Level * 5.f) / 5.f, 0.f, 1.f); }
 	/** True once a light control has a lamp to work. */
 	bool HasLightControls() const { return !Lamps.IsEmpty(); }
 	/** The aircraft's systems, set by the aircraft when its flight deck has their switches: clicks work them, and their power lights the panels. */

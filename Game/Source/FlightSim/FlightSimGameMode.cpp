@@ -1006,8 +1006,111 @@ AAirportActor* AFlightSimGameMode::SpawnAirport(const FAirport& Airport)
 	return A;
 }
 
+AAirportActor* AFlightSimGameMode::StandUnder(const FVector& Nose, const FVector& Forward, int32& Stand) const
+{
+	for (const auto& Pair : Airports)
+	{
+		if (Pair.Value && FVector::DistSquared(Pair.Value->GetActorLocation(), Nose) < FMath::Square(1500000.0))
+		{
+			Stand = Pair.Value->StandAt(Nose, Forward);
+			if (Stand >= 0)
+			{
+				return Pair.Value;
+			}
+		}
+	}
+	Stand = -1;
+	return nullptr;
+}
+
+void AFlightSimGameMode::CheckRecentre()
+{
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const AAircraftPawn* Pawn = PC ? Cast<AAircraftPawn>(PC->GetPawn()) : nullptr;
+	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
+	if (Pawn && Geo)
+	{
+		// The two georeferences must agree: Cesium places the scenery, Unreal's own places JSBSim's aircraft.
+		const FVector Llh = Geo->TransformUnrealPositionToLongitudeLatitudeHeight(Pawn->GetActorLocation());
+		const FAircraftState& St = Pawn->FDM->AircraftState;
+		const double Off = Geo::DistanceM(Llh.Y, Llh.X, St.Latitude, St.Longitude);
+		if (Off > 200.0)
+		{
+			UE_LOG(LogFlightSimWorld, Warning, TEXT("Georeferences disagree by %.0f m (Cesium %.5f, %.5f; JSBSim %.5f, %.5f)"), Off, Llh.Y, Llh.X, St.Latitude, St.Longitude);
+		}
+	}
+	if (!Pawn || !Geo || Pawn->IsOnGroundForHud())
+	{
+		return;
+	}
+	// 150 km: there the axes lean 1.3 degrees, too little to see. -RecentreKm= for tests.
+	static const double LimitCm = [] { double Km = 150.0; FParse::Value(FCommandLine::Get(), TEXT("RecentreKm="), Km); return Km * 100000.0; }();
+	const FVector At = Pawn->GetActorLocation();
+	if (FVector2D(At.X, At.Y).Size() > LimitCm)
+	{
+		const FVector Llh = Geo->TransformUnrealPositionToLongitudeLatitudeHeight(At);
+		RecentreWorld(Llh.Y, Llh.X);
+	}
+}
+
+void AFlightSimGameMode::RecentreWorld(double Lat, double Lon)
+{
+	UWorld* World = GetWorld();
+	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(World);
+	if (!Geo)
+	{
+		return;
+	}
+	const FMatrix OldToEcef = Geo->ComputeUnrealToEarthCenteredEarthFixedTransformation();
+	const double Height = 0.0;
+	Geo->SetOriginLongitudeLatitudeHeight(FVector(Lon, Lat, Height));
+	if (AGeoReferencingSystem* Epic = AGeoReferencingSystem::GetGeoReferencingSystem(World))
+	{
+		Epic->OriginLatitude = Lat;
+		Epic->OriginLongitude = Lon;
+		Epic->OriginAltitude = Height;
+		Epic->ApplySettings();
+	}
+	// FMatrix takes row vectors: old Unreal to ECEF, then ECEF to the new Unreal frame.
+	const FTransform Move(OldToEcef * Geo->ComputeEarthCenteredEarthFixedToUnrealTransformation());
+	auto Carry = [&Move](AActor* A)
+	{
+		// Every top-level component, so ones a scenery actor keeps unattached move too.
+		TInlineComponentArray<USceneComponent*> Parts(A);
+		for (USceneComponent* C : Parts)
+		{
+			if (!C->GetAttachParent())
+			{
+				C->SetWorldTransform(C->GetComponentTransform() * Move, false, nullptr, ETeleportType::TeleportPhysics);
+			}
+		}
+	};
+	for (const auto& Pair : Airports)
+	{
+		if (Pair.Value)
+		{
+			Carry(Pair.Value);
+		}
+	}
+	for (TActorIterator<ACityScenery> It(World); It; ++It)
+	{
+		Carry(*It);
+	}
+	for (TActorIterator<ANightLights> It(World); It; ++It)
+	{
+		Carry(*It);
+	}
+	const APlayerController* PC = World->GetFirstPlayerController();
+	if (AAircraftPawn* Pawn = PC ? Cast<AAircraftPawn>(PC->GetPawn()) : nullptr)
+	{
+		Pawn->OnWorldRecentred(Move);
+	}
+	UE_LOG(LogFlightSimWorld, Log, TEXT("World re-centred on %.4f, %.4f (moved %.0f km)"), Lat, Lon, Move.GetTranslation().Size() / 100000.0);
+}
+
 void AFlightSimGameMode::UpdateAirports()
 {
+	CheckRecentre();
 	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
 	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;

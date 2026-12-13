@@ -889,6 +889,15 @@ and the 777's centre tank last, the order airlines use.
   `-Board` starts empty with a tenth of the fuel and loads it all on the ground, like a turnaround.
 - **Readouts:** the HUD (and the 777's EICAS) show the total fuel, each tank, the gross weight, the
   fuel flow with the time it lasts, and LOADING while boarding or fuelling.
+- **Long flights:** the world re-centres under the aircraft every 150 km in flight, so the scenery,
+  the chase camera and the airports stay level anywhere on Earth (Unreal's axes only point up near
+  the origin, which used to be the departure runway).
+- **Ground services:** the Ground panel calls or sends away the jet bridge, ground power, fuel truck,
+  baggage loaders, catering, and chocks and cones one by one at a stand. Boarding waits for the
+  bridge, the holds for the loaders and the tanks for the truck. Load instantly finishes the load
+  plan at once. Moving off the stand sends everything away.
+- **Display brightness:** the 777's DISPLAY BRIGHT knob (flight deck lights panel) or the slider in
+  Options. Step 3 of 5 is normal and each step doubles or halves it.
 - **Centre tanks:** the 777, 737 and A320 all have one, burned before the wings. JSBSim's A320 had
   only wing tanks, so it got the real one (about 6.5 t, in the centre wing box at the CG) with the
   wing tanks set to about 6.9 t each. The 737 and A320 feed from it by themselves. The 777 needs a

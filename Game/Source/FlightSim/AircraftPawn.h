@@ -115,6 +115,20 @@ public:
 	double GetMinManoeuvreKts() const;
 	/** Boarding, unloading or fuelling is going on. */
 	bool IsLoading() const { return bLoading; }
+	/** Finishes the load plan at once (passengers, cargo and fuel), on the ground. */
+	void LoadInstantly();
+	/**
+	 * The ground services (AAirportActor::EService bits). At a stand the jet bridge, ground power,
+	 * fuel truck, baggage loaders, catering and chocks come and go one by one, and boarding, the
+	 * holds and fuelling each wait for their own; away from a stand only ground power works.
+	 */
+	uint32 GetGroundServices() const;
+	void SetGroundService(uint32 Items, bool bOn);
+	/** Stopped on the ground, where the services can come. */
+	bool CanCallGroundServices() const;
+	/** "VIDP stand 12" for the stand the aircraft is parked on, or empty away from one. */
+	FString GetServiceStandName() const;
+	bool ServiceStandHasBridges() const;
 	/** Fuel for a trip of this many nautical miles at the type's cruise burn and speed, with 5% extra,
 	 *  45 minutes' reserve and 300 kg (or a tenth of an hour's burn) to taxi. */
 	double PlanTripFuelKg(double DistanceNm) const;
@@ -127,6 +141,9 @@ public:
 	/** The cockpit control under the mouse cursor, or INDEX_NONE. */
 	int32 GetHoveredControl() const { return HoveredControl; }
 	const class UCockpitComponent* GetCockpit() const { return Cockpit; }
+	/** The flight deck screens' brightness, 0 to 1 in fifths (0.6 normal). */
+	float GetDisplayBrightness() const;
+	void SetDisplayBrightness(float Level);
 	/** The battery, power, fuel and engine start systems, or null when this flight deck has no switches for them. */
 	const FAircraftSystems* GetSystems() const { return bSystems ? &Systems : nullptr; }
 	/** The flight began cold and dark at a gate. */
@@ -332,6 +349,8 @@ public:
 	/** Space pauses the aircraft; Tab steps the simulation rate through 1x, 2x, 4x, 10x and 100x (also -SimRate=). */
 	bool IsPaused() const { return bPaused; }
 	bool IsOnGroundForHud() const { return IsOnGround(); }
+	/** The game mode moved the world's origin: Move takes old Unreal positions to new ones. */
+	void OnWorldRecentred(const FTransform& Move);
 	double GetSimRate() const { return SimRate; }
 	/** Above 4x, something that needs the pilot (a warning, the autopilot letting go, the altitude
 	 *  running away, an engine stopping, a fuel caution) puts the sim back to 1x and says why. */
@@ -410,6 +429,10 @@ private:
 	double PlanCargoKg = -1, PlanFuelKg = -1;
 	double AboardPax = 0, AboardCargoKg = 0;
 	bool bLoadApplied = false, bFuelling = false, bLoading = false;
+	TWeakObjectPtr<class AAirportActor> ServiceAirport;
+	int32 ServiceStand = -1;
+	double ServiceLookClock = 0;
+	double SvcTestClock = 0;
 	double LoadClock = 0, StateClock = 0;
 	FString RealTimeReason;
 	double RealTimeDropTime = -100, FuelDropReal = -1000;

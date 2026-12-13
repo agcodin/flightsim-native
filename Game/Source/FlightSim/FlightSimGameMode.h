@@ -35,6 +35,15 @@ public:
 	bool FindApproachRunway(const FVector& Location, double HeadingDeg, struct FApproachRunway& Out) const;
 	/** That airport's runway end as an approach target; false until its runway heights are known. */
 	bool ApproachFor(const FString& Icao, int32 Runway, int32 End, struct FApproachRunway& Out) const;
+	/** The airport whose stand an aircraft with its nose at Nose is parked on, and the stand; null if none. */
+	AAirportActor* StandUnder(const FVector& Nose, const FVector& Forward, int32& Stand) const;
+	/**
+	 * Moves both georeferences' origin to this point, so Unreal's axes are level there again, and
+	 * carries the airports, city and lights with the change. The world is flat around the origin
+	 * only: 11,000 km from it (New York to Delhi) "up" leans about 100 degrees, which turned the
+	 * chase camera on its side and broke the airport's build.
+	 */
+	void RecentreWorld(double Lat, double Lon);
 
 	/**
 	 * A taxi route from the point to the departure runway's end, as a path of lon/lat points and
@@ -64,6 +73,8 @@ protected:
 private:
 	void SetUpWorld();
 	void UpdateAirports();
+	/** Re-centres the world under the aircraft once it is far from the origin (in the air only). */
+	void CheckRecentre();
 	AAirportActor* SpawnAirport(const struct FAirport& Airport);
 	/** A runway end as an approach target. The runway must be resolved. */
 	static FApproachRunway MakeApproach(const struct FAirport& Airport, const struct FRunway& Rwy, int32 End, const class ACesiumGeoreference* Geo);

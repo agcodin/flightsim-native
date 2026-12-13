@@ -448,6 +448,7 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		LightLevel[int32(ECockpitLight::MasterBright)] = bDark ? 0.8f : 0.0f;
 		LightLevel[int32(ECockpitLight::GlareFlood)] = bDark ? 0.4f : 0.0f;
 		LightLevel[int32(ECockpitLight::AisleFlood)] = bDark ? 0.4f : 0.0f;
+		LightLevel[int32(ECockpitLight::Displays)] = 0.6f;
 		// -CockpitLightsAll=N (0 to 5) sets every light knob, for screenshots.
 		int32 All = -1;
 		if (FParse::Value(FCommandLine::Get(), TEXT("CockpitLightsAll="), All))
@@ -504,7 +505,10 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		static double Day = [] { double B = 250.0; FParse::Value(FCommandLine::Get(), TEXT("ScreenBrightness="), B); return B; }();
 		// The standby display runs off the battery, the rest off AC.
 		const double Power = K == int32(ECockpitDisplay::Standby) ? Dc : Ac;
-		ScreenMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(Power * FMath::Lerp(Day, 0.35, FMath::Pow(Night, 0.25))));
+		// The DISPLAY BRIGHT knob: its middle step (3 of 5) is the screens' usual brightness, and each
+		// step doubles or halves it, from an eighth at OFF to four times at full.
+		const double DisplayKnob = FMath::Pow(2.0, (LightLevel[int32(ECockpitLight::Displays)] - 0.6) * 5.0);
+		ScreenMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(Power * DisplayKnob * FMath::Lerp(Day, 0.35, FMath::Pow(Night, 0.25))));
 	}
 	UpdateSwitchParts(Dc);
 	if (Dc == 0.0)
@@ -604,7 +608,8 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 	struct FName2 { const TCHAR* Name; ECockpitLight Light; };
 	const FName2 Names[] = { { TEXT("DOME"), ECockpitLight::Dome }, { TEXT("MASTER BRIGHT"), ECockpitLight::MasterBright },
 		{ TEXT("GLARESHIELD FLOOD"), ECockpitLight::GlareFlood }, { TEXT("AISLE FLOOD"), ECockpitLight::AisleFlood },
-		{ TEXT("MAP"), ECockpitLight::Map }, { TEXT("CHART"), ECockpitLight::Chart }, { TEXT("STORM"), ECockpitLight::Storm } };
+		{ TEXT("MAP"), ECockpitLight::Map }, { TEXT("CHART"), ECockpitLight::Chart }, { TEXT("STORM"), ECockpitLight::Storm },
+		{ TEXT("DISPLAY BRIGHT"), ECockpitLight::Displays } };
 	bool bAny = false;
 	for (FCockpitControlTag& T : Controls)
 	{

@@ -460,7 +460,9 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	{
 		Centre += FRunwayFrame(R, Geo).At(FRunwayFrame(R, Geo).Length / 2, 0, 0) / Airport.Runways.Num();
 	}
-	SetActorLocation(Centre);
+	// No rotation: the meshes are in world axes about the centre (an airport moved when the world
+	// was re-centred keeps the rotation it was given until it is rebuilt here).
+	SetActorLocationAndRotation(Centre, FRotator::ZeroRotator);
 
 	for (const FRunway& R : Airport.Runways)
 	{
@@ -2515,15 +2517,70 @@ UProceduralMeshComponent* AAirportActor::MakeVehicle(AActor* Owner, USceneCompon
 	return C;
 }
 
+namespace
+{
+	uint32 ItemOf(FlightGse::EKind Kind)
+	{
+		using FlightGse::EKind;
+		switch (Kind)
+		{
+		case EKind::Gpu: return AAirportActor::SvcPower;
+		case EKind::Fuel: return AAirportActor::SvcFuel;
+		case EKind::BeltLoader: case EKind::ContainerLoader: case EKind::CartTrain: case EKind::UldTrain: return AAirportActor::SvcBaggage;
+		case EKind::Catering: return AAirportActor::SvcCatering;
+		default: return AAirportActor::SvcChocks;
+		}
+	}
+}
+
 void AAirportActor::ServeStand(int32 StandIndex, const FAircraftType& Type, bool bServe, bool bQuick)
 {
-	if (!StandInfo.IsValidIndex(StandIndex) || StandInfo[StandIndex].bServed == bServe)
+	ServeItems(StandIndex, Type, SvcAll, bServe, bQuick);
+}
+
+int32 AAirportActor::StandAt(const FVector& Nose, const FVector& Forward) const
+{
+	const FVector Rel = GetActorTransform().InverseTransformPosition(Nose), Ahead = GetActorTransform().InverseTransformVector(Forward);
+	int32 Best = -1;
+	double BestGo = 0;
+	for (int32 K = 0; K < StandInfo.Num(); ++K)
+	{
+		const FStandInfo& S = StandInfo[K];
+		const FVector D = Rel - S.Frame.Origin;
+		if (D.SizeSquared() > FMath::Square(3000.0))
+		{
+			continue;
+		}
+		const FVector2D L(FVector::DotProduct(D, S.Frame.East) / 100.0, FVector::DotProduct(D, S.Frame.North) / 100.0);
+		const FVector2D Facing = FVector2D(FVector::DotProduct(Ahead, S.Frame.East), FVector::DotProduct(Ahead, S.Frame.North)).GetSafeNormal();
+		const double Go = -FVector2D::DotProduct(L, S.Fwd), Side = FVector2D::DotProduct(L, FVector2D(S.Fwd.Y, -S.Fwd.X));
+		// 8 m short of the stop mark to 4 m past it, 5 m either side, roughly facing in.
+		if (Go > -4.0 && Go < 8.0 && FMath::Abs(Side) < 5.0 && FVector2D::DotProduct(Facing, S.Fwd) > 0.8 && (Best < 0 || FMath::Abs(Go) < FMath::Abs(BestGo)))
+		{
+			Best = K;
+			BestGo = Go;
+		}
+	}
+	return Best;
+}
+
+void AAirportActor::ServeItems(int32 StandIndex, const FAircraftType& Type, uint32 Items, bool bOn, bool bQuick)
+{
+	if (!StandInfo.IsValidIndex(StandIndex))
 	{
 		return;
 	}
 	FStandInfo& S = StandInfo[StandIndex];
-	S.bServed = bServe;
-	for (const int32 B : S.Bridges)
+	// Only the parts that change: sending one already there, or taking away one that isn't, does nothing.
+	const uint32 Change = (bOn ? ~S.Served : S.Served) & Items & SvcAll;
+	if (Change == 0)
+	{
+		return;
+	}
+	S.Served = bOn ? (S.Served | Change) : (S.Served & ~Change);
+	S.bServed = S.Served != 0;
+	const bool bServe = bOn;
+	for (const int32 B : (Change & SvcBridge) ? S.Bridges : TArray<int32>())
 	{
 		FBridge& Br = JetBridges[B];
 		Br.Target = bServe && DockPose(S.Nose, S.Fwd, Type, Br.Door, Br.Gate, Br.DockCab, Br.DockDir, Br.DockFloor) ? 1.0 : 0.0;
@@ -2543,8 +2600,14 @@ void AAirportActor::ServeStand(int32 StandIndex, const FAircraftType& Type, bool
 		int32 N = 0;
 		for (const FlightGse::FSpot& Spot : FlightGse::ServiceSpots(Type, S.Nose, S.Fwd, true))
 		{
+			const uint32 Item = ItemOf(Spot.Kind);
+			if (!(Change & Item))
+			{
+				continue;
+			}
 			FMover& Mv = Movers.AddDefaulted_GetRef();
 			Mv.Stand = StandIndex;
+			Mv.Item = Item;
 			Mv.SpotFwd = Spot.Fwd;
 			Mv.Mesh = MakeVehicle(this, Mesh, uint8(Spot.Kind), Spot.Lift);
 			const bool bSmall = Spot.Kind == FlightGse::EKind::Cone || Spot.Kind == FlightGse::EKind::Chocks;
@@ -2568,7 +2631,7 @@ void AAirportActor::ServeStand(int32 StandIndex, const FAircraftType& Type, bool
 		int32 N = 0;
 		for (FMover& Mv : Movers)
 		{
-			if (Mv.Stand != StandIndex || Mv.bLeaving)
+			if (Mv.Stand != StandIndex || Mv.bLeaving || !(Change & Mv.Item))
 			{
 				continue;
 			}

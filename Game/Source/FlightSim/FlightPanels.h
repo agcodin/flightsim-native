@@ -12,7 +12,8 @@ class SWidgetSwitcher;
  * The in-flight panels: a column of buttons down the left edge, each opening one panel beside it.
  * ATC has the radio log and the next request; Nav the route, LNAV, VNAV and the approach;
  * Autopilot the modes and targets with buttons to change them; Aircraft the gear, flaps,
- * speedbrake, autobrake, brakes, tug and lights; Location where the aircraft is and a way to start
+ * speedbrake, autobrake, brakes, tug and lights; Ground the jet bridge, ground power, fuel truck,
+ * baggage, catering and chocks one by one, and Load instantly; Location where the aircraft is and a way to start
  * again somewhere else; Map the moving map's size and range; Controls the joystick, throttle and
  * pedal bindings with their invert, deadzone and curve; Options the volume, simulation rate,
  * pause, the key list and the start menu. Every button does what its key does, so both work.
@@ -29,7 +30,7 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
-	enum class EPanel : int32 { Atc, Flight, Nav, Autopilot, Aircraft, Location, Map, Controls, Options, Count, None = -1 };
+	enum class EPanel : int32 { Atc, Flight, Nav, Autopilot, Aircraft, Ground, Location, Map, Controls, Options, Count, None = -1 };
 	/** Opens a panel, or closes it if it is open (None closes whichever is). */
 	void Toggle(EPanel Panel);
 	EPanel GetOpen() const { return Open; }
@@ -55,6 +56,7 @@ private:
 	TSharedRef<SWidget> MakeNav();
 	TSharedRef<SWidget> MakeAutopilot();
 	TSharedRef<SWidget> MakeAircraft();
+	TSharedRef<SWidget> MakeGround();
 	TSharedRef<SWidget> MakeLocation();
 	TSharedRef<SWidget> MakeMap();
 	TSharedRef<SWidget> MakeControls();

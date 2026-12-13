@@ -402,6 +402,16 @@ void AAircraftPawn::BeginPlay()
 			}
 		}
 	}
+	// -CockpitDump (tests): every flight deck control and whether it works anything yet.
+	if (FParse::Param(FCommandLine::Get(), TEXT("CockpitDump")))
+	{
+		const TArray<FCockpitControlTag>& All = Cockpit->GetControls();
+		for (int32 K = 0; K < All.Num(); ++K)
+		{
+			const bool bWired = !Cockpit->DescribeControl(K).Contains(TEXT("(not wired yet)"));
+			UE_LOG(LogAircraft, Display, TEXT("CockpitDump\t%s\t%s\t%s\t%s"), bWired ? TEXT("wired") : TEXT("NOT"), *All[K].Panel, *All[K].Name, *All[K].Does);
+		}
+	}
 	Super::BeginPlay();
 
 	// Pose the mesh after JSBSim has moved the aircraft this frame.
@@ -1274,6 +1284,100 @@ void AAircraftPawn::CentrePumpsOnIfFuelled()
 	}
 }
 
+float AAircraftPawn::GetDisplayBrightness() const
+{
+	return Cockpit ? Cockpit->GetLightLevel(ECockpitLight::Displays) : 0.6f;
+}
+
+void AAircraftPawn::SetDisplayBrightness(float Level)
+{
+	if (Cockpit)
+	{
+		Cockpit->SetLightLevel(ECockpitLight::Displays, Level);
+	}
+}
+
+void AAircraftPawn::LoadInstantly()
+{
+	if (!IsOnGround())
+	{
+		return;
+	}
+	AboardPax = PlanPax;
+	AboardCargoKg = PlanCargoKg;
+	ApplyPayload();
+	if (bFuelling)
+	{
+		SetFuelKg(PlanFuelKg);
+		bFuelling = false;
+		FlowFuelKg = -1;
+		CentrePumpsOnIfFuelled();
+	}
+	UE_LOG(LogAircraft, Display, TEXT("Load: done at once, %.0f passengers, %.0f kg cargo, %.0f kg fuel"), AboardPax, AboardCargoKg, GetFuelKg());
+}
+
+bool AAircraftPawn::CanCallGroundServices() const
+{
+	return IsOnGround() && FDM->AircraftState.GroundSpeedKts < 1.0 && !bPushback;
+}
+
+uint32 AAircraftPawn::GetGroundServices() const
+{
+	const AAirportActor* Ap = ServiceAirport.Get();
+	const uint32 Mask = Ap ? Ap->GetServed(ServiceStand) : 0;
+	return Mask | (bGroundPower ? AAirportActor::SvcPower : 0);
+}
+
+void AAircraftPawn::SetGroundService(uint32 Items, bool bOn)
+{
+	if (bOn && !CanCallGroundServices())
+	{
+		return;
+	}
+	if (Items & AAirportActor::SvcPower)
+	{
+		bGroundPower = bOn;
+	}
+	if (AAirportActor* Ap = ServiceAirport.Get())
+	{
+		Ap->ServeItems(ServiceStand, GetType(), Items, bOn);
+	}
+	UE_LOG(LogAircraft, Display, TEXT("Ground services: %s %d, now %d"), bOn ? TEXT("called") : TEXT("sent away"), Items, GetGroundServices());
+}
+
+FString AAircraftPawn::GetServiceStandName() const
+{
+	const AAirportActor* Ap = ServiceAirport.Get();
+	if (!Ap)
+	{
+		return FString();
+	}
+	const FString Ref = Ap->StandName(ServiceStand);
+	return FString::Printf(TEXT("%s stand %s"), *Ap->GetIcao(), Ref.IsEmpty() ? *FString::FromInt(ServiceStand + 1) : *Ref);
+}
+
+bool AAircraftPawn::ServiceStandHasBridges() const
+{
+	const AAirportActor* Ap = ServiceAirport.Get();
+	return Ap && Ap->StandHasBridges(ServiceStand);
+}
+
+void AAircraftPawn::OnWorldRecentred(const FTransform& Move)
+{
+	auto Pos = [&Move](FVector& P) { if (!P.IsZero()) { P = Move.TransformPosition(P); } };
+	if (Approach.bValid)
+	{
+		Approach.Threshold = Move.TransformPosition(Approach.Threshold);
+		Approach.Along = Move.TransformVectorNoScale(Approach.Along);
+		Approach.Up = Move.TransformVectorNoScale(Approach.Up);
+	}
+	Pos(PushStart);
+	Pos(TestStart);
+	Pos(ShotCamOrigin);
+	// JSBSim places the aircraft from its own position next tick; this keeps this frame right too.
+	SetActorTransform(GetActorTransform() * Move, false, nullptr, ETeleportType::TeleportPhysics);
+}
+
 void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 {
 	const FAircraftType& T = GetType();
@@ -1339,17 +1443,71 @@ void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 	const bool bWasLoading = bLoading;
 	LoadClock += DeltaSeconds;
 	bLoading = false;
+	// The stand the aircraft is parked on, looked for once a second while stopped. Moving off it
+	// (taxiing or the tug) sends everything away at once.
+	if (bLoadStop && !bPushback)
+	{
+		ServiceLookClock -= DeltaSeconds;
+		if (ServiceLookClock <= 0.0)
+		{
+			ServiceLookClock = 1.0;
+			const AFlightSimGameMode* GM = GetWorld()->GetAuthGameMode<AFlightSimGameMode>();
+			int32 Stand = -1;
+			AAirportActor* Ap = GM ? GM->StandUnder(GetActorLocation(), GetActorForwardVector(), Stand) : nullptr;
+			if (Ap != ServiceAirport.Get() || Stand != ServiceStand)
+			{
+				ServiceAirport = Ap;
+				ServiceStand = Stand;
+				if (Ap)
+				{
+					UE_LOG(LogAircraft, Display, TEXT("Ground services: parked on %s, services %d"), *GetServiceStandName(), Ap->GetServed(Stand));
+				}
+			}
+		}
+	}
+	else if (AAirportActor* Ap = ServiceAirport.Get(); Ap && (bPushback || FDM->AircraftState.GroundSpeedKts > 2.0 || !IsOnGround()))
+	{
+		Ap->ServeItems(ServiceStand, T, AAirportActor::SvcAll, false, true);
+		ServiceAirport = nullptr;
+		ServiceStand = -1;
+	}
+	// -SvcTest (flight tests): everything sent away at 5 s, the bridge called at 10 s, the load
+	// finished at once at 60 s, with what is aboard logged along the way.
+	static const bool bSvcTest = FParse::Param(FCommandLine::Get(), TEXT("SvcTest"));
+	if (bSvcTest)
+	{
+		const double Was = SvcTestClock;
+		SvcTestClock += DeltaSeconds;
+		auto Passed = [&](double At) { return Was < At && SvcTestClock >= At; };
+		if (Passed(5.0)) { SetGroundService(AAirportActor::SvcAll, false); }
+		if (Passed(10.0)) { SetGroundService(AAirportActor::SvcBridge, true); }
+		if (Passed(20.0) || Passed(40.0) || Passed(59.0) || Passed(61.0))
+		{
+			UE_LOG(LogAircraft, Display, TEXT("SvcTest %.0f s: stand '%s', services %d, aboard %.0f pax, %.0f kg cargo, %.0f kg fuel"),
+				SvcTestClock, *GetServiceStandName(), GetGroundServices(), AboardPax, AboardCargoKg, GetFuelKg());
+		}
+		if (Passed(60.0)) { LoadInstantly(); }
+	}
+	const uint32 Svc = GetGroundServices();
+	const bool bAtStand = ServiceAirport.IsValid();
 	if (bLoadStop)
 	{
 		const double Pax0 = AboardPax, Cargo0 = AboardCargoKg;
-		AboardPax = FMath::FInterpConstantTo(AboardPax, double(PlanPax), double(DeltaSeconds), 20.0 / 60.0);
-		AboardCargoKg = FMath::FInterpConstantTo(AboardCargoKg, PlanCargoKg, double(DeltaSeconds), 1500.0 / 60.0);
+		// At a stand the doors need the bridge (or stairs), the holds the loaders and the tanks the truck.
+		if (!bAtStand || (Svc & AAirportActor::SvcBridge))
+		{
+			AboardPax = FMath::FInterpConstantTo(AboardPax, double(PlanPax), double(DeltaSeconds), 20.0 / 60.0);
+		}
+		if (!bAtStand || (Svc & AAirportActor::SvcBaggage))
+		{
+			AboardCargoKg = FMath::FInterpConstantTo(AboardCargoKg, PlanCargoKg, double(DeltaSeconds), 1500.0 / 60.0);
+		}
 		if (AboardPax != Pax0 || AboardCargoKg != Cargo0)
 		{
 			ApplyPayload();
 			bLoading = true;
 		}
-		if (bFuelling)
+		if (bFuelling && (!bAtStand || (Svc & AAirportActor::SvcFuel)))
 		{
 			const double Now = GetFuelKg();
 			const double Rate = FMath::Max(1000.0, T.CruiseBurnKgH / 6.0) / 60.0;   // 1 t a minute for an airliner

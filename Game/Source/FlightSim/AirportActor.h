@@ -45,6 +45,18 @@ public:
 	 */
 	void ServeStand(int32 StandIndex, const struct FAircraftType& Type, bool bServe, bool bQuick = false);
 
+	/** The turnaround's parts, one bit each, which ServeItems sends or takes away on their own. */
+	enum EService : uint32 { SvcBridge = 1, SvcPower = 2, SvcFuel = 4, SvcBaggage = 8, SvcCatering = 16, SvcChocks = 32, SvcAll = 63 };
+	/** Sends (bOn) or takes away the parts in Items at a stand, leaving the others as they are. */
+	void ServeItems(int32 StandIndex, const struct FAircraftType& Type, uint32 Items, bool bOn, bool bQuick = false);
+	/** The parts at a stand now (sent, driving in or parked). */
+	uint32 GetServed(int32 StandIndex) const { return StandInfo.IsValidIndex(StandIndex) ? StandInfo[StandIndex].Served : 0; }
+	bool StandHasBridges(int32 StandIndex) const { return StandInfo.IsValidIndex(StandIndex) && !StandInfo[StandIndex].Bridges.IsEmpty(); }
+	const FString& GetIcao() const { return Icao; }
+	FString StandName(int32 StandIndex) const { return StandInfo.IsValidIndex(StandIndex) ? StandInfo[StandIndex].Ref : FString(); }
+	/** The stand an aircraft with its nose at Nose (world space) is parked on, facing in and within a few metres of the stop mark; -1 if none. */
+	int32 StandAt(const FVector& Nose, const FVector& Forward) const;
+
 	/** One service vehicle as its own mesh, for things that move it (the tug at a pushback). */
 	static UProceduralMeshComponent* MakeVehicle(AActor* Owner, USceneComponent* Parent, uint8 Kind, double Lift);
 
@@ -197,6 +209,7 @@ private:
 		FFlatFrame Frame;
 		TArray<int32> Bridges;
 		bool bServed = false;
+		uint32 Served = 0;   // EService bits
 		FVector2D Board = FVector2D::ZeroVector;   // the docking guidance board, if BoardZ > 0
 		double BoardZ = 0;
 		FString Ref;
@@ -221,6 +234,7 @@ private:
 		double S = 0, Delay = 0;
 		bool bLeaving = false, bDone = false;
 		FVector2D SpotFwd;
+		uint32 Item = 0;   // the EService part it belongs to
 	};
 	TArray<FMover> Movers;
 	void BuildBridgeSection(FBridge& Br);

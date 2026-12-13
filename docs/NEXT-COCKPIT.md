@@ -58,6 +58,24 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - **Circuit breakers:** P11, the overhead circuit breaker panel, sits aft of P5 over the pilots' heads. It has nine labelled groups of 70 breakers.
 - **Exterior lights:** the logo, wing, taxi and runway turnoff lights now light the airframe and ground, each on its own switch. Logo lights start on.
 
+## Done on 2026-12-13 (long flights, ground services)
+
+- The world re-centres under the aircraft every 150 km in flight (`-RecentreKm=` for tests). Unreal's
+  axes are only level near the georeference origin; at Delhi, 11,000 km from JFK, "up" leaned about
+  100 degrees, which turned the chase camera on its side and hung the airport's rebuild. The
+  airports, city and night lights move with the change; JSBSim's aircraft follows by itself. A
+  JFK to Delhi flight at 100x re-centred 60 times, built Delhi with its taxiways, buildings,
+  stands and bridges, and autolanded.
+- Ground services panel: jet bridge, ground power, fuel truck, baggage loaders, catering, chocks
+  and cones, each called or sent away on its own at a stand, plus Load instantly. At a stand
+  boarding waits for the bridge, the holds for the loaders and the tanks for the truck. `-SvcTest`.
+- DISPLAY BRIGHT knob on the 777's flight deck lights panel and a slider in Options (each step
+  doubles or halves the screens' brightness).
+- `-CockpitDump` lists every flight deck control and whether it is wired: 88 of the 777's 292 are.
+- Still open: the HUD's moving map is blank on the ground at the arrival airport after an autoland
+  at Boston (with or without re-centring); unwired 777 controls (MCP buttons, levers, EFIS, radios,
+  air conditioning, anti-ice, fire, wipers and more).
+
 ## Done on 2026-12-13 (centre tanks)
 
 - Every airliner burns its centre tank: the A320 got one (JSBSim's had none), the 777 switches its

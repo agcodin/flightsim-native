@@ -3,6 +3,7 @@
 
 #include "AircraftPawn.h"
 #include "AircraftTypes.h"
+#include "AirportActor.h"
 #include "FlightSimHUD.h"
 #include "FlightSimGameMode.h"
 #include "GeoData.h"
@@ -140,7 +141,7 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 	FlightFrom = Now.Airport;
 	CruiseEdit = Now.Cruise;
 
-	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Flight"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
+	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Flight"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Ground"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
 	TSharedRef<SVerticalBox> Bar = SNew(SVerticalBox);
 	for (int32 K = 0; K < int32(EPanel::Count); ++K)
 	{
@@ -177,6 +178,7 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 			+ SWidgetSwitcher::Slot()[MakeNav()]
 			+ SWidgetSwitcher::Slot()[MakeAutopilot()]
 			+ SWidgetSwitcher::Slot()[MakeAircraft()]
+			+ SWidgetSwitcher::Slot()[MakeGround()]
 			+ SWidgetSwitcher::Slot()[MakeLocation()]
 			+ SWidgetSwitcher::Slot()[MakeMap()]
 			+ SWidgetSwitcher::Slot()[MakeControls()]
@@ -459,6 +461,90 @@ TSharedRef<SWidget> SFlightPanels::MakeAircraft()
 	return Panel(LOCTEXT("AircraftTitle", "Aircraft"), B);
 }
 
+TSharedRef<SWidget> SFlightPanels::MakeGround()
+{
+	TSharedRef<SVerticalBox> B = SNew(SVerticalBox);
+	Add(B, Label(TAttribute<FText>::CreateLambda([this]
+	{
+		const AAircraftPawn* P = Plane();
+		if (!P)
+		{
+			return FText::GetEmpty();
+		}
+		if (!P->CanCallGroundServices())
+		{
+			return Txt(TEXT("The services come once the aircraft is stopped on the ground. Moving off a stand sends them all away."));
+		}
+		const FString Stand = P->GetServiceStandName();
+		if (Stand.IsEmpty())
+		{
+			return Txt(TEXT("Not on a stand: park at a gate (the docking board shows the way in) for the vehicles. Ground power and loading still work here."));
+		}
+		return Txt(FString::Printf(TEXT("Parked on %s%s."), *Stand, P->ServiceStandHasBridges() ? TEXT(", with a jet bridge") : TEXT(", stairs only")));
+	}), 10, Dim));
+	struct FItem { uint32 Bit; const TCHAR* Name; };
+	static const FItem Items[] = {
+		{ AAirportActor::SvcBridge, TEXT("Jet bridge / stairs") }, { AAirportActor::SvcPower, TEXT("Ground power") },
+		{ AAirportActor::SvcFuel, TEXT("Fuel truck") }, { AAirportActor::SvcBaggage, TEXT("Baggage loaders") },
+		{ AAirportActor::SvcCatering, TEXT("Catering") }, { AAirportActor::SvcChocks, TEXT("Chocks and cones") } };
+	for (int32 K = 0; K < UE_ARRAY_COUNT(Items); K += 2)
+	{
+		TSharedRef<SHorizontalBox> R = SNew(SHorizontalBox);
+		for (int32 J = K; J < K + 2; ++J)
+		{
+			const FItem It = Items[J];
+			R->AddSlot().AutoWidth().Padding(0, 0, 6, 0)
+			[
+				SNew(SBox).WidthOverride(178.0f)
+				[
+					SNew(SButton)
+					.IsFocusable(false)
+					.HAlign(HAlign_Center)
+					.ButtonColorAndOpacity_Lambda([this, It]
+					{
+						const AAircraftPawn* P = Plane();
+						return P && (P->GetGroundServices() & It.Bit) ? FLinearColor(0.2f, 0.6f, 0.3f) : FLinearColor(0.15f, 0.18f, 0.24f);
+					})
+					.OnClicked_Lambda([this, It]
+					{
+						if (AAircraftPawn* P = Plane())
+						{
+							P->SetGroundService(It.Bit, !(P->GetGroundServices() & It.Bit));
+						}
+						return FReply::Handled();
+					})
+					[
+						SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Ink).Text_Lambda([this, It]
+						{
+							const AAircraftPawn* P = Plane();
+							const bool bOn = P && (P->GetGroundServices() & It.Bit);
+							return Txt(FString::Printf(TEXT("%s: %s"), It.Name, bOn ? TEXT("ON") : TEXT("off")));
+						})
+					]
+				]
+			];
+		}
+		Add(B, R);
+	}
+	Add(B, Row({
+		Btn(LOCTEXT("SvcAll", "Call everything"), [this] { if (AAircraftPawn* P = Plane()) { P->SetGroundService(AAirportActor::SvcAll, true); } }, 178.0f),
+		Btn(LOCTEXT("SvcNone", "Send everything away"), [this] { if (AAircraftPawn* P = Plane()) { P->SetGroundService(AAirportActor::SvcAll, false); } }, 178.0f) }));
+	Add(B, Label(LOCTEXT("SvcHelp", "At a stand, boarding waits for the jet bridge or stairs, the holds for the baggage loaders and the tanks for the fuel truck. Set the load on the Aircraft panel."), 10, Dim));
+	Add(B, Label(LOCTEXT("LoadTitle2", "LOAD"), 10, Accent), 2.0f);
+	Add(B, Label(TAttribute<FText>::CreateLambda([this]
+	{
+		const AAircraftPawn* P = Plane();
+		if (!P)
+		{
+			return FText::GetEmpty();
+		}
+		return Txt(FString::Printf(TEXT("Aboard %.0f of %d passengers, %.0f of %.0f kg cargo, %.0f of %.0f kg fuel%s."),
+			P->GetAboardPax(), P->GetPlanPax(), P->GetAboardCargoKg(), P->GetPlanCargoKg(), P->GetFuelKg(), P->GetPlanFuelKg(), P->IsLoading() ? TEXT(", loading") : TEXT("")));
+	}), 10, Dim));
+	Add(B, Btn(LOCTEXT("LoadNow", "Load instantly"), [this] { if (AAircraftPawn* P = Plane()) { P->LoadInstantly(); } }, 178.0f));
+	return Panel(LOCTEXT("GroundTitle", "Ground services"), B);
+}
+
 TSharedRef<SWidget> SFlightPanels::MakeLocation()
 {
 	TSharedRef<SVerticalBox> B = SNew(SVerticalBox);
@@ -606,6 +692,20 @@ TSharedRef<SWidget> SFlightPanels::MakeOptions()
 			.MinValue(0.0f).MaxValue(2.0f)
 			.Value_Lambda([this] { const AAircraftPawn* P = Plane(); return P ? P->GetVolume() : 1.0f; })
 			.OnValueChanged_Lambda([this](float V) { if (AAircraftPawn* P = Plane()) { P->SetVolume(V); } })
+		], 10);
+	// The flight deck screens' brightness, the same setting as the 777's DISPLAY BRIGHT knob.
+	Add(B, Label(TAttribute<FText>::CreateLambda([this]
+	{
+		const AAircraftPawn* P = Plane();
+		return Txt(FString::Printf(TEXT("Display brightness %d of 5 (3 is normal)"), P ? FMath::RoundToInt(P->GetDisplayBrightness() * 5.f) : 3));
+	}), 10, Dim), 2);
+	Add(B, SNew(SBox).WidthOverride(300.0f)
+		[
+			SNew(SSlider)
+			.IsFocusable(false)
+			.MinValue(0.0f).MaxValue(1.0f).StepSize(0.2f)
+			.Value_Lambda([this] { const AAircraftPawn* P = Plane(); return P ? P->GetDisplayBrightness() : 0.6f; })
+			.OnValueChanged_Lambda([this](float V) { if (AAircraftPawn* P = Plane()) { P->SetDisplayBrightness(V); } })
 		], 10);
 	// The day-night cycle: the clock runs with the sim rate unless frozen.
 	auto Mode = [this]() { return World.IsValid() ? World->GetAuthGameMode<AFlightSimGameMode>() : nullptr; };

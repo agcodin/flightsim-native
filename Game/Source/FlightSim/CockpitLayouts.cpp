@@ -1069,7 +1069,7 @@ void BuildB777Deck(const FCockpitKit& K)
 				TEXT("Y LANDING L: left landing light;Y LANDING N: nose landing light;Y LANDING R: right landing light;Y TURNOFF L: left runway turnoff light;Y TURNOFF R: right runway turnoff light|"
 					 "K WIPER L: captain's windshield wiper, OFF, INT, LOW or HIGH") },
 			{ 0, 0.0, 0.22, C0, C1, TEXT("PASS SIGNS   FLIGHT DECK LIGHTS"),
-				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|L DOME: dome light, OFF to BRIGHT;L MASTER BRIGHT: backlighting of every panel;L GLARESHIELD FLOOD: floods the main instrument panel;Y STORM: all flight deck lights full bright") },
+				TEXT("K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|L DOME: dome light, OFF to BRIGHT;L MASTER BRIGHT: backlighting of every panel;L DISPLAY BRIGHT: brightness of every display, each step doubles it;L GLARESHIELD FLOOD: floods the main instrument panel;Y STORM: all flight deck lights full bright") },
 			{ 0, 0.0, 0.22, C1, Cr, TEXT("EXTERIOR LIGHTS   WIPER"),
 				TEXT("Y BEACON: red anti-collision beacons;Y NAV: navigation lights;Y LOGO: tail logo lights;Y WING: wing inspection lights;Y STROBE: white strobes;Y TAXI: nose gear taxi light|"
 					 "K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH") },

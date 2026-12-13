@@ -766,41 +766,39 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 	A.Osm = FAirport::EOsm::Loading;
 	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
 	FAirport* Ap = &A;
-	GetOsmPart(Ap, 0, [Weak, Ap](FString&& Main)
+	// The three parts go at once (up to three Overpass queries run together) and the airport is
+	// built when the last one is in. One after another, a slow boundary held up the taxiways.
+	struct FParts { FString Json[3]; int32 Left = 3; };
+	TSharedRef<FParts> Parts = MakeShared<FParts>();
+	for (int32 Part = 0; Part < 3; ++Part)
 	{
-		if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
+		GetOsmPart(Ap, Part, [Weak, Ap, Parts, Part](FString&& Json)
 		{
-			Self->GetOsmPart(Ap, 1, [Weak, Ap, Main = MoveTemp(Main)](FString&& StandsJson) mutable
+			Parts->Json[Part] = MoveTemp(Json);
+			if (--Parts->Left > 0 || !Weak.IsValid())
 			{
-				const TSharedPtr<FOpenTerrainServer> Self2 = Weak.Pin();
-				if (!Self2)
+				return;
+			}
+			const double Width = Ap->DefaultTaxiwayWidthM();
+			const bool bFailed = Parts->Json[0].IsEmpty();   // a real answer, even for an empty area, is JSON
+			Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, bFailed, Parts]
+			{
+				TArray<FPavement> P = FAirport::ParseOverpass(Parts->Json[0], Width);
+				TArray<FStand> St = FAirport::ParseStands(Parts->Json[1]);
+				TArray<TArray<FVector2D>> Bd = FAirport::ParseBoundary(Parts->Json[2]);
+				TArray<FVector2D> Heli = FAirport::ParseHelipads(Parts->Json[2]);
+				AsyncTask(ENamedThreads::GameThread, [Weak, Ap, bFailed, P = MoveTemp(P), St = MoveTemp(St), Bd = MoveTemp(Bd), Heli = MoveTemp(Heli)]() mutable
 				{
-					return;
-				}
-				Self2->GetOsmPart(Ap, 2, [Weak, Ap, Main = MoveTemp(Main), StandsJson = MoveTemp(StandsJson)](FString&& BoundaryJson) mutable
-				{
-					const double Width = Ap->DefaultTaxiwayWidthM();
-					const bool bFailed = Main.IsEmpty();   // a real answer, even for an empty area, is JSON
-					Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, bFailed, Main = MoveTemp(Main), StandsJson = MoveTemp(StandsJson), BoundaryJson = MoveTemp(BoundaryJson)]
+					if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
 					{
-						TArray<FPavement> P = FAirport::ParseOverpass(Main, Width);
-						TArray<FStand> St = FAirport::ParseStands(StandsJson);
-						TArray<TArray<FVector2D>> Bd = FAirport::ParseBoundary(BoundaryJson);
-						TArray<FVector2D> Heli = FAirport::ParseHelipads(BoundaryJson);
-						AsyncTask(ENamedThreads::GameThread, [Weak, Ap, bFailed, P = MoveTemp(P), St = MoveTemp(St), Bd = MoveTemp(Bd), Heli = MoveTemp(Heli)]() mutable
-						{
-							if (const TSharedPtr<FOpenTerrainServer> Self3 = Weak.Pin())
-							{
-								Ap->Boundary = MoveTemp(Bd);
-								Ap->Helipads = MoveTemp(Heli);
-								Self3->FinishOsm(Ap, MoveTemp(P), MoveTemp(St), bFailed);
-							}
-						});
-					});
+						Ap->Boundary = MoveTemp(Bd);
+						Ap->Helipads = MoveTemp(Heli);
+						Self->FinishOsm(Ap, MoveTemp(P), MoveTemp(St), bFailed);
+					}
 				});
 			});
-		}
-	});
+		});
+	}
 }
 
 void FOpenTerrainServer::GetOsmPart(FAirport* A, int32 Part, TFunction<void(FString&&)> Done)
@@ -892,7 +890,10 @@ int32 FOpenTerrainServer::FirstMirror(const FString& Label) const
 
 void FOpenTerrainServer::FetchOsm(const FString& File, const FString& Query, const FString& Label, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done)
 {
-	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors) && Round < 6)
+	// The aerodrome's outline only places the perimeter fence and the helipads, so it gets one pass
+	// round the mirrors and no waiting rounds; the next run tries again.
+	const int32 Rounds = Label.EndsWith(TEXT(" boundary")) ? 0 : 6;
+	if (Mirror >= UE_ARRAY_COUNT(OverpassMirrors) && Round < Rounds)
 	{
 		// Busy servers answer 502 or 504, or rate-limit, for a minute or more; go round the mirrors
 		// again after a longer pause each time (10 s, 20 s, ... about 3.5 minutes in all).

@@ -164,6 +164,29 @@ struct FPavedBuilder
 };
 
 /**
+ * A box Length long along Dir and Width across, from Z0 to Z1 above the airport surface, in
+ * metres east and north of the airport. All six faces, so it can be seen from below.
+ */
+inline void AddBox(FPavedBuilder& B, const FVector2D& Centre, const FVector2D& Dir, double Length, double Width, double Z0, double Z1, const FLinearColor& Col)
+{
+	const FVector2D Left(-Dir.Y, Dir.X);
+	const FVector2D P[4] = {
+		Centre - Dir * Length / 2 - Left * Width / 2, Centre + Dir * Length / 2 - Left * Width / 2,
+		Centre + Dir * Length / 2 + Left * Width / 2, Centre - Dir * Length / 2 + Left * Width / 2 };  // anticlockwise from above
+	const FVector Up = (B.World(Centre, Z1 + 1.0) - B.World(Centre, Z1)).GetSafeNormal();
+	for (int32 K = 0; K < 4; ++K)
+	{
+		const FVector2D& A = P[K];
+		const FVector2D& C = P[(K + 1) % 4];
+		const FVector2D Mid = (A + C) / 2, Outward = (Mid - Centre).GetSafeNormal();
+		const FVector Normal = (B.World(Mid + Outward, Z0) - B.World(Mid, Z0)).GetSafeNormal();
+		B.Out.Quad(B.World(A, Z0), B.World(C, Z0), B.World(C, Z1), B.World(A, Z1), Normal, Col);
+	}
+	B.Out.Quad(B.World(P[0], Z1), B.World(P[1], Z1), B.World(P[2], Z1), B.World(P[3], Z1), Up, Col * 1.15f);
+	B.Out.Quad(B.World(P[0], Z0), B.World(P[3], Z0), B.World(P[2], Z0), B.World(P[1], Z0), -Up, Col * 0.6f);
+}
+
+/**
  * Walls and a flat roof for one OpenStreetMap outline, in metres east and north of the airport.
  * The walls go 3 m into the ground so no gap shows where the terrain dips. Returns 0 if the
  * outline is too small or broken to build.
@@ -255,8 +278,10 @@ inline int32 AddBuilding(FPavedBuilder& Roofs, TArray<FVector2D> P, const FPavem
 	}
 	if (WallColour && !bPitched && FMath::Abs(Area) > 800.0)
 	{
-		RoofCol = FLinearColor(0.42f, 0.42f, 0.41f) * (0.8f + 0.35f * ((Hash >> 12) % 100) / 100.0f);
+		RoofCol = FLinearColor(0.34f, 0.34f, 0.33f) * (0.75f + 0.4f * ((Hash >> 12) % 100) / 100.0f);
 	}
+	// Flat roofs over 6 m up have a parapet, 0.8 m of wall above the roof all round.
+	const double Parapet = !bPitched && B.HeightM > 6.0 && B.MinHeightM <= 0.5 && FMath::Abs(Area) > 60.0 ? 0.8 : 0.0;
 	RoofCol.A = 1.0f;  // no windows on the roof
 	Col.A = Windows[int32(B.Use)];
 	const double Base = B.MinHeightM > 0 ? B.MinHeightM : -3.0;
@@ -272,10 +297,54 @@ inline int32 AddBuilding(FPavedBuilder& Roofs, TArray<FVector2D> P, const FPavem
 		const FVector2D Outward(Dir.Y, -Dir.X);
 		const FVector2D Mid = (A + C) / 2;
 		const FVector Normal = (Roofs.World(Mid + Outward, Top) - Roofs.World(Mid, Top)).GetSafeNormal();
-		Out.Quad(Roofs.World(A, Base), Roofs.World(C, Base), Roofs.World(C, Top), Roofs.World(A, Top), Normal, Col);
+		Out.Quad(Roofs.World(A, Base), Roofs.World(C, Base), Roofs.World(C, Top + Parapet), Roofs.World(A, Top + Parapet), Normal, Col);
+		if (Parapet > 0.0)
+		{
+			FLinearColor Inner = Col * 0.8f;
+			Inner.A = 1.0f;
+			Out.Quad(Roofs.World(C, Top), Roofs.World(A, Top), Roofs.World(A, Top + Parapet), Roofs.World(C, Top + Parapet), -Normal, Inner);
+		}
 	}
 	if (!bPitched)
 	{
+		// Plant on the bigger flat roofs: air handlers and ducts, a box per 400 m2 up to a dozen,
+		// placed at random inside the outline and clear of the edge.
+		if (Parapet > 0.0 && FMath::Abs(Area) > 500.0)
+		{
+			FRandomStream Rng{ int32(Hash) };
+			FVector2D Lo(1e9, 1e9), Hi(-1e9, -1e9);
+			for (const FVector2D& X : P)
+			{
+				Lo = FVector2D::Min(Lo, X);
+				Hi = FVector2D::Max(Hi, X);
+			}
+			auto Inside = [&](const FVector2D& Q)
+			{
+				bool bIn = false;
+				for (int32 K = 0, J = P.Num() - 1; K < P.Num(); J = K++)
+				{
+					if ((P[K].Y > Q.Y) != (P[J].Y > Q.Y) && Q.X < (P[J].X - P[K].X) * (Q.Y - P[K].Y) / (P[J].Y - P[K].Y) + P[K].X)
+					{
+						bIn = !bIn;
+					}
+				}
+				return bIn;
+			};
+			const int32 Units = FMath::Min(12, FMath::FloorToInt32(FMath::Abs(Area) / 400.0));
+			const FVector2D Dir = (P[1] - P[0]).GetSafeNormal();
+			const FLinearColor Plant = FLinearColor(0.26f, 0.27f, 0.27f);
+			for (int32 K = 0, Tries = 0; K < Units && Tries < Units * 8; ++Tries)
+			{
+				const FVector2D Q(Rng.FRandRange(Lo.X, Hi.X), Rng.FRandRange(Lo.Y, Hi.Y));
+				const double Len = Rng.FRandRange(2.0, 5.0), Wid = Rng.FRandRange(1.5, 3.0);
+				if (!Inside(Q) || !Inside(Q + Dir * Len) || !Inside(Q - Dir * Len) || !Inside(Q + FVector2D(-Dir.Y, Dir.X) * Len) || !Inside(Q - FVector2D(-Dir.Y, Dir.X) * Len))
+				{
+					continue;
+				}
+				AddBox(Roofs, Q, Dir, Len, Wid, Top, Top + Rng.FRandRange(1.2, 2.4), Plant * Rng.FRandRange(0.8f, 1.2f));
+				++K;
+			}
+		}
 		Roofs.Polygon(MoveTemp(P), Top, RoofCol);
 		return 1;
 	}
@@ -304,26 +373,4 @@ inline int32 AddBuilding(FPavedBuilder& Roofs, TArray<FVector2D> P, const FPavem
 	return 1;
 }
 
-/**
- * A box Length long along Dir and Width across, from Z0 to Z1 above the airport surface, in
- * metres east and north of the airport. All six faces, so it can be seen from below.
- */
-inline void AddBox(FPavedBuilder& B, const FVector2D& Centre, const FVector2D& Dir, double Length, double Width, double Z0, double Z1, const FLinearColor& Col)
-{
-	const FVector2D Left(-Dir.Y, Dir.X);
-	const FVector2D P[4] = {
-		Centre - Dir * Length / 2 - Left * Width / 2, Centre + Dir * Length / 2 - Left * Width / 2,
-		Centre + Dir * Length / 2 + Left * Width / 2, Centre - Dir * Length / 2 + Left * Width / 2 };  // anticlockwise from above
-	const FVector Up = (B.World(Centre, Z1 + 1.0) - B.World(Centre, Z1)).GetSafeNormal();
-	for (int32 K = 0; K < 4; ++K)
-	{
-		const FVector2D& A = P[K];
-		const FVector2D& C = P[(K + 1) % 4];
-		const FVector2D Mid = (A + C) / 2, Outward = (Mid - Centre).GetSafeNormal();
-		const FVector Normal = (B.World(Mid + Outward, Z0) - B.World(Mid, Z0)).GetSafeNormal();
-		B.Out.Quad(B.World(A, Z0), B.World(C, Z0), B.World(C, Z1), B.World(A, Z1), Normal, Col);
-	}
-	B.Out.Quad(B.World(P[0], Z1), B.World(P[1], Z1), B.World(P[2], Z1), B.World(P[3], Z1), Up, Col * 1.15f);
-	B.Out.Quad(B.World(P[0], Z0), B.World(P[3], Z0), B.World(P[2], Z0), B.World(P[1], Z0), -Up, Col * 0.6f);
-}
 }

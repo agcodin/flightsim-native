@@ -14,6 +14,18 @@ TArray<FAircraftType> MakeTypes()
 		T.Engines = TEXT("GE90-115B");
 		T.Mesh = TEXT("/Game/Aircraft/B777_300ER/B777_300ER.B777_300ER");
 		T.Model = TEXT("777-300ER");
+		// A two-class 396 seat cabin (8 first, 42 business, 346 economy); Boeing's limits for the -300ER.
+		T.Seats = 396;
+		T.MaxCargoKg = 30000;
+		T.MtowKg = 351535;
+		T.MzfwKg = 237680;
+		T.MlwKg = 251290;
+		T.CruiseBurnKgH = 7500;
+		T.CruiseTasKts = 490;
+		T.DefaultPax = 320;
+		T.DefaultCargoKg = 9000;
+		T.PaxStations = { { 1, 8.0 / 396 }, { 2, 42.0 / 396 }, { 3, 173.0 / 396 }, { 4, 173.0 / 396 } };
+		T.CargoStations = { { 5, 0.55 }, { 6, 0.45 } };
 		T.StructuralFrameOrigin = FVector(-3011.0, 0.0, 574.0);
 		T.MainGearX = 37.11;
 		T.Wheelbase = 31.2;
@@ -49,6 +61,17 @@ TArray<FAircraftType> MakeTypes()
 		T.Engines = TEXT("CFM56-7B");
 		T.Mesh = TEXT("/Game/Aircraft/B737_800/B737_800.B737_800");
 		T.Model = TEXT("737");
+		T.Seats = 162;
+		T.MaxCargoKg = 5000;
+		T.MtowKg = 79016;
+		T.MzfwKg = 62732;
+		T.MlwKg = 66361;
+		T.CruiseBurnKgH = 2500;
+		T.CruiseTasKts = 450;
+		T.DefaultPax = 130;
+		T.DefaultCargoKg = 1500;
+		T.PaxStations = { { 0, 1.0 } };
+		T.CargoStations = { { 1, 1.0 } };
 		T.StructuralFrameOrigin = FVector(-1969.0 + 648.0 * 2.54, 0.0, 84.0 * 2.54);
 		T.MainGearX = 19.69;
 		T.Wheelbase = 15.6;
@@ -89,6 +112,17 @@ TArray<FAircraftType> MakeTypes()
 		T.Engines = TEXT("CFM56-5B");
 		T.Mesh = TEXT("/Game/Aircraft/A320_200/A320_200.A320_200");
 		T.Model = TEXT("A320");
+		T.Seats = 150;
+		T.MaxCargoKg = 4000;
+		T.MtowKg = 78000;
+		T.MzfwKg = 62500;
+		T.MlwKg = 66000;
+		T.CruiseBurnKgH = 2500;
+		T.CruiseTasKts = 450;
+		T.DefaultPax = 120;
+		T.DefaultCargoKg = 1000;
+		T.PaxStations = { { 0, 1.0 } };
+		T.CargoStations = { { 1, 1.0 } };
 		T.StructuralFrameOrigin = FVector(-1771.0 + 688.7 * 2.54, 0.0, 142.0 * 2.54);
 		T.MainGearX = 17.71;
 		T.Wheelbase = 12.64;
@@ -130,6 +164,18 @@ TArray<FAircraftType> MakeTypes()
 		T.Engines = TEXT("Lycoming IO-360");
 		T.Mesh = TEXT("/Game/Aircraft/C172S/C172S.C172S");
 		T.Model = TEXT("c172p");
+		// Three passengers besides the pilot (the right front seat and the two rear ones), at a
+		// standard 77 kg, and 54 kg in the baggage area.
+		T.Seats = 3;
+		T.PaxKg = 77;
+		T.MaxCargoKg = 54;
+		T.MtowKg = 1157;
+		T.MzfwKg = 1157;
+		T.MlwKg = 1157;
+		T.CruiseBurnKgH = 25;
+		T.CruiseTasKts = 120;
+		T.PaxStations = { { 1, 1.0 / 3 }, { 2, 1.0 / 3 }, { 3, 1.0 / 3 } };
+		T.CargoStations = { { 4, 1.0 } };
 		T.StructuralFrameOrigin = FVector(-286.3 + 58.2 * 2.54, 0.0, 15.5 * 2.54);
 		T.MainGearX = 2.863;
 		T.Wheelbase = 1.651;

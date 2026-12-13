@@ -126,7 +126,7 @@ every clip and keeps only the bones that clip moves, so all eight pose the mesh 
 | VNAV on / off (climbs and descends along the route) | J | |
 | Moving map on / off, map range (auto, 1 km, 3 km, 15 nm, 40 nm) | M, O | |
 | Taxi route to the departure runway (to a gate after landing), or clear it | K | |
-| Pause, simulation rate (1x, 2x, 4x) | Space, Tab | |
+| Pause, simulation rate (1x, 2x, 4x, 10x, 100x) | Space, Tab | |
 | Play the ATIS | I | |
 | Call ATC with the next request (pushback, taxi, departure, approach, landing, gate) | C | |
 | List of keys on screen (`-Help` shows it from the start) | H | |
@@ -327,11 +327,18 @@ stand if that airport has it, else the nearest stand with a jet bridge that no p
 holds. `-TaxiToGate` makes K do this before landing too, and with `-FlightTest` it plans one a
 second in. From 28L at SFO that gives "TAXI GATE D7 VIA F L W A".
 
-Space pauses the aircraft and Tab steps the simulation rate through 1x, 2x and 4x (`-SimRate=`
-sets it from the start, up to 8x). Both work through the pawn's time dilation, so JSBSim takes more
-or fewer of its 120 Hz steps per frame and the camera can still look around while paused. The HUD
-shows PAUSED or the rate at the top. At 4x the route above flies the same way, within 36 m of each
-leg after the turns.
+Space pauses the aircraft and Tab steps the simulation rate through 1x, 2x, 4x, 10x and 100x
+(`-SimRate=` sets it from the start, anywhere from 0.25x to 100x). Both work through the pawn's time
+dilation, so JSBSim takes more or fewer of its 120 Hz steps per frame and the camera can still look
+around while paused. The HUD shows PAUSED or the rate at the top. At 4x the route above flies the
+same way, within 36 m of each leg after the turns.
+
+Above 4x one frame covers too much flight for the autopilot to correct in one go (at 100x about
+1.4 s, and the aircraft porpoised into the ground in the first try). So the pawn steps JSBSim itself
+(`UJSBSimMovementComponent::bManualStep` and `Advance`) in slices of at most 0.1 s of flight, each
+followed by the wind, autopilot and control updates, and only the view, sound and lights update
+once a frame. A heavy 777 at 100x holds 5,000 ft within 20 ft. `-FastAfterAp=N` switches a test to
+N times once the autopilot engages.
 
 Cockpit warnings show in a flashing red box at the top of the screen, the most urgent first. They
 are PULL UP, STALL (JSBSim's stall warning), SINK RATE, TOO LOW GEAR, FLAP OVERSPEED, OVERSPEED and
@@ -820,6 +827,37 @@ angles (21 degrees down over the nose, 32 up, and 125 to the side).
 ![The 777 flight deck on runway 28L at SFO](docs/screens/cockpit_777.png)
 
 ![The 777's centre panel and pedestal, with round knobs and lettering](docs/screens/cockpit_777_lettering.png)
+
+### Fuel and load
+
+Every aircraft carries passengers, cargo and fuel, and JSBSim flies the weight. Passengers count
+100 kg each with bags (77 kg in the Cessna) and go into JSBSim point masses spread along the cabin.
+On the 777 these are first, business and two economy zones, plus the two holds for cargo. The 737
+and A320 got a cabin and a hold station each in their JSBSim files. Fuel fills the wing tanks first
+and the 777's centre tank last, the order airlines use.
+
+- **Load sheet:** the Aircraft panel shows what is aboard and takes passengers, cargo and fuel.
+  Load sends the plan over. On the ground and stopped, passengers board or leave at 20 a minute,
+  cargo moves at 1.5 t a minute and the truck pumps fuel at a tonne or so a minute (a raised sim rate
+  speeds it up). Fuel for the route works out the trip at the type's cruise burn and speed, plus 5%,
+  45 minutes' reserve and taxi fuel. Full cabin fills every seat and the holds.
+- **Command line:** `-Pax=`, `-CargoKg=` and `-FuelKg=` set the load at the start, aboard at once.
+  Without them each airliner starts with a typical load (320 passengers and 9 t of cargo on the 777).
+  `-Board` starts empty with a tenth of the fuel and loads it all on the ground, like a turnaround.
+- **Readouts:** the HUD (and the 777's EICAS) show the total fuel, each tank, the gross weight, the
+  fuel flow with the time it lasts, and LOADING while boarding or fuelling.
+- **Feed:** the 777's engines take from the centre tank first while it has fuel and one of its pumps
+  runs, then from the wing tanks. A ready start with centre fuel switches its pumps on. The EICAS
+  shows FUEL LOW under a tonne in a main tank, FUEL IMBALANCE beyond 1.5 t, and FUEL IN CENTER when
+  centre fuel sits unused in flight.
+- **Weight and speed:** the autothrottle never flies slower than the approach speed scaled by the
+  square root of the weight over the landing weight, times 1.4 clean (less with flaps). A full 777
+  at 327 t climbs at 255 kt instead of sinking at the 230 kt picked for a light one.
+
+The maximum takeoff, landing and zero-fuel weights are the published ones for the
+[777-300ER](https://en.wikipedia.org/wiki/Boeing_777), [737-800](https://en.wikipedia.org/wiki/Boeing_737_Next_Generation),
+[A320](https://en.wikipedia.org/wiki/Airbus_A320_family) and [172S](https://en.wikipedia.org/wiki/Cessna_172).
+The cruise burns are round numbers for planning, not book figures.
 
 ### The 777's systems
 

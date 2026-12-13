@@ -350,7 +350,7 @@ void AAircraftPawn::BeginPlay()
 	}
 	if (FParse::Value(FCommandLine::Get(), TEXT("SimRate="), SimRate))
 	{
-		SimRate = FMath::Clamp(SimRate, 0.25, 8.0);
+		SimRate = FMath::Clamp(SimRate, 0.25, 100.0);
 		ApplySimRate();
 	}
 	FParse::Value(FCommandLine::Get(), TEXT("Volume="), Volume);
@@ -951,6 +951,10 @@ void AAircraftPawn::UpdateSystems(float DeltaSeconds)
 	In.AltitudeFt = FDM->AircraftState.AltitudeASLFt;
 	In.IasKts = FDM->AircraftState.CalibratedAirSpeedKts;
 	In.bAirborne = !IsOnGround();
+	for (int32 K = 0; K < 3; ++K)
+	{
+		In.FuelKg[K] = GetTankKg(K);
+	}
 	// -FlightTestColdStart: a crew's cold and dark start, with the state logged every 5 s.
 	static const bool bColdTest = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestColdStart"));
 	if (bColdTest)
@@ -990,8 +994,12 @@ void AAircraftPawn::UpdateSystems(float DeltaSeconds)
 		// Every 10 s in a test: hydraulics, packs, the cabin and the alert list.
 		static double SysClock = 0, SysLast = -10;
 		SysClock += DeltaSeconds;
-		if (SysClock - SysLast >= 10.0)
+		if (SysClock - SysLast >= 10.0 * FMath::Max(1.0, SimRate / 4.0))
 		{
+			const FRotator Att = GetActorRotation();
+			UE_LOG(LogTemp, Log, TEXT("Flight: %.0f s x%g  ias %.0f kt  pitch %+.1f  roll %+.1f  vs %+.0f fpm  fuel %.0f kg (L %.0f C %.0f R %.0f)  ff %.0f kg/h  gross %.0f kg  pax %.0f"), SysClock, SimRate,
+				FDM->AircraftState.CalibratedAirSpeedKts, Att.Pitch, Att.Roll, FDM->AircraftState.AltitudeRateFtps * 60.0,
+				GetFuelKg(), GetTankKg(0), GetTankKg(2), GetTankKg(1), FuelFlowKgH, GrossKg, AboardPax);
 			SysLast = SysClock;
 			FString Msgs;
 			for (const TPair<FString, bool>& M : Systems.Messages)
@@ -1017,6 +1025,271 @@ void AAircraftPawn::UpdateSystems(float DeltaSeconds)
 	bLandingLights = Systems.On(FAircraftSystems::LandingL) || Systems.On(FAircraftSystems::LandingN) || Systems.On(FAircraftSystems::LandingR);
 }
 
+double AAircraftPawn::GetMinManoeuvreKts() const
+{
+	// The approach speed is for the landing weight with full flaps. Speed for the same lift goes with
+	// the square root of the weight, and clean wings need about 40% more than full flaps.
+	const FAircraftType& T = GetType();
+	if (T.MlwKg < 5000 || GrossKg <= 0)
+	{
+		return 0.0;
+	}
+	const double FlapShare = FlapDetentsDeg.Num() > 1 ? GetFlapLeverDeg() / FMath::Max(1.0, FlapDetentsDeg.Last()) : 0.0;
+	return T.ApproachKts * FMath::Sqrt(GrossKg / T.MlwKg) * FMath::Lerp(1.4, 1.0, FMath::Clamp(FlapShare, 0.0, 1.0));
+}
+
+double AAircraftPawn::GetTankKg(int32 Tank) const
+{
+	if (!FDM || !FDM->Tanks.IsValidIndex(Tank))
+	{
+		return 0.0;
+	}
+	const FTank& T = FDM->Tanks[Tank];
+	return T.ContentGallons * T.FuelDensityPoundsPerGallon * 0.45359237;
+}
+
+double AAircraftPawn::GetFuelKg() const
+{
+	double Kg = 0;
+	for (int32 K = 0; FDM && K < FDM->Tanks.Num(); ++K)
+	{
+		Kg += GetTankKg(K);
+	}
+	return Kg;
+}
+
+double AAircraftPawn::GetFuelCapacityKg() const
+{
+	double Kg = 0;
+	for (int32 K = 0; FDM && K < FDM->Tanks.Num(); ++K)
+	{
+		Kg += FDM->Tanks[K].CapacityGallons * FDM->Tanks[K].FuelDensityPoundsPerGallon * 0.45359237;
+	}
+	return Kg;
+}
+
+void AAircraftPawn::SetFuelKg(double Kg)
+{
+	// The wing tanks fill first, evenly, and the rest goes in the centre tank (the airlines' order),
+	// so the centre tank is the first to run dry in flight too.
+	Kg = FMath::Clamp(Kg, 0.0, GetFuelCapacityKg());
+	const int32 N = FDM->Tanks.Num();
+	auto CapKg = [&](int32 K) { return FDM->Tanks[K].CapacityGallons * FDM->Tanks[K].FuelDensityPoundsPerGallon * 0.45359237; };
+	TArray<double> Put;
+	Put.Init(0.0, N);
+	const int32 Wings = FMath::Min(N, 2);
+	double Left = Kg;
+	if (Wings > 0)
+	{
+		double WingCap = 0;
+		for (int32 K = 0; K < Wings; ++K)
+		{
+			WingCap += CapKg(K);
+		}
+		const double InWings = FMath::Min(Left, WingCap);
+		for (int32 K = 0; K < Wings; ++K)
+		{
+			Put[K] = InWings * CapKg(K) / FMath::Max(WingCap, 1.0);
+		}
+		Left -= InWings;
+	}
+	for (int32 K = Wings; K < N && Left > 0; ++K)
+	{
+		Put[K] = FMath::Min(Left, CapKg(K));
+		Left -= Put[K];
+	}
+	for (int32 K = 0; K < N; ++K)
+	{
+		FString Out;
+		FDM->CommandConsole(FString::Printf(TEXT("propulsion/tank[%d]/contents-lbs"), K), FString::SanitizeFloat(Put[K] / 0.45359237), Out);
+		// The pawn reads the tanks back from FDM->Tanks, which JSBSim only refreshes as it steps.
+		const_cast<FTank&>(FDM->Tanks[K]).ContentGallons = Put[K] / 0.45359237 / FMath::Max(FDM->Tanks[K].FuelDensityPoundsPerGallon, 0.1);
+	}
+}
+
+void AAircraftPawn::ApplyPayload()
+{
+	const FAircraftType& T = GetType();
+	auto SetMass = [&](int32 Index, double Kg)
+	{
+		FString Out;
+		FDM->CommandConsole(FString::Printf(TEXT("inertia/pointmass-weight-lbs[%d]"), Index), FString::SanitizeFloat(Kg / 0.45359237), Out);
+	};
+	const double PaxKg = AboardPax * T.PaxKg;
+	for (const FVector2D& St : T.PaxStations)
+	{
+		SetMass(int32(St.X), PaxKg * St.Y);
+	}
+	for (const FVector2D& St : T.CargoStations)
+	{
+		SetMass(int32(St.X), AboardCargoKg * St.Y);
+	}
+}
+
+void AAircraftPawn::SetLoadPlan(int32 Pax, double CargoKg, double FuelKg)
+{
+	const FAircraftType& T = GetType();
+	if (Pax >= 0)
+	{
+		PlanPax = FMath::Clamp(Pax, 0, T.Seats);
+	}
+	if (CargoKg >= 0)
+	{
+		PlanCargoKg = FMath::Clamp(CargoKg, 0.0, T.MaxCargoKg);
+	}
+	if (FuelKg >= 0)
+	{
+		PlanFuelKg = FMath::Clamp(FuelKg, 0.0, GetFuelCapacityKg());
+		bFuelling = true;
+	}
+}
+
+double AAircraftPawn::PlanTripFuelKg(double DistanceNm) const
+{
+	const FAircraftType& T = GetType();
+	if (T.CruiseTasKts <= 0)
+	{
+		return GetFuelKg();
+	}
+	const double Trip = DistanceNm / T.CruiseTasKts * T.CruiseBurnKgH;
+	return FMath::Min(GetFuelCapacityKg(), Trip * 1.05 + 0.75 * T.CruiseBurnKgH + FMath::Min(300.0, 0.1 * T.CruiseBurnKgH));
+}
+
+double AAircraftPawn::RouteRemainingNm() const
+{
+	auto Nm = [](double La0, double Lo0, double La1, double Lo1)
+	{
+		const double P0 = FMath::DegreesToRadians(La0), P1 = FMath::DegreesToRadians(La1);
+		const double Dp = P1 - P0, Dl = FMath::DegreesToRadians(Lo1 - Lo0);
+		const double A = FMath::Square(FMath::Sin(Dp / 2)) + FMath::Cos(P0) * FMath::Cos(P1) * FMath::Square(FMath::Sin(Dl / 2));
+		return 2.0 * 3440.065 * FMath::Asin(FMath::Min(1.0, FMath::Sqrt(A)));
+	};
+	double Lat = FDM->AircraftState.Latitude, Lon = FDM->AircraftState.Longitude, D = 0;
+	for (int32 K = FMath::Max(0, ActiveWp); K < Route.Num(); ++K)
+	{
+		D += Nm(Lat, Lon, Route[K].Lat, Route[K].Lon);
+		Lat = Route[K].Lat;
+		Lon = Route[K].Lon;
+	}
+	return D;
+}
+
+void AAircraftPawn::UpdateLoad(float DeltaSeconds)
+{
+	const FAircraftType& T = GetType();
+	if (!bLoadApplied)
+	{
+		// The start: the plan from the command line (or the type's usual load), aboard at once.
+		bLoadApplied = true;
+		int32 Pax = T.DefaultPax;
+		double Cargo = T.DefaultCargoKg, Fuel = -1;
+		FParse::Value(FCommandLine::Get(), TEXT("Pax="), Pax);
+		FParse::Value(FCommandLine::Get(), TEXT("CargoKg="), Cargo);
+		FParse::Value(FCommandLine::Get(), TEXT("FuelKg="), Fuel);
+		SetLoadPlan(Pax, Cargo, Fuel);
+		if (PlanFuelKg < 0)
+		{
+			PlanFuelKg = GetFuelKg();
+		}
+		AboardPax = PlanPax;
+		AboardCargoKg = PlanCargoKg;
+		ApplyPayload();
+		SetFuelKg(PlanFuelKg);
+		bFuelling = false;
+		if (FParse::Param(FCommandLine::Get(), TEXT("Board")))
+		{
+			// -Board: the cabin and holds start empty with a tenth of the fuel, and the load comes
+			// aboard on the ground like a turnaround.
+			AboardPax = 0;
+			AboardCargoKg = 0;
+			ApplyPayload();
+			SetFuelKg(0.1 * PlanFuelKg);
+			bFuelling = true;
+		}
+		if (bSystems && !bColdDarkStart && GetTankKg(2) > 1000.0)
+		{
+			// Ready to fly with fuel in the centre tank: its pumps on, as the checklist has them.
+			for (const int32 Sw : { int32(FAircraftSystems::CtrPumpL), int32(FAircraftSystems::CtrPumpR) })
+			{
+				Systems.Step(Sw, 1 - Systems.Get(Sw));
+			}
+		}
+		UE_LOG(LogAircraft, Display, TEXT("Load: %d passengers, %.0f kg cargo, %.0f kg fuel"), PlanPax, PlanCargoKg, PlanFuelKg);
+	}
+	// Boarding and fuelling, while stopped on the ground.
+	const bool bLoadStop = IsOnGround() && FDM->AircraftState.GroundSpeedKts < 1.0;
+	const bool bWasLoading = bLoading;
+	LoadClock += DeltaSeconds;
+	bLoading = false;
+	if (bLoadStop)
+	{
+		const double Pax0 = AboardPax, Cargo0 = AboardCargoKg;
+		AboardPax = FMath::FInterpConstantTo(AboardPax, double(PlanPax), double(DeltaSeconds), 20.0 / 60.0);
+		AboardCargoKg = FMath::FInterpConstantTo(AboardCargoKg, PlanCargoKg, double(DeltaSeconds), 1500.0 / 60.0);
+		if (AboardPax != Pax0 || AboardCargoKg != Cargo0)
+		{
+			ApplyPayload();
+			bLoading = true;
+		}
+		if (bFuelling)
+		{
+			const double Now = GetFuelKg();
+			const double Rate = FMath::Max(1000.0, T.CruiseBurnKgH / 6.0) / 60.0;   // 1 t a minute for an airliner
+			const double Next = FMath::FInterpConstantTo(Now, PlanFuelKg, double(DeltaSeconds), FMath::Min(Rate, FMath::Max(0.2, GetFuelCapacityKg() / 600.0)));
+			SetFuelKg(Next);
+			bFuelling = FMath::Abs(Next - PlanFuelKg) > 0.5;
+			bLoading = true;
+			FlowFuelKg = -1;   // the truck's fuel isn't burn
+		}
+	}
+	if (bWasLoading && !bLoading)
+	{
+		UE_LOG(LogAircraft, Display, TEXT("Load: aboard after %.0f s, %.0f passengers, %.0f kg cargo, %.0f kg fuel, gross %.0f kg"),
+			LoadClock, AboardPax, AboardCargoKg, GetFuelKg(), ReadProperty(TEXT("inertia/weight-lbs")) * 0.45359237);
+	}
+	// Fuel flow from the tanks' fall over 4 s of flight, and the gross weight twice a second.
+	FlowClock += DeltaSeconds;
+	if (FlowClock >= 4.0)
+	{
+		const double Now = GetFuelKg();
+		if (FlowFuelKg >= 0)
+		{
+			const double Flow = FMath::Max(0.0, (FlowFuelKg - Now) / FlowClock * 3600.0);
+			FuelFlowKgH = FuelFlowKgH <= 0 ? Flow : FMath::Lerp(FuelFlowKgH, Flow, 0.5);
+		}
+		FlowFuelKg = Now;
+		FlowClock = 0;
+	}
+	GrossClock += DeltaSeconds;
+	if (GrossClock >= 0.5 || GrossKg <= 0)
+	{
+		GrossClock = 0;
+		GrossKg = ReadProperty(TEXT("inertia/weight-lbs")) * 0.45359237;
+	}
+	// With three tanks the centre feeds first while it has fuel (and, on the 777, while a centre pump
+	// runs); JSBSim burns from the lowest priority number that has fuel.
+	if (FDM->Tanks.Num() >= 3)
+	{
+		bool bCentre = GetTankKg(2) > 20.0;
+		if (bSystems)
+		{
+			bCentre &= Systems.bAc && ((Systems.On(FAircraftSystems::CtrPumpL) && Systems.On(FAircraftSystems::CbCtrPumpL)) ||
+				(Systems.On(FAircraftSystems::CtrPumpR) && Systems.On(FAircraftSystems::CbCtrPumpR)));
+		}
+		const int32 Want = bCentre ? 1 : 0;
+		if (Want != CentrePriority)
+		{
+			CentrePriority = Want;
+			FString Out;
+			FDM->CommandConsole(TEXT("propulsion/tank[2]/priority"), FString::FromInt(bCentre ? 1 : 0), Out);
+			for (int32 K = 0; K < 2; ++K)
+			{
+				FDM->CommandConsole(FString::Printf(TEXT("propulsion/tank[%d]/priority"), K), FString::FromInt(bCentre ? 2 : 1), Out);
+			}
+		}
+	}
+}
+
 void AAircraftPawn::SetLightBrightness(double Brightness)
 {
 	LightBrightness = Brightness;
@@ -1026,7 +1299,8 @@ void AAircraftPawn::SetLightBrightness(double Brightness)
 	{
 		WindowMaterial->SetScalarParameterValue(TEXT("Brightness"), float(0.12 * Night));
 	}
-	Windows->SetVisibility(Night > 0.3);
+	// Not from a cabin seat: there the boxes beside the camera show edge on as tall dark slabs.
+	Windows->SetVisibility(Night > 0.3 && PaxView == 0);
 	// More bloom at night, so the lights glow and bleed a little into the dark around them.
 	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get(), PaxCamera.Get() })
 	{
@@ -1264,6 +1538,7 @@ void AAircraftPawn::SetView(int32 View)
 		PaxYaw = PaxPitch = 0;
 		PaxCamera->SetRelativeLocationAndRotation(At, Look);
 	}
+	SetLightBrightness(LightBrightness);   // the cabin window lights follow the view
 	// From an airliner's flight deck only the flight deck shows; the outside model would cover the
 	// windows. A light aircraft keeps it, since its skin faces out (so it vanishes from inside) and
 	// the cowling, propeller, wings and struts are what its pilot sees.
@@ -1355,15 +1630,31 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	{
 		return;   // paused: JSBSim isn't stepping either
 	}
-	if (bFlightTest)
+	// Above 4x a frame covers more than the autopilot and the control laws can hold over in one go
+	// (at 100x about 1.4 s, and the aircraft porpoised into the ground). So the sim then runs in
+	// slices of at most 0.1 s of flight, JSBSim and this aircraft's control updates in turn, and
+	// only the view, sound and lights update once a frame.
+	const bool bSlices = SimRate > 4.0;
+	FDM->bManualStep = bSlices;
+	const int32 Slices = bSlices ? FMath::Max(1, FMath::CeilToInt(DeltaSeconds / 0.1f)) : 1;
+	const float SliceDt = DeltaSeconds / Slices;
+	for (int32 Slice = 0; Slice < Slices; ++Slice)
 	{
-		UpdateFlightTest(DeltaSeconds);
+		if (bSlices)
+		{
+			FDM->Advance(SliceDt);
+		}
+		if (bFlightTest)
+		{
+			UpdateFlightTest(SliceDt);
+		}
+		UpdateWind(SliceDt);
+		UpdateFlight(SliceDt);
+		UpdateAutopilot(SliceDt);
+		UpdatePushback(SliceDt);
+		UpdateControls(SliceDt);
 	}
-	UpdateWind(DeltaSeconds);
-	UpdateFlight(DeltaSeconds);
-	UpdateAutopilot(DeltaSeconds);
-	UpdatePushback(DeltaSeconds);
-	UpdateControls(DeltaSeconds);
+	UpdateLoad(DeltaSeconds);
 	UpdateAnimation(DeltaSeconds);
 	UpdateLights(DeltaSeconds);
 	UpdateFlightLog(DeltaSeconds);
@@ -1794,6 +2085,13 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 			AP.SpeedKts = 230;
 			EngageAutopilot();
 			ApTurnTime = TestTime + 60.0;
+			// -FastAfterAp=100: the sim rate to switch to once the autopilot has it, to test fast time.
+			double Fast = 0;
+			if (FParse::Value(FCommandLine::Get(), TEXT("FastAfterAp="), Fast) && Fast > 0)
+			{
+				SimRate = FMath::Clamp(Fast, 0.25, 100.0);
+				ApplySimRate();
+			}
 			if (!Route.IsEmpty())
 			{
 				// With -Route= the test flies the route instead of the two turns.
@@ -2515,7 +2813,10 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 	// Speed on the thrust levers, all off at 6 m in the flare.
 	if (AP.bAutoThrottle)
 	{
-		const double SpeedErr = AP.SpeedKts - S.CalibratedAirSpeedKts;
+		// Never below the minimum manoeuvring speed for the weight and flaps (off the glideslope),
+		// so a heavy aircraft isn't held near the stall at a speed picked for a light one.
+		const double TargetKts = AP.bGlideslope || AP.bFlare ? AP.SpeedKts : FMath::Max(AP.SpeedKts, GetMinManoeuvreKts());
+		const double SpeedErr = TargetKts - S.CalibratedAirSpeedKts;
 		ThrottleHold = FMath::Clamp(ThrottleHold + 0.01 * SpeedErr * DeltaSeconds, 0.0, 1.0);
 		Throttle = AP.bFlare && P.Height < 6.0 ? 0.0 : FMath::Clamp(ThrottleHold + 0.05 * SpeedErr, 0.0, 1.0);
 	}

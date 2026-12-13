@@ -86,6 +86,9 @@ void AFlightSimHUD::DrawHUD()
 	{
 		DrawPfd(Plane, Att);
 		DrawEnginePanel(Plane, FVector2D(Canvas->ClipX - 330 * S, Canvas->ClipY - 370 * S));
+		const FVector2D Fo(Canvas->ClipX - 330 * S, Canvas->ClipY - 466 * S);
+		Frame(FBox2D(Fo, Fo + FVector2D(300, 88) * S), Panel);
+		DrawFuelBlock(Plane, Fo + FVector2D(16, 8) * S, 268 * S);
 	}
 	double WindFrom, WindKts;
 	Plane->GetWind(WindFrom, WindKts);
@@ -341,6 +344,7 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 	case ECockpitDisplay::Eicas:
 	{
 		DrawEnginePanel(Plane, FVector2D(150, 40) * S);
+		DrawFuelBlock(Plane, FVector2D(462, 200) * S, 128 * S);
 		// The warning or caution of the moment, as the engine display's alert list, then the
 		// systems' cautions (amber) and memos (white).
 		double Ay = 410 * S;
@@ -1738,6 +1742,59 @@ void AFlightSimHUD::DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D&
 	if (Plane->IsPushingBack())
 	{
 		Row(TEXT("PUSHBACK TUG"), TEXT("PUSHING"), Magenta);
+	}
+}
+
+void AFlightSimHUD::DrawFuelBlock(const AAircraftPawn* Plane, const FVector2D& O, double Width)
+{
+	UFont* Small = GEngine->GetSmallFont();
+	const FLinearColor Cyan(0.45f, 0.85f, 1.0f);
+	const bool bNarrow = Width < 200 * S;
+	double Y = O.Y;
+	auto Row = [&](const FString& Label, const FString& Value, const FLinearColor& Color)
+	{
+		if (bNarrow)
+		{
+			// The EICAS column: the label, then the value under it.
+			Text(Label, Cyan, O.X, Y, Small);
+			Text(Value, Color, O.X + Width, Y + 16 * S, Small, false, true);
+			Y += 38 * S;
+			return;
+		}
+		Text(Label, White, O.X, Y, Small);
+		Text(Value, Color, O.X + Width, Y, Small, false, true);
+		Y += 18 * S;
+	};
+	const double Fuel = Plane->GetFuelKg();
+	const bool bLow = FMath::Min(Plane->GetTankKg(0), Plane->GetTankKg(1)) < 1000.0 && Plane->GetType().MtowKg > 5000;
+	const bool bTonnes = Plane->GetType().MtowKg > 5000;
+	auto Kg = [&](double V) { return bTonnes ? FString::Printf(TEXT("%.1f"), V / 1000.0) : FString::Printf(TEXT("%.0f"), V); };
+	const TCHAR* Unit = bTonnes ? TEXT("T") : TEXT("KG");
+	Row(FString::Printf(TEXT("TOTAL FUEL %s"), Unit), Kg(Fuel), bLow ? Amber : Green);
+	const int32 Tanks = Plane->FDM->Tanks.Num();
+	if (Tanks >= 3)
+	{
+		Row(TEXT("L  C  R"), FString::Printf(TEXT("%s  %s  %s"), *Kg(Plane->GetTankKg(0)), *Kg(Plane->GetTankKg(2)), *Kg(Plane->GetTankKg(1))), White);
+	}
+	else if (Tanks == 2)
+	{
+		Row(TEXT("L  R"), FString::Printf(TEXT("%s  %s"), *Kg(Plane->GetTankKg(0)), *Kg(Plane->GetTankKg(1))), White);
+	}
+	Row(FString::Printf(TEXT("GROSS WT %s"), Unit), Kg(Plane->GetGrossWeightKg()),
+		Plane->GetType().MtowKg > 0 && Plane->GetGrossWeightKg() > Plane->GetType().MtowKg + 1 ? Amber : White);
+	const double Ff = Plane->GetFuelFlowKgH();
+	if (Plane->IsLoading())
+	{
+		Row(TEXT("LOADING"), FString::Printf(TEXT("%.0f PAX"), Plane->GetAboardPax()), Magenta);
+	}
+	else if (Ff > 1.0)
+	{
+		const double Hours = Fuel / Ff;
+		Row(FString::Printf(TEXT("FF %s/H"), Unit), FString::Printf(TEXT("%s  %d:%02d"), *Kg(Ff), int32(Hours), int32(FMath::Fmod(Hours, 1.0) * 60.0)), White);
+	}
+	else
+	{
+		Row(TEXT("PAX"), FString::Printf(TEXT("%.0f"), Plane->GetAboardPax()), White);
 	}
 }
 

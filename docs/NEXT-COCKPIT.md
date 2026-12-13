@@ -58,6 +58,16 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - **Circuit breakers:** P11, the overhead circuit breaker panel, sits aft of P5 over the pilots' heads. It has nine labelled groups of 70 breakers.
 - **Exterior lights:** the logo, wing, taxi and runway turnoff lights now light the airframe and ground, each on its own switch. Logo lights start on.
 
+## Done on 2026-12-12 (late)
+
+- The passenger view hides the night cabin window boxes, which showed edge-on as dark slabs from a
+  cabin window and threw off the exposure at dusk. SetView also reapplies the light brightness.
+- Fast time: Tab now goes to 10x and 100x. Above 4x the pawn steps JSBSim in 0.1 s slices with the
+  autopilot between them.
+- Fuel and load: passengers, cargo and fuel for every aircraft, a load sheet in the Aircraft panel,
+  boarding and fuelling on the ground, the 777's centre-first feed, fuel cautions, and a weight-based
+  minimum speed in the autothrottle. See "Fuel and load" in the README.
+
 ## Done on 2026-12-12 (night)
 
 - **Overhead order:** a 777 systems study guide's scan order gives the columns (navigation and flight controls, electrical, then the second column with the hydraulics). The aft row is now ADIRU and flight controls over the electrical panel on the left, hydraulics in the centre, and air conditioning on the right. Fuel jettison has its own panel left of the fuel pumps.

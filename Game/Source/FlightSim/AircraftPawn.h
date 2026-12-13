@@ -91,6 +91,34 @@ public:
 	// For the flight display.
 	double GetThrottle() const { return Throttle; }
 	double GetFlapLeverDeg() const { return FlapDetentsDeg[FlapDetent]; }
+
+	/** The load. The plan is what the crew asked for. On the ground and stopped, passengers board or
+	 *  leave at 20 a minute, cargo moves at 1.5 t a minute and the fuel truck pumps a tonne or so a minute
+	 *  until what is aboard matches it (faster at a raised sim rate). -Pax=, -CargoKg= and -FuelKg= set
+	 *  it at the start, when it is aboard at once. Negative keeps that part as it is. */
+	void SetLoadPlan(int32 Pax, double CargoKg, double FuelKg);
+	int32 GetPlanPax() const { return PlanPax; }
+	double GetPlanCargoKg() const { return PlanCargoKg; }
+	double GetPlanFuelKg() const { return PlanFuelKg; }
+	double GetAboardPax() const { return AboardPax; }
+	double GetAboardCargoKg() const { return AboardCargoKg; }
+	double GetFuelKg() const;
+	double GetFuelCapacityKg() const;
+	double GetTankKg(int32 Tank) const;
+	double GetGrossWeightKg() const { return GrossKg; }
+	double GetZeroFuelWeightKg() const { return GrossKg - GetFuelKg(); }
+	/** Fuel burned per hour, from how fast the tanks have emptied over the last few seconds. */
+	double GetFuelFlowKgH() const { return FuelFlowKgH; }
+	/** The slowest the autothrottle flies off the approach: the type's approach speed scaled for the
+	 *  weight and flaps (0 for light aircraft). */
+	double GetMinManoeuvreKts() const;
+	/** Boarding, unloading or fuelling is going on. */
+	bool IsLoading() const { return bLoading; }
+	/** Fuel for a trip of this many nautical miles at the type's cruise burn and speed, with 5% extra,
+	 *  45 minutes' reserve and 300 kg (or a tenth of an hour's burn) to taxi. */
+	double PlanTripFuelKg(double DistanceNm) const;
+	/** The route's length from here through its waypoints, nautical miles (0 without a route). */
+	double RouteRemainingNm() const;
 	/** The flap lever's detent, 0 (up) to 1 (the last one). */
 	double GetFlapLeverFraction() const { return FlapDetentsDeg.Num() > 1 ? double(FlapDetent) / (FlapDetentsDeg.Num() - 1) : 0.0; }
 	/** True in the cockpit (nose camera) view. */
@@ -293,7 +321,7 @@ public:
 	void SetTaxiRoute(const TArray<FVector2D>& LonLatPath, const FString& Text) { TaxiPath = LonLatPath; TaxiText = Text; }
 	const TArray<FVector2D>& GetTaxiPath() const { return TaxiPath; }
 	const FString& GetTaxiText() const { return TaxiText; }
-	/** Space pauses the aircraft; Tab steps the simulation rate through 1x, 2x and 4x (also -SimRate=). */
+	/** Space pauses the aircraft; Tab steps the simulation rate through 1x, 2x, 4x, 10x and 100x (also -SimRate=). */
 	bool IsPaused() const { return bPaused; }
 	bool IsOnGroundForHud() const { return IsOnGround(); }
 	double GetSimRate() const { return SimRate; }
@@ -362,6 +390,16 @@ private:
 	/** Flashes the strobes and beacons and dims the windows by day. */
 	void UpdateLights(float DeltaSeconds);
 	void UpdateSystems(float DeltaSeconds);
+	void UpdateLoad(float DeltaSeconds);
+	void ApplyPayload();
+	void SetFuelKg(double Kg);
+	int32 PlanPax = -1;
+	double PlanCargoKg = -1, PlanFuelKg = -1;
+	double AboardPax = 0, AboardCargoKg = 0;
+	bool bLoadApplied = false, bFuelling = false, bLoading = false;
+	double LoadClock = 0;
+	double FuelFlowKgH = 0, FlowFuelKg = -1, FlowClock = 0, GrossKg = 0, GrossClock = 0;
+	int32 CentrePriority = -1;
 	enum EExtLight : int32 { NavLeft, NavRight, NavTail, StrobeLeft, StrobeRight, StrobeTail, BeaconTop, BeaconBottom, NumExtLights };
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> ExtLightMaterials;
@@ -410,7 +448,7 @@ private:
 	/** Runs the aircraft (JSBSim and all of this pawn's updates) at SimRate, or stops it when paused. */
 	void ApplySimRate() { CustomTimeDilation = bPaused ? 0.0f : float(SimRate); }
 	void OnPauseToggle() { bPaused = !bPaused; ApplySimRate(); }
-	void OnSimRate() { SimRate = SimRate >= 4.0 ? 1.0 : SimRate * 2.0; ApplySimRate(); }
+	void OnSimRate() { SimRate = SimRate >= 100.0 ? 1.0 : SimRate >= 10.0 ? 100.0 : SimRate >= 4.0 ? 10.0 : SimRate * 2.0; ApplySimRate(); }
 	TArray<FVector2D> TaxiPath;
 	FString TaxiText;
 	void OnTaxiRoute();

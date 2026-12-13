@@ -56,6 +56,7 @@ public:
 		/** Ground power is plugged in: at the gate, before pushback. */
 		bool bExtAvailable = false;
 		double AltitudeFt = 0, IasKts = 0;
+		double FuelKg[3] = { 0, 0, 0 };   // left, right and centre tanks
 		bool bAirborne = false;
 	};
 	void Tick(double Dt, const FInputs& In);

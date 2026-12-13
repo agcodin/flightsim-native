@@ -37,6 +37,16 @@ struct FAircraftType
 	double WindowGapHalf = 0.8;      // how far either side of a gap no window goes
 	FCockpitSpec Cockpit;
 
+	/** The load: seats, the weight a passenger counts for (with bags), the most cargo, the weight limits
+	 *  (kg), and a cruise fuel burn and true airspeed for planning fuel. The stations are JSBSim point
+	 *  masses: X its index, Y its share of the passengers (or the cargo). */
+	int32 Seats = 0;
+	double PaxKg = 100.0, MaxCargoKg = 0, MtowKg = 0, MzfwKg = 0, MlwKg = 0;
+	double CruiseBurnKgH = 0, CruiseTasKts = 0;
+	int32 DefaultPax = 0;
+	double DefaultCargoKg = 0;
+	TArray<FVector2D> PaxStations, CargoStations;
+
 	/** Passenger doors on the left that jet bridges dock to, metres aft of the nose (L1, then L2 on widebodies). */
 	TArray<double> BridgeDoorsX;
 

@@ -323,6 +323,20 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 			Caution(FString::Printf(TEXT("ENG %s START: NO BLEED AIR"), Side[E]));
 		}
 	}
+	// Fuel: under a tonne in either main tank, the main tanks more than 1.5 t apart, or fuel left in
+	// the centre tank with both its pumps off.
+	if (FMath::Min(In.FuelKg[0], In.FuelKg[1]) < 1000.0)
+	{
+		Caution(TEXT("FUEL LOW"));
+	}
+	if (FMath::Abs(In.FuelKg[0] - In.FuelKg[1]) > 1500.0)
+	{
+		Caution(TEXT("FUEL IMBALANCE"));
+	}
+	if (In.FuelKg[2] > 1000.0 && !On(CtrPumpL) && !On(CtrPumpR) && In.bAirborne)
+	{
+		Caution(TEXT("FUEL IN CENTER"));
+	}
 	if (CabinAltFt > 10000.0)
 	{
 		Caution(TEXT("CABIN ALTITUDE"));

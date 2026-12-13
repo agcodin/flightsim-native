@@ -65,6 +65,23 @@
             <y>   0 </y>
             <z> -40 </z>
         </location>
+        <!-- Passengers and cargo, set at run time from the load plan (AAircraftPawn::ApplyLoad). -->
+        <pointmass name="Passengers">
+            <weight unit="LBS"> 0 </weight>
+            <location unit="IN">
+                <x> 639 </x>
+                <y> 0 </y>
+                <z> 0 </z>
+            </location>
+        </pointmass>
+        <pointmass name="Cargo">
+            <weight unit="LBS"> 0 </weight>
+            <location unit="IN">
+                <x> 639 </x>
+                <y> 0 </y>
+                <z> 0 </z>
+            </location>
+        </pointmass>
     </mass_balance>
 
     <ground_reactions>

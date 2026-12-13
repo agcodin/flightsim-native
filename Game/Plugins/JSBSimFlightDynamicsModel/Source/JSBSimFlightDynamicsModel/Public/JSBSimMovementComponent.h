@@ -230,6 +230,12 @@ public:
 
 	// ActorComponent overridables
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+	/** With bManualStep the component no longer steps itself each tick: its owner calls Advance, so it can
+	 *  interleave the sim with its own control updates in short slices (fast time). */
+	bool bManualStep = false;
+	/** Steps the sim by DeltaTime (in steps of at most 1/120 s) and moves the owner to the result. */
+	void Advance(float DeltaTime);
 	void BeginDestroy() override;
 
 	/**Gets Catalog of all properties in Property Manger

@@ -36,6 +36,9 @@ private:
 	void DrawAltitudeTape(double Feet, double FeetPerMin, const FBox2D& Box);
 	void DrawHeadingTape(double Deg, const FBox2D& Box);
 	void DrawEnginePanel(const AAircraftPawn* Plane, const FVector2D& Origin);
+	/** Fuel (total and each tank), the gross weight, the fuel flow and the time it lasts, and the
+	 *  boarding or fuelling going on: a column of rows from Origin, Width wide. */
+	void DrawFuelBlock(const AAircraftPawn* Plane, const FVector2D& Origin, double Width);
 	/** Autopilot modes and targets above the attitude window, green when active and white when armed. */
 	void DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att);
 	/** Localizer and glideslope scales on the attitude window's bottom and right edges. */

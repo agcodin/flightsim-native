@@ -326,6 +326,14 @@ double UJSBSimMovementComponent::GetAGLevel(const FVector& StartECEFLocation, FV
 void UJSBSimMovementComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
   Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+  if (!bManualStep)
+  {
+    Advance(DeltaTime);
+  }
+}
+
+void UJSBSimMovementComponent::Advance(float DeltaTime)
+{
 
   double Start = FPlatformTime::Seconds();
 
@@ -342,8 +350,10 @@ void UJSBSimMovementComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
       // Step the sim by exactly this frame's time, in equal steps of at most 1/120 s (JSBSim's
       // recommended rate). Whole 1/120 s steps with the rest carried over gave frames 2 or 3 steps
       // in turn, so the aircraft moved by uneven amounts each frame and the view jittered.
-      // A hitch longer than a quarter second is clamped rather than simulated in one go.
-      const double FrameDt = FMath::Min(double(DeltaTime), 0.25);
+      // A hitch longer than a quarter second (of real time, so scaled by the owner's time dilation
+      // when the sim runs fast) is clamped rather than simulated in one go.
+      const double Dilation = GetOwner() ? FMath::Max(1.0, double(GetOwner()->CustomTimeDilation)) : 1.0;
+      const double FrameDt = FMath::Min(double(DeltaTime), 0.25 * Dilation);
       simloops = FrameDt > 0.0 ? FMath::Max(1, FMath::CeilToInt(FrameDt * 120.0 - 1e-6)) : 0;
       if (simloops > 0)
       {

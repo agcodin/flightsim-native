@@ -2,6 +2,7 @@
 #include "FlightPlan.h"
 
 #include "AircraftPawn.h"
+#include "AircraftTypes.h"
 #include "FlightSimHUD.h"
 #include "GeoData.h"
 #include "FlightJoystick.h"
@@ -402,6 +403,51 @@ TSharedRef<SWidget> SFlightPanels::MakeAircraft()
 	Add(B, Row({
 		Btn(LOCTEXT("Centre", "Centre the controls (5)"), Do(&AAircraftPawn::CentreControls), 190.0f),
 		Btn(LOCTEXT("Camera", "Camera (V)"), Do(&AAircraftPawn::ToggleCamera), 110.0f) }));
+	// The load sheet: passengers, cargo and fuel. Load asks for it, and on the ground with the
+	// aircraft stopped the passengers board and the fuel truck pumps until it is aboard.
+	Add(B, Label(LOCTEXT("LoadTitle", "LOAD"), 10, Accent), 2.0f);
+	Add(B, Label(State([](const AAircraftPawn& P)
+	{
+		const FAircraftType& T = P.GetType();
+		const bool bT = T.MtowKg > 5000;
+		auto W = [bT](double Kg) { return bT ? FString::Printf(TEXT("%.1f t"), Kg / 1000.0) : FString::Printf(TEXT("%.0f kg"), Kg); };
+		return FString::Printf(TEXT("Aboard %.0f of %d passengers, %s cargo, %s fuel (of %s). Gross %s, max takeoff %s."),
+			P.GetAboardPax(), T.Seats, *W(P.GetAboardCargoKg()), *W(P.GetFuelKg()), *W(P.GetFuelCapacityKg()), *W(P.GetGrossWeightKg()), *W(T.MtowKg));
+	}), 10, Dim));
+	Add(B, Row({
+		Field(LOCTEXT("PaxF", "Passengers"), PaxEdit, LOCTEXT("PaxH", "e.g. 300"), 85.0f),
+		Field(LOCTEXT("CargoF", "Cargo kg"), CargoEdit, LOCTEXT("CargoH", "e.g. 9000"), 85.0f),
+		Field(LOCTEXT("FuelF", "Fuel kg"), FuelEdit, LOCTEXT("FuelH", "e.g. 60000"), 85.0f) }));
+	Add(B, Row({
+		Btn(LOCTEXT("LoadGo", "Load"), [this]
+		{
+			if (AAircraftPawn* P = Plane())
+			{
+				auto Num = [](const FString& V) { return V.TrimStartAndEnd().IsEmpty() ? -1.0 : FCString::Atod(*V); };
+				P->SetLoadPlan(int32(Num(PaxEdit)), Num(CargoEdit), Num(FuelEdit));
+			}
+		}, 70.0f),
+		Btn(LOCTEXT("FuelRoute", "Fuel for the route"), [this]
+		{
+			if (AAircraftPawn* P = Plane())
+			{
+				const double Nm = P->RouteRemainingNm();
+				const double Kg = P->PlanTripFuelKg(Nm > 1 ? Nm : 500.0);
+				FuelEdit = FString::Printf(TEXT("%.0f"), Kg);
+				P->SetLoadPlan(-1, -1, Kg);
+			}
+		}, 150.0f),
+		Btn(LOCTEXT("Full", "Full cabin"), [this] { if (AAircraftPawn* P = Plane()) { P->SetLoadPlan(P->GetType().Seats, P->GetType().MaxCargoKg, -1); } }, 100.0f) }));
+	Add(B, Label(State([](const AAircraftPawn& P)
+	{
+		if (P.IsLoading())
+		{
+			return FString::Printf(TEXT("Loading toward %d passengers, %.0f kg cargo, %.0f kg fuel."), P.GetPlanPax(), P.GetPlanCargoKg(), P.GetPlanFuelKg());
+		}
+		const double Nm = P.RouteRemainingNm();
+		return Nm > 1 ? FString::Printf(TEXT("The route is %.0f nm, and the fuel for it with reserves is %.0f kg."), Nm, P.PlanTripFuelKg(Nm))
+			: FString(TEXT("Without a route, Fuel for the route plans 500 nm. Loading happens on the ground while stopped."));
+	}), 10, Dim));
 	Add(B, Label(LOCTEXT("ControlsHelp", "The controls stay where the keys leave them, like a yoke you let go of. The magenta dot over the N1 gauges shows where they are."), 10, Dim));
 	return Panel(LOCTEXT("AircraftTitle", "Aircraft"), B);
 }

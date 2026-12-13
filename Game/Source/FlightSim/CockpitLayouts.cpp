@@ -145,15 +145,22 @@ void BoeingYoke(const FCockpitKit& K, bool bLeft, const FVector& Base, const FVe
 	// The column: a rubber boot at the floor, then a round post tapering up to the hub, capped by
 	// the flat-faced housing that carries the checklist clip.
 	FDeck* Col = K.Pivot(bLeft ? UCockpitComponent::YokeL : UCockpitComponent::YokeR, Base);
+	Col->Mat = ECockpitMat::Rubber;
 	Col->Tube(Base, Base + FVector(0, 0, 0.12), 0.085, 0.05, Glare * 1.4f, 12);
+	Col->Mat = ECockpitMat::Paint;
 	Col->Tube(Base + FVector(0, 0, 0.1), Hub - FVector(0, 0, 0.05), 0.045, 0.034, Glare * 1.8f, 12);
-	Col->Box(Hub + FVector(-0.045, -0.034, -0.06), Hub + FVector(0.0, 0.034, 0.085), Glare * 1.6f);
-	Col->Box(Hub + FVector(-0.047, -0.026, 0.045), Hub + FVector(-0.044, 0.026, 0.075), Glare * 3.5f);   // the logo plate
+	// The column's head, a rounded housing, with the logo plate on its face.
+	Col->Rod(Hub + FVector(-0.022, 0, -0.07), Hub + FVector(-0.022, 0, 0.07), 0.034, Glare * 1.6f, 16);
+	Col->Tube(Hub + FVector(-0.022, 0, 0.07), Hub + FVector(-0.022, 0, 0.088), 0.034, 0.02, Glare * 1.6f, 16);
+	Col->Disc(Hub + FVector(-0.022, 0, 0.088), FVector(0, 0, 1), 0.02, Glare * 1.6f, 16);
+	Col->Box(Hub + FVector(-0.058, -0.022, 0.04), Hub + FVector(-0.054, 0.022, 0.068), Glare * 3.5f);   // the logo plate
 	// The wheel: a straight bar under the hub turning up at each end into a grip, the ram's horn
 	// shape of the 777 and 737 yokes. Its own pivot so it turns with the ailerons.
 	FDeck* W = K.Pivot(bLeft ? UCockpitComponent::WheelL : UCockpitComponent::WheelR, Hub);
 	const double Wd = TopW / 2, B = BottomW / 2, H = Height * 0.75, R = 0.016;
-	W->Box(Hub + FVector(-0.02, -0.05, -0.05), Hub + FVector(0.025, 0.05, 0.03), Glare * 1.6f);
+	// The wheel's hub, a rounded boss facing the pilot.
+	W->Rod(Hub + FVector(-0.06, 0, -0.012), Hub + FVector(0.01, 0, -0.012), 0.05, Glare * 1.6f, 20);
+	W->Disc(Hub + FVector(-0.061, 0, -0.012), FVector(-1, 0, 0), 0.036, Glare * 2.4f, 20);
 	for (const double S : { -1.0, 1.0 })
 	{
 		const FVector Pts[] = {
@@ -162,10 +169,15 @@ void BoeingYoke(const FCockpitKit& K, bool bLeft, const FVector& Base, const FVe
 			Hub + FVector(-0.015, S * (Wd - 0.015), -0.025),
 			Hub + FVector(-0.018, S * Wd, H * 0.45),
 			Hub + FVector(-0.02, S * (Wd - 0.01), H) };
+		W->Mat = ECockpitMat::Paint;
 		W->Path(Pts, R, Glare * 2.2f);
-		// The grip's thicker sleeve, with the trim switches and disconnect button on the outer horn.
-		W->Tube(Pts[2] + FVector(0, S * 0.006, 0.01), Pts[4], R * 1.35, R * 1.25, Glare * 2.8f);
-		W->Box(Pts[4] + FVector(-0.012, -0.012, -0.012), Pts[4] + FVector(0.012, 0.012, 0.012), Glare * 2.8f);
+		// The grip's thicker leather sleeve, a rounded cap with the trim switches and disconnect
+		// button on the outer horn.
+		W->Mat = ECockpitMat::Leather;
+		W->Tube(Pts[2] + FVector(0, S * 0.006, 0.01), Pts[4], R * 1.35, R * 1.25, Glare * 2.8f, 14);
+		W->Mat = ECockpitMat::Rubber;
+		W->Rod(Pts[4] - FVector(0, 0, 0.004), Pts[4] + FVector(-0.002, 0, 0.012), R * 1.3, Glare * 2.4f);
+		W->Disc(Pts[4] + FVector(-0.002 - R * 1.1, -S * 0.004, 0.004), FVector(-1, 0, 0), 0.0045, FLinearColor(0.35f, 0.03f, 0.02f), 8);   // A/P disconnect
 	}
 	W->Box(Hub + FVector(-0.03, -0.055, 0.0), Hub + FVector(-0.02, 0.055, 0.045), Bezel);   // the checklist clip
 }
@@ -177,8 +189,16 @@ void Pedals(const FCockpitKit& K, bool bLeft, const FVector& Centre, double Spre
 		const EPart P = bLeft ? (S < 0 ? UCockpitComponent::PedalLL : UCockpitComponent::PedalLR) : (S < 0 ? UCockpitComponent::PedalRL : UCockpitComponent::PedalRR);
 		const FVector At = Centre + FVector(0, S * Spread, 0);
 		FDeck* D = K.Pivot(P, At);
+		D->Mat = ECockpitMat::Rubber;
 		D->Box(At + FVector(-0.015, -W / 2, -H / 2), At + FVector(0.015, W / 2, H / 2), Bezel);
-		D->Box(At + FVector(0.015, -0.015, -H / 2), At + FVector(0.12, 0.015, -H / 2 + 0.03), Glare);
+		// Raised rubber treads across the face.
+		for (int32 T = 0; T < 5; ++T)
+		{
+			const double Z = -H / 2 + H * (T + 0.75) / 5.5;
+			D->Box(At + FVector(-0.019, -W / 2 + 0.012, Z - 0.006), At + FVector(-0.015, W / 2 - 0.012, Z + 0.006), Bezel * 1.6f);
+		}
+		D->Mat = ECockpitMat::Metal;
+		D->Box(At + FVector(0.015, -0.015, -H / 2), At + FVector(0.12, 0.015, -H / 2 + 0.03), Glare * 3.0f);
 	}
 }
 
@@ -208,6 +228,8 @@ void Seat777(const FCockpitKit& K, const FEye& E, double Y, double PanX, double 
 {
 	const FLinearColor Leather(0.05f, 0.052f, 0.06f), Sheep(0.16f, 0.15f, 0.13f), Metal(0.08f, 0.08f, 0.085f);
 	const double W = 0.25;
+	FDeck& B = K.Body;
+	const FMatScope Restore(B, ECockpitMat::Metal);   // the tracks, base and post first
 	for (const double S : { -1.0, 1.0 })
 	{
 		K.Body.Box(E(PanX + 0.35, Y + S * 0.16 - 0.015, Floor), E(PanX - 0.35, Y + S * 0.16 + 0.015, Floor + 0.03), Metal);   // tracks
@@ -215,8 +237,11 @@ void Seat777(const FCockpitKit& K, const FEye& E, double Y, double PanX, double 
 	K.Body.Box(E(PanX + 0.18, Y - 0.15, Floor + 0.03), E(PanX - 0.18, Y + 0.15, PanZ - 0.16), Metal);
 	K.Body.Tube(E(PanX, Y, Floor + 0.1), E(PanX, Y, PanZ - 0.1), 0.06, 0.05, Metal);
 	// The pan, and its front bolster under the knees.
+	B.Mat = ECockpitMat::Leather;
 	K.Body.Box(E(PanX + 0.2, Y - W, PanZ - 0.13), E(PanX - 0.24, Y + W, PanZ - 0.02), Leather);
+	B.Mat = ECockpitMat::Fabric;
 	K.Body.Box(E(PanX + 0.18, Y - W * 0.82, PanZ - 0.02), E(PanX - 0.22, Y + W * 0.82, PanZ), Sheep);
+	B.Mat = ECockpitMat::Leather;
 	K.Body.Box(E(PanX + 0.26, Y - W, PanZ - 0.12), E(PanX + 0.2, Y + W, PanZ + 0.015), Leather);
 	// The back: one slab raked about 15 degrees aft, with raised side bolsters and the sheepskin
 	// centre standing a little proud of it.
@@ -237,7 +262,9 @@ void Seat777(const FCockpitKit& K, const FEye& E, double Y, double PanX, double 
 	};
 	const double Xb = PanX - 0.25;
 	Slab(Xb, Y - W, Y + W, BackZ0, BackZ1, 0.1, Leather);
+	B.Mat = ECockpitMat::Fabric;
 	Slab(Xb + 0.015, Y - W * 0.7, Y + W * 0.7, BackZ0 + 0.03, BackZ1 - 0.03, 0.02, Sheep);
+	B.Mat = ECockpitMat::Leather;
 	for (const double S : { -1.0, 1.0 })
 	{
 		Slab(Xb + 0.05, FMath::Min(Y + S * W, Y + S * (W - 0.05)), FMath::Max(Y + S * W, Y + S * (W - 0.05)), BackZ0, BackZ1 - 0.12, 0.06, Leather * 1.2f);
@@ -245,7 +272,9 @@ void Seat777(const FCockpitKit& K, const FEye& E, double Y, double PanX, double 
 	// The headrest, a hand's width above the back.
 	const double Hz0 = BackZ1 + 0.04, Hx = PanX - 0.25 - (Hz0 - BackZ0) * Rake;
 	K.Body.Box(E(Hx, Y - 0.14, Hz0), E(Hx - 0.1, Y + 0.14, Hz0 + 0.17), Leather * 1.1f);
+	B.Mat = ECockpitMat::Fabric;
 	K.Body.Box(E(Hx + 0.01, Y - 0.1, Hz0 + 0.02), E(Hx - 0.02, Y + 0.1, Hz0 + 0.15), Sheep);
+	B.Mat = ECockpitMat::Metal;
 	for (const double S : { -0.07, 0.07 })
 	{
 		K.Body.Tube(E(Hx - 0.05, Y + S, BackZ1 - 0.02), E(Hx - 0.05, Y + S, Hz0 + 0.02), 0.007, 0.007, Metal, 8);
@@ -254,7 +283,9 @@ void Seat777(const FCockpitKit& K, const FEye& E, double Y, double PanX, double 
 	for (const double S : { -1.0, 1.0 })
 	{
 		const double Ya = Y + S * (W + 0.035), Az = PanZ + 0.2;
+		B.Mat = ECockpitMat::Leather;
 		K.Body.Box(E(PanX + 0.12, Ya - 0.035, Az), E(PanX - 0.26, Ya + 0.035, Az + 0.05), Leather * 1.3f);
+		B.Mat = ECockpitMat::Metal;
 		K.Body.Tube(E(PanX - 0.24, Ya, Az), E(PanX - 0.3, Ya, BackZ0 + 0.1), 0.012, 0.012, Metal, 8);
 	}
 }
@@ -593,6 +624,16 @@ void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double
 {
 	F.Block(K.Body, U0, V0, U1, V1, 0.006, Col);
 	const FFace Top { F.P(0, 0, 0.006), F.Right, F.Up, F.Normal };
+	{
+		// A quarter-turn fastener in each corner, a slotted steel head as on every real panel.
+		const FMatScope M(K.Body, ECockpitMat::Metal);
+		const double In = 0.0065;
+		for (const FVector2D& C : { FVector2D(U0 + In, V0 + In), FVector2D(U1 - In, V0 + In), FVector2D(U0 + In, V1 - In), FVector2D(U1 - In, V1 - In) })
+		{
+			K.Body.Disc(Top.P(C.X, C.Y, 0.0006), Top.Normal, 0.0032, FLinearColor(0.12f, 0.115f, 0.11f), 10);
+			Top.Rect(K.Body, C.X - 0.0026, C.Y - 0.0004, C.X + 0.0026, C.Y + 0.0004, 0.0008, FLinearColor(0.01f, 0.01f, 0.01f));
+		}
+	}
 	const double TitleH = FMath::Clamp((V1 - V0) * 0.1, 0.005, 0.009);
 	K.Label(Top, (U0 + U1) / 2, V1 - TitleH, Name, TitleH * 0.85, 0.0005);
 	const TArray<TArray<FItem>> Lines = ParseRows(Rows);
@@ -731,9 +772,18 @@ void Clock(const FCockpitKit& K, const FFace& F, double U, double V, double R)
 /** A thrust or flap lever standing on the control stand, its grip KnobSize, as part P. */
 void Lever777(const FCockpitKit& K, EPart P, const FVector& Pivot, double Height, const FVector& KnobSize, const FLinearColor& KnobCol)
 {
+	// A satin metal arm rising from the slot and curving back towards the pilots at the top, as
+	// the real levers do, with a round grip across it (KnobSize: depth, width, height).
 	FDeck* D = K.Pivot(P, Pivot);
-	D->Box(Pivot + FVector(-0.01, -0.008, 0), Pivot + FVector(0.01, 0.008, Height), Hood777 * 2.0f);
-	D->Box(Pivot + FVector(-KnobSize.X / 2, -KnobSize.Y / 2, Height - KnobSize.Z / 2), Pivot + FVector(KnobSize.X / 2, KnobSize.Y / 2, Height + KnobSize.Z / 2), KnobCol);
+	D->Mat = ECockpitMat::Metal;
+	const FVector Top = Pivot + FVector(0.03, 0, Height);
+	const FVector Arm[] = { Pivot, Pivot + FVector(0.0, 0, Height * 0.45), Pivot + FVector(0.012, 0, Height * 0.8), Top };
+	D->Path(Arm, 0.0065, FLinearColor(0.16f, 0.16f, 0.17f));
+	D->Mat = ECockpitMat::Rubber;
+	const double R = FMath::Min(KnobSize.X, KnobSize.Z) / 2;
+	D->Rod(Top + FVector(0, -KnobSize.Y / 2, 0), Top + FVector(0, KnobSize.Y / 2, 0), R, KnobCol, 16);
+	// A collar where the arm meets the grip.
+	D->Rod(Top - FVector(0, 0, R * 1.6), Top - FVector(0, 0, R * 0.5), 0.0095, FLinearColor(0.1f, 0.1f, 0.11f), 12);
 }
 }
 
@@ -919,8 +969,11 @@ void BuildB777Deck(const FCockpitKit& K)
 	{
 		const FVector At = Face.P(GearU, GearV, 0.0);
 		FDeck* G = K.Pivot(UCockpitComponent::Gear, At);
-		G->Box(At + FVector(0, -0.007, -0.007), At + FVector(0.09, 0.007, 0.007), Knob * 0.5f);
-		G->Box(At + FVector(0.07, -0.025, -0.025), At + FVector(0.1, 0.025, 0.025), FLinearColor(0.6f, 0.6f, 0.58f));   // the wheel-shaped knob
+		G->Mat = ECockpitMat::Metal;
+		G->Rod(At, At + FVector(0.08, 0, 0), 0.0065, Knob * 0.5f, 12);
+		G->Mat = ECockpitMat::Rubber;
+		G->Rod(At + FVector(0.072, 0, 0), At + FVector(0.1, 0, 0), 0.026, FLinearColor(0.6f, 0.6f, 0.58f), 20);   // the wheel-shaped knob
+		G->Rod(At + FVector(0.1, 0, 0), At + FVector(0.103, 0, 0), 0.018, FLinearColor(0.5f, 0.5f, 0.48f), 20);
 		K.Control(TEXT("CENTER PANEL"), TEXT("LANDING GEAR"), ECockpitControl::Lever, At + FVector(0.085, 0, 0), 0.04, TEXT("raises or lowers the landing gear, UP or DN"));
 	}
 	K.Dial(Face, 0.145, -0.1, 0.016);
@@ -939,8 +992,50 @@ void BuildB777Deck(const FCockpitKit& K)
 		return FMath::Min(0.95, W * FMath::Sqrt(FMath::Max(0.0, 1.0 - FMath::Square((Zm - Mid) / H))) - 0.03);
 	};
 	const double Wa = HoodHalfW(GX, GTop), Wf = HoodHalfW(GFwdX, GFwdZ);
-	K.Body.Quad(E(GX, C - Wa, GTop), E(GFwdX, C - Wf, GFwdZ), E(GFwdX, C + Wf, GFwdZ), E(GX, C + Wa, GTop), FVector(0, 0, 1), Foam);
-	K.Body.Quad(E(GX, C - Wa, GBot), E(GX, C + Wa, GBot), E(GX, C + Wa, GTop), E(GX, C - Wa, GTop), FVector(1, 0, 0), Hood777);
+	{
+		// The hood in profile: the painted face up to a padded nose that rolls over in a quarter
+		// round into the anti-glare top, which runs down to the windshield. Extruded across the
+		// deck in strips, its width following the fuselage from the face to the windshield.
+		const double Rn = 0.02;
+		TArray<FVector2D> Prof;   // (x forward, z up) from the eye
+		TArray<FVector2D> Nrm;    // the profile's outward normal at each point
+		Prof.Add({ GX, GBot });
+		Nrm.Add({ -1, 0 });
+		Prof.Add({ GX, GTop - Rn });
+		Nrm.Add({ -1, 0 });
+		for (int32 A = 1; A <= 8; ++A)
+		{
+			const double Th = UE_HALF_PI * A / 8.0;
+			Prof.Add({ GX + Rn - Rn * FMath::Cos(Th), GTop - Rn + Rn * FMath::Sin(Th) });
+			Nrm.Add({ -FMath::Cos(Th), FMath::Sin(Th) });
+		}
+		const FVector2D TopDir = (FVector2D(GFwdX, GFwdZ) - Prof.Last()).GetSafeNormal();
+		const FVector2D TopN(-TopDir.Y, TopDir.X);
+		Nrm.Last() = TopN;
+		for (int32 T = 1; T <= 4; ++T)
+		{
+			Prof.Add(FMath::Lerp(FVector2D(GX + Rn, GTop), FVector2D(GFwdX, GFwdZ), T / 4.0));
+			Nrm.Add(TopN);
+		}
+		auto HalfW = [&](double X) { return FMath::Lerp(Wa, Wf, FMath::Clamp((X - GX) / (GFwdX - GX), 0.0, 1.0)); };
+		for (int32 I = 0; I + 1 < Prof.Num(); ++I)
+		{
+			const FVector2D P0 = Prof[I], P1 = Prof[I + 1];
+			const double W0 = HalfW(P0.X), W1 = HalfW(P1.X);
+			// In the eye frame x runs forward, which is the model's -x.
+			const FVector N0(-Nrm[I].X, 0, Nrm[I].Y), N1(-Nrm[I + 1].X, 0, Nrm[I + 1].Y);
+			const bool bFace = I == 0;
+			const FMatScope M(K.Body, bFace ? ECockpitMat::Paint : ECockpitMat::Foam);
+			const FLinearColor Col = bFace ? Hood777 : Foam;
+			const FVector A0 = E(P0.X, C - W0, P0.Y), A1 = E(P0.X, C + W0, P0.Y), B0 = E(P1.X, C - W1, P1.Y), B1 = E(P1.X, C + W1, P1.Y);
+			K.Body.Tri(A0, A1, B1, N0, N0, N1, Col);
+			K.Body.Tri(A0, B1, B0, N0, N1, N1, Col);
+		}
+		// A stitched seam along the nose, a hair lighter than the foam.
+		const FVector2D Sm = Prof[6];
+		K.Body.Quad(E(Sm.X - 0.0008, C - Wa, Sm.Y), E(Sm.X - 0.0008, C + Wa, Sm.Y), E(Sm.X - 0.0012, C + Wa, Sm.Y + 0.002), E(Sm.X - 0.0012, C - Wa, Sm.Y + 0.002),
+			FVector(1, 0, 1).GetSafeNormal(), Foam * 2.5f);
+	}
 	K.Body.Quad(E(GX, C - Wa, GBot), E(PanelTopX, C - Wa, GBot), E(PanelTopX, C + Wa, GBot), E(GX, C + Wa, GBot), FVector(0, 0, -1), Tan777 * 0.8f);
 	const FFace Gc { E(GX - 0.001, C, (GTop + GBot) / 2), FVector(0, 1, 0), FVector(0, 0, 1), FVector(1, 0, 0) };
 	// The flood light along the hood's lower lip, orange at night.
@@ -1011,7 +1106,13 @@ void BuildB777Deck(const FCockpitKit& K)
 		K.Control(S < 0 ? TEXT("GLARESHIELD L") : TEXT("GLARESHIELD R"), TEXT("MASTER CAUTION"), ECockpitControl::Button, Gc.P(U, -0.015, 0.005), 0.018, TEXT("lit amber for a caution; push to silence and reset"));
 	}
 	// The standby compass on the windshield's centre post.
-	K.Body.Box(E(0.76, C - 0.04, 0.2), E(0.7, C + 0.04, 0.27), Hood777 * 1.5f);
+	{
+		// Its case hangs from the windshield header on a short stalk.
+		const FMatScope M(K.Body, ECockpitMat::Rubber);
+		K.Body.Box(E(0.76, C - 0.04, 0.2), E(0.7, C + 0.04, 0.27), Hood777 * 1.5f);
+		K.Body.Mat = ECockpitMat::Metal;
+		K.Body.Rod(E(0.73, C, 0.27), E(0.78, C, 0.36), 0.008, Steel777 * 0.6f, 10);
+	}
 	K.Light(FFace { E(0.699, C, 0.235), FVector(0, 1, 0), FVector(0, 0, 1), FVector(1, 0, 0) }, 0, 0, 0.05, 0.03, 0.0, Cream * 0.3f);
 
 	// Overhead: one long panel curving up into the ceiling, three columns of system panels. The rows
@@ -1232,13 +1333,42 @@ void BuildB777Deck(const FCockpitKit& K)
 	{
 		const EPart P = S < 0 ? UCockpitComponent::Throttle1 : UCockpitComponent::Throttle2;
 		const FVector At = E(LeverX, C + S * 0.042, StandZ);
-		Lever777(K, P, At, 0.21, FVector(0.035, 0.07, 0.035), Cream);
-		K.Body.Box(At + FVector(-0.065, -0.004, 0), At + FVector(-0.05, 0.004, 0.12), Hood777 * 3.0f);   // reverse lever
+		Lever777(K, P, At, 0.21, FVector(0.034, 0.075, 0.034), FLinearColor(0.025f, 0.025f, 0.027f));
+		{
+			// The reverse thrust lever riding on the front of the thrust lever, its own grip on top.
+			const FMatScope M(K.Body, ECockpitMat::Metal);
+			const FVector Rv[] = { At + FVector(-0.045, 0, 0.0), At + FVector(-0.055, 0, 0.08), At + FVector(-0.045, 0, 0.12) };
+			K.Body.Path(Rv, 0.004, FLinearColor(0.16f, 0.16f, 0.17f));
+			K.Body.Mat = ECockpitMat::Rubber;
+			K.Body.Rod(Rv[2] + FVector(0, -0.018, 0), Rv[2] + FVector(0, 0.018, 0), 0.007, FLinearColor(0.03f, 0.03f, 0.032f), 10);
+		}
 		K.Body.Quad(E(LeverX + 0.11, C + S * 0.042 - 0.005, StandZ + 0.001), E(LeverX - 0.11, C + S * 0.042 - 0.005, StandZ + 0.001),
 			E(LeverX - 0.11, C + S * 0.042 + 0.005, StandZ + 0.001), E(LeverX + 0.11, C + S * 0.042 + 0.005, StandZ + 0.001), FVector(0, 0, 1), Bezel);
 		// Stabilizer cutout (red, guarded) on the left, fuel control (RUN / CUTOFF) on the right.
-		K.Body.Box(E(0.32, C - 0.06 + S * 0.018 - 0.01, StandZ), E(0.29, C - 0.06 + S * 0.018 + 0.01, StandZ + 0.03), Red * 0.4f);
-		K.Body.Box(E(0.32, C + 0.06 + S * 0.03 - 0.006, StandZ), E(0.29, C + 0.06 + S * 0.03 + 0.006, StandZ + 0.02), Bezel * 3.0f);   // the handle on top moves
+		{
+			// The stab cutout switch: a black base and toggle under a hinged red guard, open at the front.
+			const double Yc = C - 0.06 + S * 0.018;
+			const FMatScope M(K.Body, ECockpitMat::Rubber);
+			K.Body.Box(E(0.322, Yc - 0.011, StandZ), E(0.288, Yc + 0.011, StandZ + 0.006), Bezel * 2.0f);
+			K.Body.Tube(E(0.305, Yc, StandZ + 0.006), E(0.305, Yc, StandZ + 0.02), 0.0018, 0.0014, Knob * 0.6f, 8);
+			K.Body.Mat = ECockpitMat::Paint;
+			const FLinearColor Guard = Red * 0.45f;
+			K.Body.Box(E(0.32, Yc - 0.0105, StandZ + 0.006), E(0.29, Yc - 0.0085, StandZ + 0.028), Guard);
+			K.Body.Box(E(0.32, Yc + 0.0085, StandZ + 0.006), E(0.29, Yc + 0.0105, StandZ + 0.028), Guard);
+			K.Body.Box(E(0.32, Yc - 0.0105, StandZ + 0.026), E(0.29, Yc + 0.0105, StandZ + 0.03), Guard);
+			K.Body.Box(E(0.29, Yc - 0.0105, StandZ + 0.006), E(0.288, Yc + 0.0105, StandZ + 0.03), Guard);
+		}
+		{
+			// The fuel control switch's slot between two steel guard rails (its handle is a moving part).
+			const double Yf = C + 0.06 + S * 0.03;
+			const FMatScope M(K.Body, ECockpitMat::Rubber);
+			K.Body.Box(E(0.325, Yf - 0.009, StandZ), E(0.285, Yf + 0.009, StandZ + 0.004), Bezel * 2.0f);
+			K.Body.Mat = ECockpitMat::Metal;
+			for (const double G : { -1.0, 1.0 })
+			{
+				K.Body.Box(E(0.325, Yf + G * 0.0105 - 0.0015, StandZ), E(0.285, Yf + G * 0.0105 + 0.0015, StandZ + 0.03), Steel777 * 0.7f);
+			}
+		}
 		K.Label(Flat(0.27, 0.06 + S * 0.03, StandZ + 0.001), 0, 0, S < 0 ? TEXT("L") : TEXT("R"), 0.008);
 		const TCHAR* Side = S < 0 ? TEXT(" L") : TEXT(" R");
 		K.Control(TEXT("CONTROL STAND"), FString(TEXT("THRUST LEVER")) + Side, ECockpitControl::Lever, At + FVector(0, 0, 0.21), 0.04, TEXT("sets the engine's thrust, idle to full"));
@@ -1248,15 +1378,22 @@ void BuildB777Deck(const FCockpitKit& K)
 	}
 	K.Label(Flat(0.34, 0.06, StandZ + 0.001), 0, 0, TEXT("FUEL CONTROL"), 0.0065);
 	K.Label(Flat(0.34, -0.06, StandZ + 0.001), 0, 0, TEXT("STAB"), 0.0065);
-	Lever777(K, UCockpitComponent::Speedbrake, E(0.5, C - 0.16, StandZ), 0.15, FVector(0.02, 0.05, 0.02), Cream);
+	Lever777(K, UCockpitComponent::Speedbrake, E(0.5, C - 0.16, StandZ), 0.15, FVector(0.022, 0.055, 0.022), FLinearColor(0.2f, 0.2f, 0.21f));
 	K.Label(Flat(0.41, -0.16, StandZ + 0.001), 0, 0, TEXT("SPEED BRAKE"), 0.007);
 	K.Control(TEXT("CONTROL STAND"), TEXT("SPEED BRAKE"), ECockpitControl::Lever, E(0.5, C - 0.16, StandZ + 0.15), 0.03, TEXT("raises the spoilers in flight; ARMED deploys them on touchdown"));
 	K.Control(TEXT("CONTROL STAND"), TEXT("ALTN PITCH TRIM"), ECockpitControl::Lever, E(0.52, C - 0.105, StandZ + 0.09), 0.025, TEXT("both levers together trim the stabilizer when the normal trim fails"));
 	for (const double S : { -1.0, 1.0 })
 	{
-		K.Body.Box(E(0.53, C - 0.105 + S * 0.012 - 0.005, StandZ), E(0.51, C - 0.105 + S * 0.012 + 0.005, StandZ + 0.09), Cream);   // alternate pitch trim
+		{
+			// The alternate pitch trim levers: steel stems with cream paddle tops.
+			const double Yt = C - 0.105 + S * 0.012;
+			const FMatScope M(K.Body, ECockpitMat::Metal);
+			K.Body.Rod(E(0.52, Yt, StandZ), E(0.52, Yt, StandZ + 0.07), 0.003, Steel777 * 0.8f, 8);
+			K.Body.Mat = ECockpitMat::Rubber;
+			K.Body.Box(E(0.53, Yt - 0.0045, StandZ + 0.065), E(0.51, Yt + 0.0045, StandZ + 0.09), Cream);
+		}
 	}
-	Lever777(K, UCockpitComponent::Flaps, E(LeverX, C + 0.16, StandZ), 0.12, FVector(0.03, 0.045, 0.025), Cream);
+	Lever777(K, UCockpitComponent::Flaps, E(LeverX, C + 0.16, StandZ), 0.12, FVector(0.028, 0.05, 0.028), Cream * 0.9f);
 	{
 		const TCHAR* Detents[] = { TEXT("UP"), TEXT("1"), TEXT("5"), TEXT("15"), TEXT("20"), TEXT("25"), TEXT("30") };
 		for (int32 I = 0; I < 7; ++I)
@@ -1267,7 +1404,14 @@ void BuildB777Deck(const FCockpitKit& K)
 		K.Control(TEXT("CONTROL STAND"), TEXT("FLAP LEVER"), ECockpitControl::Lever, E(LeverX, C + 0.16, StandZ + 0.12), 0.03, TEXT("flap and slat setting, UP, 1, 5, 15, 20, 25 or 30"));
 	}
 	// Parking brake handle on the left, behind the speedbrake.
-	K.Body.Box(E(0.3, C - 0.2 - 0.02, StandZ), E(0.27, C - 0.2 + 0.02, StandZ + 0.035), Cream * 0.8f);
+	{
+		// A T handle on a short stem out of its slot.
+		const FMatScope M(K.Body, ECockpitMat::Metal);
+		K.Body.Box(E(0.3, C - 0.2 - 0.006, StandZ), E(0.27, C - 0.2 + 0.006, StandZ + 0.003), Bezel * 2.0f);
+		K.Body.Rod(E(0.285, C - 0.2, StandZ), E(0.285, C - 0.2, StandZ + 0.028), 0.004, Steel777 * 0.8f, 8);
+		K.Body.Mat = ECockpitMat::Rubber;
+		K.Body.Rod(E(0.285, C - 0.222, StandZ + 0.032), E(0.285, C - 0.178, StandZ + 0.032), 0.0065, Cream * 0.8f, 12);
+	}
 	K.Label(Flat(0.25, -0.2, StandZ + 0.001), 0, 0, TEXT("PARKING BRAKE"), 0.0055);
 	K.Control(TEXT("CONTROL STAND"), TEXT("PARKING BRAKE"), ECockpitControl::Lever, E(0.285, C - 0.2, StandZ + 0.035), 0.025, TEXT("pull with the brake pedals pressed to set the parking brake"));
 	for (const double S : { -1.0, 1.0 })
@@ -1287,10 +1431,16 @@ void BuildB777Deck(const FCockpitKit& K)
 		BoeingYoke(K, S == 0, E(0.52, Y, Floor), E(0.55, Y, -0.58), 0.38, 0.29, 0.195);
 		Pedals(K, S == 0, E(0.92, Y, -0.96), 0.16, 0.15, 0.23);
 		Seat777(K, E, Y, -0.10, -0.70, Floor);
-		K.Body.Box(E(0.55, Y + Out * 0.42, Floor), E(-0.45, Y + Out * 0.72, -0.48), Tan777 * 0.75f);
+		{
+			const FMatScope M(K.Body, ECockpitMat::Lining);
+			K.Body.Box(E(0.55, Y + Out * 0.42, Floor), E(-0.45, Y + Out * 0.72, -0.48), Tan777 * 0.75f);
+		}
 		// On each side console: a padded armrest along its inboard edge, the oxygen mask's
 		// stowage box forward and outboard, and a chart holder slot aft.
-		K.Body.Box(E(0.2, Y + Out * 0.43, -0.48), E(-0.3, Y + Out * 0.53, -0.45), Hood777 * 2.5f);
+		{
+			const FMatScope M(K.Body, ECockpitMat::Leather);
+			K.Body.Box(E(0.2, Y + Out * 0.43, -0.48), E(-0.3, Y + Out * 0.53, -0.45), Hood777 * 2.5f);
+		}
 		K.Body.Box(E(0.53, Y + Out * 0.58, -0.48), E(0.41, Y + Out * 0.70, -0.43), Hood777 * 3.0f);
 		K.Body.Box(E(0.52, Y + Out * 0.595, -0.43), E(0.42, Y + Out * 0.685, -0.428), Cream * 0.35f);
 		K.Label(FFace::Flat(E(0.47, Y + Out * 0.64, -0.427)), 0, 0, TEXT("OXYGEN"), 0.009);
@@ -1331,7 +1481,10 @@ void BuildB777Deck(const FCockpitKit& K)
 		K.Body.Tube(E(-0.38, Y + Out * 0.69, Ztop + 0.16), E(-0.31, Y + Out * 0.67, Ztop + 0.18), 0.022, 0.018, Bezel, 10);
 		K.Control(Who, TEXT("MAP LIGHT"), ECockpitControl::Knob, E(-0.33, Y + Out * 0.675, Ztop + 0.175), 0.03, TEXT("swivelling map light for charts"));
 	}
-	AftWall777(K, E, -1.4, Floor);
+	{
+		const FMatScope M(K.Body, ECockpitMat::Lining);
+		AftWall777(K, E, -1.4, Floor);
+	}
 }
 
 void BuildAirbusDeck(const FCockpitKit& K)

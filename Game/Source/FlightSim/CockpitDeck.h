@@ -17,6 +17,13 @@ inline FVector NormalToUe(const FVector& N) { return FVector(-N.X, N.Y, N.Z).Get
 inline const FLinearColor Lining(0.30f, 0.30f, 0.285f), PanelGrey(0.05f, 0.055f, 0.06f), Glare(0.018f, 0.018f, 0.02f),
 	FloorCol(0.035f, 0.035f, 0.04f), SeatCol(0.05f, 0.045f, 0.04f), Bezel(0.012f, 0.012f, 0.014f), Knob(0.6f, 0.6f, 0.6f);
 
+/**
+ * The surface classes of /Game/Cockpit/M_CockpitPBR, carried in the vertex alpha as Class / 7. Each
+ * picks a roughness, metalness and grain from the material's lookup texture
+ * (Aircraft/cockpit_textures.py, in the same order).
+ */
+enum class ECockpitMat : uint8 { Paint, Lining, Foam, Carpet, Leather, Metal, Rubber, Fabric };
+
 /** One mesh section's triangles, built in model metres relative to Origin (a part's pivot). */
 struct FDeck
 {
@@ -25,6 +32,13 @@ struct FDeck
 	TArray<FVector2D> UV;
 	TArray<FLinearColor> C;
 	FVector Origin = FVector::ZeroVector;
+	/** The class the next triangles get. */
+	ECockpitMat Mat = ECockpitMat::Paint;
+	/**
+	 * Replace UV0 with a box projection in metres when the section is made, for the structure
+	 * material's grain. Off for the screens, whose UV0 maps the picture.
+	 */
+	bool bBoxUV = false;
 
 	void Tri(const FVector& A, const FVector& B, const FVector& Cc, const FVector& Na, const FVector& Nb, const FVector& Nc,
 		const FLinearColor& Col, const FVector2D& Ua = FVector2D::ZeroVector, const FVector2D& Ub = FVector2D::ZeroVector, const FVector2D& Uc = FVector2D::ZeroVector)
@@ -34,7 +48,9 @@ struct FDeck
 		const int32 Base = V.Num();
 		V.Append({ Pa, Pb, Pc });
 		N.Append({ N0, N1, N2 });
-		C.Append({ Col, Col, Col });
+		FLinearColor Tagged = Col;
+		Tagged.A = float(Mat) / 7.f;
+		C.Append({ Tagged, Tagged, Tagged });
 		UV.Append({ Ua, Ub, Uc });
 		// In Unreal's left-handed frame a triangle faces the side its (B-A)x(C-A) points away from.
 		if (FVector::DotProduct(FVector::CrossProduct(Pb - Pa, Pc - Pa), N0 + N1 + N2) > 0)
@@ -85,6 +101,34 @@ struct FDeck
 		}
 	}
 
+	/** A solid rod: a tube from A to B with both ends capped flat, for grips and knobs. */
+	void Rod(const FVector& A, const FVector& B, double R, const FLinearColor& Col, int32 Sides = 14)
+	{
+		Tube(A, B, R, R, Col, Sides);
+		const FVector Axis = (B - A).GetSafeNormal();
+		const FVector Ux = FVector::CrossProduct(Axis, FMath::Abs(Axis.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+		const FVector Vy = FVector::CrossProduct(Axis, Ux);
+		for (int32 K = 0; K < Sides; ++K)
+		{
+			const double A0 = 2 * PI * K / Sides, A1 = 2 * PI * (K + 1) / Sides;
+			const FVector P0 = (Ux * FMath::Cos(A0) + Vy * FMath::Sin(A0)) * R, P1 = (Ux * FMath::Cos(A1) + Vy * FMath::Sin(A1)) * R;
+			Tri(A, A + P0, A + P1, -Axis, -Axis, -Axis, Col * 0.9f);
+			Tri(B, B + P0, B + P1, Axis, Axis, Axis, Col * 0.9f);
+		}
+	}
+
+	/** A flat round disc of radius R at Centre facing Normal, Out off it: a fastener head or a lens. */
+	void Disc(const FVector& Centre, const FVector& Normal, double R, const FLinearColor& Col, int32 Sides = 10)
+	{
+		const FVector Ux = FVector::CrossProduct(Normal, FMath::Abs(Normal.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).GetSafeNormal();
+		const FVector Vy = FVector::CrossProduct(Normal, Ux);
+		for (int32 K = 0; K < Sides; ++K)
+		{
+			const double A0 = 2 * PI * K / Sides, A1 = 2 * PI * (K + 1) / Sides;
+			Tri(Centre, Centre + (Ux * FMath::Cos(A0) + Vy * FMath::Sin(A0)) * R, Centre + (Ux * FMath::Cos(A1) + Vy * FMath::Sin(A1)) * R, Normal, Normal, Normal, Col);
+		}
+	}
+
 	/** Tubes of radius R through the points in turn, with a ball-like joint at each bend. */
 	void Path(TArrayView<const FVector> Points, double R, const FLinearColor& Col)
 	{
@@ -113,7 +157,10 @@ struct FDeck
 				}
 				const FVector At = Corner + Right * (K + 0.5) * Pitch + Up * (R + 0.5) * Pitch + Normal * 0.004;
 				const double H = Pitch * 0.34;
+				const ECockpitMat Was = Mat;
+				Mat = ECockpitMat::Rubber;
 				Quad(At - Right * H - Up * H, At + Right * H - Up * H, At + Right * H + Up * H, At - Right * H + Up * H, Normal, Bezel);
+				Mat = Was;
 				const float Pick = Rand.FRand();
 				const FLinearColor Legend = Pick < 0.7f ? FLinearColor(0.8f, 0.8f, 0.75f) : Pick < 0.85f ? FLinearColor(0.9f, 0.55f, 0.1f) : FLinearColor(0.2f, 0.8f, 0.4f);
 				const FVector L = At + Normal * 0.002;
@@ -125,8 +172,44 @@ struct FDeck
 
 	void To(UProceduralMeshComponent* Mesh, int32 Section) const
 	{
-		Mesh->CreateMeshSection_LinearColor(Section, V, I, N, UV, C, {}, false);
+		if (!bBoxUV)
+		{
+			Mesh->CreateMeshSection_LinearColor(Section, V, I, N, UV, C, {}, false);
+			return;
+		}
+		// Each triangle has its own three vertices, so each can take the projection of the axis its
+		// face is most square to, in metres, with the tangent along that projection's U.
+		TArray<FVector2D> Box;
+		TArray<FProcMeshTangent> Tangents;
+		Box.SetNumUninitialized(V.Num());
+		Tangents.SetNum(V.Num());
+		for (int32 K = 0; K + 2 < V.Num(); K += 3)
+		{
+			const FVector Face = FVector::CrossProduct(V[K + 1] - V[K], V[K + 2] - V[K]).GetAbs();
+			const int32 Axis = Face.X >= Face.Y && Face.X >= Face.Z ? 0 : Face.Y >= Face.Z ? 1 : 2;
+			const int32 Ua = Axis == 0 ? 1 : 0, Va = Axis == 2 ? 1 : 2;
+			FVector Tan = FVector::ZeroVector;
+			Tan[Ua] = 1.0;
+			for (int32 J = 0; J < 3; ++J)
+			{
+				// Part pivots move the origin but not the grain's scale; the offset keeps parts from
+				// all starting on the same texel.
+				const FVector P = (V[K + J] + ToUe(Origin)) * 0.01;
+				Box[K + J] = FVector2D(P[Ua], P[Va]);
+				Tangents[K + J] = FProcMeshTangent(Tan, false);
+			}
+		}
+		Mesh->CreateMeshSection_LinearColor(Section, V, I, N, Box, C, Tangents, false);
 	}
+};
+
+/** Builds with class M on D until the end of the scope. */
+struct FMatScope
+{
+	FDeck& D;
+	ECockpitMat Old;
+	FMatScope(FDeck& InD, ECockpitMat M) : D(InD), Old(InD.Mat) { D.Mat = M; }
+	~FMatScope() { D.Mat = Old; }
 };
 
 /**
@@ -225,6 +308,7 @@ struct FCockpitKit
 	/** A display: its case on Body and its picture on the screen deck for Which. */
 	void Display(const FFace& F, double U, double V, double Case, double Picture, ECockpitDisplay Which) const
 	{
+		const FMatScope M(Body, ECockpitMat::Rubber);
 		F.Block(Body, U - Case / 2, V - Case / 2, U + Case / 2, V + Case / 2, 0.012, Bezel);
 		const double H = Picture / 2;
 		Screens[int32(Which)].Quad(F.P(U - H, V + H, 0.0125), F.P(U + H, V + H, 0.0125), F.P(U + H, V - H, 0.0125), F.P(U - H, V - H, 0.0125), F.Normal, FLinearColor::White);
@@ -232,6 +316,7 @@ struct FCockpitKit
 	/** A display whose case is CaseW x CaseH with a PicW x PicH picture, offset PicV up in the case. */
 	void Display(const FFace& F, double U, double V, double CaseW, double CaseH, double PicW, double PicH, double PicV, ECockpitDisplay Which) const
 	{
+		const FMatScope M(Body, ECockpitMat::Rubber);
 		F.Block(Body, U - CaseW / 2, V - CaseH / 2, U + CaseW / 2, V + CaseH / 2, 0.012, Bezel);
 		const double W = PicW / 2, H = PicH / 2, C = V + PicV;
 		Screens[int32(Which)].Quad(F.P(U - W, C + H, 0.0125), F.P(U + W, C + H, 0.0125), F.P(U + W, C - H, 0.0125), F.P(U - W, C - H, 0.0125), F.Normal, FLinearColor::White);
@@ -257,6 +342,7 @@ struct FCockpitKit
 	void Dial(const FFace& F, double U, double V, double R, const FLinearColor& Col = FLinearColor(0.045f, 0.045f, 0.05f), bool bIndex = true) const
 	{
 		constexpr int32 Sides = 12;
+		const FMatScope Cap(Body, ECockpitMat::Rubber);
 		auto Ring = [&](double Radius, double Z0, double Z1, const FLinearColor& C)
 		{
 			for (int32 K = 0; K < Sides; ++K)

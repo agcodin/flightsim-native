@@ -61,6 +61,12 @@ struct FCockpitSpec
 	TArray<FVector2D> WindowSlope;
 	/** A post on the centreline between the two halves of the windshield. */
 	bool bCentrePost = true;
+	/**
+	 * The windows as the exterior model draws them: a signed distance in metres from a point of the
+	 * shell to the nearest pane's outline, measured in the pane's plane, negative inside it. When
+	 * set it replaces Windows.
+	 */
+	TFunction<double(const FVector& At)> WindowSdf;
 
 	static FCockpitSpec B777();
 	/** An airliner's deck from its eye point and fuselage table (x, crown, keel, half width rows). */

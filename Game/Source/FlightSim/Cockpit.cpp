@@ -49,7 +49,12 @@ FCockpitSpec FCockpitSpec::B777()
 	// The same manual (4.4) puts the pilot's eye 3.63 m ahead of the nose gear (5.91 m aft of the tip
 	// here) and 0.53 m off the centreline. Its eye height of 5.5 m would sit 0.6 m under the flight
 	// deck windows of its own side view, so the height stays where those windows work.
-	FCockpitSpec S = FromTable(FVector(2.28, -0.53, 6.2), 5.07, 1.53, 1.05, 4.4, Table, UE_ARRAY_COUNT(Table));
+	// The eye stands where the exterior model's flight deck windows (Aircraft/B777_300ER/skin.py)
+	// give the manual's vision: 6.45 m puts the windshield's foot about 15 degrees under the eye and
+	// its top 20 above, and the side window's sill 28 down at the side, against the manual's 21, 20
+	// and 27. At 6.2 m the same glass ran from 4 degrees down to 35 up, which is why the windows
+	// used to be drawn here as their own directions from the eye instead of the real panes.
+	FCockpitSpec S = FromTable(FVector(2.28, -0.53, 6.45), 5.32, 1.53, 1.05, 4.4, Table, UE_ARRAY_COUNT(Table));
 	S.Layout = ECockpitLayout::B777;
 	// Its vision angles: 21 degrees down through the windscreen, and the side windows out to 125
 	// degrees from straight ahead, 27 down at the side. The windscreen's outer corner and the first
@@ -62,6 +67,121 @@ FCockpitSpec FCockpitSpec::B777()
 	S.Windows = { FVector4(-180, 20, -21, 20), FVector4(20, 29, -8, 20), FVector4(32, 67, -11, 20), FVector4(75, 118, -15, 14) };
 	S.WindowSlope = { FVector2D(0, 0), FVector2D(0, 0), FVector2D(-0.14, 0.03), FVector2D(-0.2, 0.16) };
 	S.WindshieldLean = 11.0;
+	// The panes, from where the exterior paints them (skin.py, "Flight deck windows"): the front
+	// panes laid out as seen from ahead (|y|, z), a 14 cm centre post, the foot at 6.12 m, the top
+	// falling 3 cm per metre outboard and the outer edge leaning in from 0.98 to 0.68 m; the No. 2
+	// side window behind a 10 cm post and the smaller No. 3 window laid out in side view (x, z).
+	// Each pane's corners are found on the skin, and the pane is the flat glass through them, as on
+	// the aircraft: its outline carried in along the glass's normal is the opening, so every edge is
+	// a straight line from any seat. Taken as drawn on the curved skin, the edges bowed.
+	struct FPane { FVector O = FVector::ZeroVector, U, V, N; TArray<FVector2D> Poly; };
+	auto Skin = [&](double X, double& W, double& Zt, double& Zm)
+	{
+		int32 K = 0;
+		const int32 Rows = UE_ARRAY_COUNT(Table);
+		while (K + 2 < Rows && Table[K + 1][0] < X)
+		{
+			++K;
+		}
+		const double F = FMath::Clamp((X - Table[K][0]) / (Table[K + 1][0] - Table[K][0]), 0.0, 1.0);
+		Zt = FMath::Lerp(Table[K][1], Table[K + 1][1], F);
+		const double Zb = FMath::Lerp(Table[K][2], Table[K + 1][2], F);
+		W = FMath::Lerp(Table[K][3], Table[K + 1][3], F);
+		Zm = (Zt + Zb) / 2;
+	};
+	// The skin's point at |y| and height z on the nose's upper surface (its x found by bisection),
+	// and its point at station x and height z on the side.
+	auto AtYZ = [&](double Y, double Z)
+	{
+		double Lo = 0.05, Hi = 4.0;
+		for (int32 It = 0; It < 40; ++It)
+		{
+			const double M = (Lo + Hi) / 2;
+			double W, Zt, Zm;
+			Skin(M, W, Zt, Zm);
+			const double T = FMath::Min(Y / FMath::Max(W, 1e-3), 1.0);
+			(Zm + (Zt - Zm) * FMath::Sqrt(1 - T * T) < Z ? Lo : Hi) = M;
+		}
+		return FVector((Lo + Hi) / 2, -Y, Z);
+	};
+	auto AtXZ = [&](double X, double Z)
+	{
+		double W, Zt, Zm;
+		Skin(X, W, Zt, Zm);
+		const double T = FMath::Clamp((Z - Zm) / (Zt - Zm), -1.0, 1.0);
+		return FVector(X, -W * FMath::Sqrt(1 - T * T), Z);
+	};
+	// The side window's forward edge, the post's aft side: where |y| is the windshield's edge plus
+	// the post at that height, along the skin at that height.
+	auto PostAft = [&](double Z)
+	{
+		const double Y = 0.98 - 0.30 * FMath::Clamp((Z - 6.12) / 0.62, 0.0, 1.0) + 0.10;
+		return AtYZ(Y, Z);
+	};
+	auto MakePane = [](TArrayView<const FVector> C)
+	{
+		FPane P;
+		for (const FVector& Q : C)
+		{
+			P.O += Q / C.Num();
+		}
+		// The glass's normal from its diagonals, turned outward (away from the centreline and up).
+		P.N = FVector::CrossProduct(C[2] - C[0], C[3] - C[1]).GetSafeNormal();
+		if (FVector::DotProduct(P.N, FVector(0, P.O.Y, P.O.Z - 5.2)) < 0)
+		{
+			P.N = -P.N;
+		}
+		P.U = (C[1] - C[0] - P.N * FVector::DotProduct(C[1] - C[0], P.N)).GetSafeNormal();
+		P.V = FVector::CrossProduct(P.N, P.U);
+		for (const FVector& Q : C)
+		{
+			P.Poly.Add(FVector2D(FVector::DotProduct(Q - P.O, P.U), FVector::DotProduct(Q - P.O, P.V)));
+		}
+		return P;
+	};
+	TArray<FPane> Panes;
+	{
+		const FVector Front[] = { AtYZ(0.07, 6.12), AtYZ(0.98, 6.12), AtYZ(0.68, 6.74 - 0.03 * 0.68), AtYZ(0.07, 6.74 - 0.03 * 0.07) };
+		const FVector No2[] = { PostAft(6.13), AtXZ(2.46, 6.15), AtXZ(2.46, 6.76), PostAft(6.80) };
+		const FVector No3[] = { AtXZ(2.55, 6.15), AtXZ(3.05, 6.17), AtXZ(2.98, 6.66), AtXZ(2.55, 6.75) };
+		Panes = { MakePane(Front), MakePane(No2), MakePane(No3) };
+	}
+	S.WindowSdf = [Panes](const FVector& At)
+	{
+		auto Poly = [](const FVector2D& Q, TArrayView<const FVector2D> Pts)
+		{
+			// Signed distance to a simple polygon, as livery.polygon.
+			double D = TNumericLimits<double>::Max(), Sgn = 1.0;
+			for (int32 I = 0; I < Pts.Num(); ++I)
+			{
+				const FVector2D A = Pts[I], B = Pts[(I + 1) % Pts.Num()], E = B - A, Wv = Q - A;
+				const double T = FMath::Clamp(FVector2D::DotProduct(Wv, E) / E.SizeSquared(), 0.0, 1.0);
+				D = FMath::Min(D, (Wv - E * T).Size());
+				const bool C1 = Q.Y >= A.Y, C2 = Q.Y < B.Y, C3 = E.X * Wv.Y > E.Y * Wv.X;
+				if ((C1 && C2 && C3) || (!C1 && !C2 && !C3))
+				{
+					Sgn = -Sgn;
+				}
+			}
+			return Sgn * D;
+		};
+		// Both sides from the captain's panes.
+		const FVector P(At.X, -FMath::Abs(At.Y), At.Z);
+		double Best = TNumericLimits<double>::Max();
+		for (const FPane& Pn : Panes)
+		{
+			const FVector D = P - Pn.O;
+			// Only the lining and skin near the glass, not the far side of the deck.
+			if (FMath::Abs(FVector::DotProduct(D, Pn.N)) > 0.3)
+			{
+				continue;
+			}
+			Best = FMath::Min(Best, Poly(FVector2D(FVector::DotProduct(D, Pn.U), FVector::DotProduct(D, Pn.V)), Pn.Poly));
+		}
+		// The centre post keeps its 11 cm on the lining from foot to top. The panes lean outward, so
+		// their inner edges carried in along the glass's normal would meet in a point at the foot.
+		return FMath::Max(Best, 0.055 - FMath::Abs(At.Y));
+	};
 	return S;
 }
 
@@ -123,7 +243,9 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	// Grow (degrees) widens every window, for the dark frame round each pane.
 	auto InWindow = [&](const FVector& P, double Grow = 0.0)
 	{
-		if (Spec.bCentrePost && FMath::Abs(P.Y) < (Grow > 0.0 ? 0.025 : 0.05))
+		// The centre post narrows smoothly as the window grows, so the frame round it has a
+		// continuous edge for its reveal to follow.
+		if (Spec.bCentrePost && FMath::Abs(P.Y) < 0.05 - 0.025 * FMath::Clamp(Grow / 2.6, 0.0, 1.0))
 		{
 			return false;
 		}
@@ -152,23 +274,91 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		return false;
 	};
 
+	// With the exterior's outlines (the 777) a window is the flat pane's outline carried in to the
+	// lining along the glass's normal, so the openings match the glass seen from outside and keep
+	// its straight edges from any seat; Grow and the frame's width are then metres in the glass's
+	// plane. The others keep their windows as
+	// directions from the eye, in degrees.
+	const bool bOutlines = bool(Spec.WindowSdf);
+	auto InWin = [&](double X, double T, double Grow)
+	{
+		FVector Unused;
+		if (bOutlines)
+		{
+			return Spec.WindowSdf(Surface(X, T, Unused)) < Grow;
+		}
+		return InWindow(Surface(X, T, Unused), Grow);
+	};
+
 	// The 777's lining is the warm beige of its panels' surroundings; the others keep a light grey.
 	const FLinearColor Wall = Spec.Layout == ECockpitLayout::B777 ? FLinearColor(0.33f, 0.24f, 0.15f) : Lining;
 	FDeck Body, Lit;
+	Body.bBoxUV = true;
 	TArray<FDeck> ScreenDecks;
 	ScreenDecks.SetNum(int32(ECockpitDisplay::Count));
 
 	// Shell, skipping everything under the floor. Each piece a window's edge crosses is clipped
 	// along the edge (found by bisection), so the windows come out with clean sides.
-	// The frame is the band between each window and the same window grown by FrameDeg: clipped
-	// like the windows, so both of its edges are clean.
-	constexpr double FrameDeg = 2.6;
-	auto Wallish = [&](double X, double T) { FVector Unused; return !InWindow(Surface(X, T, Unused), FrameDeg); };
-	auto Frameish = [&](double X, double T) { FVector Unused; const FVector P = Surface(X, T, Unused); return InWindow(P, FrameDeg) && !InWindow(P); };
+	// The frame is the band between each window and the same window grown by FrameW. It is
+	// recessed: its surface sinks outward towards the skin as it nears the pane, Reveal deep at the
+	// glass, with the lining rolling over its outer edge, so each window sits in a deep frame as on
+	// the real deck instead of a flat dark band painted on the lining.
+	const double FrameW = bOutlines ? 0.055 : 2.6;
+	// -CockpitReveal=M sets the frames' depth, for tuning.
+	static const double Reveal = [] { double V = 0.065; FParse::Value(FCommandLine::Get(), TEXT("CockpitReveal="), V); return V; }();
+	// The lining rolls over the frame's outer part into the reveal; the rest is the dark frame.
+	// On the 777 the beige lining runs almost to the glass, with only a dark rubber seal round each
+	// pane, as photos of its deck show. Each part is clipped along its own edge so the line between
+	// them is clean.
+	const double SealW = FrameW * (bOutlines ? 0.2 : 0.8);
+	auto Wallish = [&](double X, double T) { return !InWin(X, T, FrameW); };
+	auto Lipish = [&](double X, double T) { return InWin(X, T, FrameW) && !InWin(X, T, SealW); };
+	auto Frameish = [&](double X, double T) { return InWin(X, T, SealW) && !InWin(X, T, 0.0); };
+	// How far across the frame a point is: 0 at its outer edge, 1 at the glass.
+	auto FrameFrac = [&](double X, double T)
+	{
+		if (bOutlines)
+		{
+			FVector Unused;
+			return 1.0 - FMath::Clamp(Spec.WindowSdf(Surface(X, T, Unused)) / FrameW, 0.0, 1.0);
+		}
+		FVector Unused;
+		const FVector P = Surface(X, T, Unused);
+		double Lo = 0, Hi = FrameW;
+		for (int32 It = 0; It < 10; ++It)
+		{
+			const double M = (Lo + Hi) / 2;
+			(InWindow(P, M) ? Hi : Lo) = M;
+		}
+		return 1.0 - (Lo + Hi) / 2 / FrameW;
+	};
+	auto RevealDepth = [&](double F) { return Reveal * FMath::SmoothStep(0.12, 0.7, F); };
+	// A point of the recessed frame, from the lining's (X, angle), and its normal into the cabin
+	// from the recessed surface's own slope, so the reveal shades smoothly round its curve.
+	auto Recessed = [&](double X, double T)
+	{
+		FVector Nq;
+		const FVector P = Surface(X, T, Nq);
+		return P - Nq * RevealDepth(FrameFrac(X, T));
+	};
+	auto RecessedNormal = [&](double X, double T, const FVector& Inward)
+	{
+		// The facing comes from the lining's own (X, angle) orientation, which the recessed surface
+		// keeps. Turning each normal towards the lining's inward normal instead flipped the steep
+		// reveal walls, nearly edge-on to it, at random, and every other triangle was culled.
+		const double Hx = 0.002, Ht = 2 * PI / 288 / 10;
+		FVector Unused;
+		// The steps are millimetres, so each is made unit length before the cross product: theirs
+		// is far below GetSafeNormal's tolerance otherwise, which returned zero normals.
+		auto Cross = [](const FVector& A, const FVector& B) { return FVector::CrossProduct(A.GetSafeNormal(), B.GetSafeNormal()); };
+		const FVector Ns = Cross(Surface(X + Hx, T, Unused) - Surface(X - Hx, T, Unused), Surface(X, T + Ht, Unused) - Surface(X, T - Ht, Unused));
+		const double Sign = FVector::DotProduct(Ns, Inward) < 0 ? -1.0 : 1.0;
+		return (Cross(Recessed(X + Hx, T) - Recessed(X - Hx, T), Recessed(X, T + Ht) - Recessed(X, T - Ht)) * Sign).GetSafeNormal();
+	};
 	const FLinearColor FrameCol = Spec.Layout == ECockpitLayout::B777 ? FLinearColor(0.035f, 0.03f, 0.027f) : Lining * 0.35f;
 	const int32 Na = 288;     // about 4 cm round and 2.5 cm along
 	const double Dx = 0.025;
-	auto Clip = [&](const FVector2D (&Corner)[4], const TFunctionRef<bool(double, double)> Keep, const FLinearColor& Col)
+	auto Clip = [&](const FVector2D (&Corner)[4], const TFunctionRef<bool(double, double)> Keep, const FLinearColor& Col, bool bReveal, ECockpitMat Class = ECockpitMat::Lining)
 	{
 		bool bIn[4];
 		for (int32 Q = 0; Q < 4; ++Q)
@@ -196,38 +386,71 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 				Poly.Add(FMath::Lerp(A, B, (Lo + Hi) / 2));
 			}
 		}
-		for (int32 Q = 1; Q + 1 < Poly.Num(); ++Q)
+		if (Poly.Num() < 3)
 		{
-			FVector Na0, Na1, Na2;
-			const FVector P0 = Surface(Poly[0].X, Poly[0].Y, Na0), P1 = Surface(Poly[Q].X, Poly[Q].Y, Na1), P2 = Surface(Poly[Q + 1].X, Poly[Q + 1].Y, Na2);
-			Body.Tri(P0, P1, P2, Na0, Na1, Na2, Col);
+			return;
+		}
+		TArray<FVector, TInlineAllocator<8>> Pts, Nrm;
+		for (const FVector2D& Q : Poly)
+		{
+			FVector Nq;
+			FVector P = Surface(Q.X, Q.Y, Nq);
+			if (bReveal)
+			{
+				P = Recessed(Q.X, Q.Y);
+				Nq = RecessedNormal(Q.X, Q.Y, Nq);
+			}
+			Pts.Add(P);
+			Nrm.Add(Nq);
+		}
+		const FMatScope M(Body, Class);
+		for (int32 Q = 1; Q + 1 < Pts.Num(); ++Q)
+		{
+			Body.Tri(Pts[0], Pts[Q], Pts[Q + 1], Nrm[0], Nrm[Q], Nrm[Q + 1], Col);
 		}
 	};
-	for (double X = Spec.ShellX0; X < Spec.ShellX1 - 1e-6; X += Dx)
 	{
-		const double X2 = FMath::Min(X + Dx, Spec.ShellX1);
-		for (int32 K = 0; K < Na; ++K)
+		const FMatScope M(Body, ECockpitMat::Lining);
+		for (double X = Spec.ShellX0; X < Spec.ShellX1 - 1e-6; X += Dx)
 		{
-			const double T0 = 2 * PI * K / Na, T1 = 2 * PI * (K + 1) / Na;
-			FVector Unused;
-			if (Surface((X + X2) / 2, (T0 + T1) / 2, Unused).Z < Spec.Floor - 0.05)
+			const double X2 = FMath::Min(X + Dx, Spec.ShellX1);
+			for (int32 K = 0; K < Na; ++K)
 			{
-				continue;
+				const double T0 = 2 * PI * K / Na, T1 = 2 * PI * (K + 1) / Na;
+				FVector Unused;
+				if (Surface((X + X2) / 2, (T0 + T1) / 2, Unused).Z < Spec.Floor - 0.05)
+				{
+					continue;
+				}
+				const bool bAllWall = Wallish(X, T0) && Wallish(X2, T0) && Wallish(X2, T1) && Wallish(X, T1)
+					&& Wallish((X + X2) / 2, (T0 + T1) / 2);
+				if (bAllWall)
+				{
+					const FVector2D Corner[4] = { { X, T0 }, { X2, T0 }, { X2, T1 }, { X, T1 } };
+					Clip(Corner, Wallish, Wall, false);
+					continue;
+				}
+				// Near a window: in finer pieces (6 mm by 4 mm), so the reveal's curve is smooth.
+				static const int32 Sub = [] { int32 V = 14; FParse::Value(FCommandLine::Get(), TEXT("CockpitRevealSub="), V); return FMath::Clamp(V, 1, 16); }();
+				for (int32 Si = 0; Si < Sub; ++Si)
+				{
+					for (int32 Sj = 0; Sj < Sub; ++Sj)
+					{
+						const double Xa = FMath::Lerp(X, X2, double(Si) / Sub), Xb = FMath::Lerp(X, X2, double(Si + 1) / Sub);
+						const double Ta = FMath::Lerp(T0, T1, double(Sj) / Sub), Tb = FMath::Lerp(T0, T1, double(Sj + 1) / Sub);
+						const FVector2D Corner[4] = { { Xa, Ta }, { Xb, Ta }, { Xb, Tb }, { Xa, Tb } };
+						Clip(Corner, Wallish, Wall, false);
+						Clip(Corner, Lipish, Wall, true);
+						Clip(Corner, Frameish, FrameCol, true, ECockpitMat::Paint);
+					}
+				}
 			}
-			const FVector2D Corner[4] = { { X, T0 }, { X2, T0 }, { X2, T1 }, { X, T1 } };
-			const bool bAllWall = Wallish(X, T0) && Wallish(X2, T0) && Wallish(X2, T1) && Wallish(X, T1);
-			if (bAllWall)
-			{
-				Clip(Corner, Wallish, Wall);
-				continue;
-			}
-			Clip(Corner, Wallish, Wall);
-			Clip(Corner, Frameish, FrameCol);
 		}
 	}
 	// The aft bulkhead. The nose end stays open: from the seat it shows through the windshield, where
 	// the pilot should see the ground over the nose instead.
 	{
+		const FMatScope M(Body, ECockpitMat::Lining);
 		const double X = Spec.ShellX1;
 		const FVector Facing(-1, 0, 0);
 		double W, Top, Bottom;
@@ -241,14 +464,17 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		}
 	}
 	// Floor.
-	Body.Quad(FVector(Spec.PanelX - 0.6, -2.4, Spec.Floor), FVector(Spec.ShellX1, -2.4, Spec.Floor), FVector(Spec.ShellX1, 2.4, Spec.Floor), FVector(Spec.PanelX - 0.6, 2.4, Spec.Floor),
-		FVector(0, 0, 1), FloorCol);
+	{
+		const FMatScope M(Body, ECockpitMat::Carpet);
+		Body.Quad(FVector(Spec.PanelX - 0.6, -2.4, Spec.Floor), FVector(Spec.ShellX1, -2.4, Spec.Floor), FVector(Spec.ShellX1, 2.4, Spec.Floor), FVector(Spec.PanelX - 0.6, 2.4, Spec.Floor),
+			FVector(0, 0, 1), FloorCol);
+	}
 	// The moving parts, each built round its pivot.
 	PartPivot.SetNum(NumParts);
 	Parts.SetNum(NumParts);
 	TArray<FDeck> PartDecks;
 	PartDecks.SetNum(NumParts);
-	auto Pivot = [&](EPart P, const FVector& At) { PartPivot[P] = At; PartDecks[P].Origin = At; return &PartDecks[P]; };
+	auto Pivot = [&](EPart P, const FVector& At) { PartPivot[P] = At; PartDecks[P].Origin = At; PartDecks[P].bBoxUV = true; return &PartDecks[P]; };
 	TArray<FCockpitLabel> LabelList;
 	FCockpitKit Kit { Spec, Body, Lit, ScreenDecks, [&](int32 P, const FVector& At) { return Pivot(EPart(P), At); }, Section, &LabelList };
 	Kit.Controls = &Controls;
@@ -291,9 +517,12 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	Lit.To(Shell, 1);
 	UMaterialInterface* SignLit = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_SignLit.M_SignLit"));
 	UMaterialInterface* Display = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Display.M_Display"));
+	// The structure's grained surfaces (Game/Scripts/make_cockpit_material.py), or the plain
+	// vertex colour if that material is missing.
+	UMaterialInterface* Pbr = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cockpit/M_CockpitPBR.M_CockpitPBR"));
 	if (SignLit)
 	{
-		Structure = UMaterialInstanceDynamic::Create(SignLit, this);
+		Structure = UMaterialInstanceDynamic::Create(Pbr ? Pbr : SignLit, this);
 		Legends = UMaterialInstanceDynamic::Create(SignLit, this);
 		Shell->SetMaterial(0, Structure);
 		Shell->SetMaterial(1, Legends);
@@ -634,6 +863,7 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 		const double H = 0.017, W = 0.0016;
 		FDeck D;
 		D.Origin = Base;
+		D.Mat = ECockpitMat::Metal;
 		const FLinearColor Col = Knob * 0.7f;
 		const FVector C0 = Base, C1 = Base + T.Normal * H;
 		for (int32 Side = 0; Side < 4; ++Side)

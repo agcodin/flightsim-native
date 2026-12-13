@@ -37,7 +37,7 @@ for path in lib.list_assets(dest, recursive=True):
         lib.rename_asset(path.split('.')[0], new)
 
 
-def import_texture(png, folder, kind):
+def import_texture(png, folder, kind, address=None):
     """kind: 'BC' (colour), 'ORM' (linear masks) or 'N' (normal map, OpenGL green flipped)."""
     t = unreal.AssetImportTask()
     t.filename = png
@@ -54,6 +54,10 @@ def import_texture(png, folder, kind):
         tex.set_editor_property('srgb', False)
         tex.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_NORMALMAP)
         tex.set_editor_property('flip_green_channel', True)
+    if address:
+        modes = {'clamp': unreal.TextureAddress.TA_CLAMP, 'wrap': unreal.TextureAddress.TA_WRAP}
+        tex.set_editor_property('address_x', modes[address[0]])
+        tex.set_editor_property('address_y', modes[address[1]])
     lib.save_loaded_asset(tex)
     return tex
 
@@ -114,7 +118,7 @@ for mname, m in mats.items():
     textured = 'BC' in m
     for kind, param in (('BC', 'BaseColorTex'), ('ORM', 'ORMTex'), ('N', 'NormalTex')):
         if kind in m:
-            mel.set_material_instance_texture_parameter_value(mic, param, import_texture(os.path.join(out_dir, m[kind]), f'{dest}/Textures', kind))
+            mel.set_material_instance_texture_parameter_value(mic, param, import_texture(os.path.join(out_dir, m[kind]), f'{dest}/Textures', kind, m.get('address')))
     b = m['base']
     mel.set_material_instance_vector_parameter_value(mic, 'Tint', unreal.LinearColor(b[0], b[1], b[2], 1))
     mel.set_material_instance_scalar_parameter_value(mic, 'RoughnessScale', 1.0 if 'ORM' in m else m['rough'])

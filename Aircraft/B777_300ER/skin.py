@@ -173,7 +173,7 @@ def fuselage(B, out):
     # Only behind the radome's tip, where the section has a real width.
     away = smooth(0.6, 0.9, Xs)
     t.paint(stroke(deck - 0.018, 0.03, aad) * away, (0.1, 0.105, 0.11), rough=0.45, sub=sub)
-    t.paint(fill(deck, aad) * away, GLASS, rough=0.03, metal=0.0, height=-0.0004, sub=sub)
+    t.paint(fill(deck, aad) * away, GLASS, rough=0.03, metal=0.0, sub=sub)
     # Static ports and their plates, just behind the flight deck on both sides.
     cs = cols(7.9, 8.8)
     sub = (slice(None), cs)
@@ -371,10 +371,26 @@ def nacelle(B, out):
     return t.save(out, 'T_777_Nacelle', du, dv, bump=4.0)
 
 
+def spinner(B, out):
+    """The fan spinner in its revolve UVs (u round, v from the tip): gloss black with the white
+    swirl that shows the fan turning."""
+    N = 1024
+    uu = (np.arange(N, dtype=F) + 0.5) / N
+    vv = (np.arange(N, dtype=F) + 0.5) / N
+    U = np.broadcast_to(uu[None, :], (N, N)); V = np.broadcast_to(vv[:, None], (N, N))
+    t = Tex(N, N, (0.015, 0.015, 0.017), rough=0.22, metal=0.0)
+    d = np.mod(U - 0.6 * V ** 0.8, 1.0)
+    d = np.minimum(d, 1 - d)
+    wid = 0.035 * smooth(0.05, 0.25, V) * (1 - smooth(0.7, 0.85, V))
+    t.paint(fill((d - wid) * 4.0, 2.0 / N * 4.0), (0.95, 0.95, 0.95), rough=0.25)
+    return t.save(out, 'T_777_Spinner', 1.0 / N, 1.0 / N, bump=1.0)
+
+
 def paint_all(B, out):
     tex = {'Paint': fuselage(B, out)}
     tex.update(wings(B, out))
     tex['Stab'] = stab(B, out)
     tex['TailPaint'] = fin(B, out)
     tex['Nacelle'] = nacelle(B, out)
+    tex['Spinner'] = spinner(B, out)
     return tex

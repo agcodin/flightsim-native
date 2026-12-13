@@ -184,7 +184,7 @@ class Part:
 
 
 # ------------------------------------------------------------------ materials
-def make_material(name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, tex=None, orm=None, emit=None, alpha=None, normal=None):
+def make_material(name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, tex=None, orm=None, emit=None, alpha=None, normal=None, address=None):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -208,6 +208,10 @@ def make_material(name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, tex=None, or
         nm = nt.nodes.new('ShaderNodeNormalMap')
         nt.links.new(t.outputs['Color'], nm.inputs['Color'])
         nt.links.new(nm.outputs['Normal'], p.inputs['Normal'])
+    if address and 'clamp' in address:
+        for n in nt.nodes:
+            if n.type == 'TEX_IMAGE':
+                n.extension = 'EXTEND'
     if emit:
         p.inputs['Emission Color'].default_value = (*emit, 1.0)
         p.inputs['Emission Strength'].default_value = 4.0
@@ -351,6 +355,8 @@ class Kit:
                     m[tag] = pathlib.Path(kw[key]).name
             if kw.get('emit'):
                 m['emit'] = list(kw['emit'])
+            if kw.get('address'):
+                m['address'] = list(kw['address'])
             mats[n] = m
         (out_dir / 'materials.json').write_text(json.dumps(mats, indent=1))
         # Flat defaults for the master material's texture slots (white, ORM 1/1/1, a flat normal).

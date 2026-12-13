@@ -448,6 +448,19 @@ def build_engines(K):
             s_ = (v.co - o).dot(ax)
             if s_ < 1.0:
                 v.co += ax * (0.075 * (P['eng_axis_z'] - v.co.z) / hl * (1 - max(0.0, s_) / 1.0))
+        # Nacelle chine: a small strake on the inboard side of the fan cowl, about 40 degrees
+        # from the top, which keeps the nacelle's vortex over the wing at high angles of attack.
+        fo = pchip([q[0] for q in outer], [q[1] for q in outer])
+        e1c = Vector((0, 0, 1)); e2c = ax.cross(e1c)
+        ang = side * math.radians(40)
+        rad = e1c * math.cos(ang) + e2c * math.sin(ang)
+        tang = ax.cross(rad).normalized() * 0.012
+        pts = [(0.75, 0.0), (1.85, 0.0), (1.85, 0.06), (1.2, 0.24)]
+        quad = [o + ax * sc + rad * (fo(sc) - 0.02 + h) for sc, h in pts]
+        qa = nac.verts([q + tang for q in quad]); qb = nac.verts([q - tang for q in quad])
+        nac.face(qa, 'EnginePaint'); nac.face(list(reversed(qb)), 'EnginePaint')
+        for k in range(4):
+            nac.face((qa[(k + 1) % 4], qa[k], qb[k], qb[(k + 1) % 4]), 'EnginePaint')
         # Fan face hub (behind the spinner) and the fan blades on their own bone.
         fb = K.bone(f'Fan_{sname}', 'Root', o + ax * P['fan_depth'], ax)
         fan = K.part(f'Fan_{sname}', fb)
@@ -686,6 +699,30 @@ def build_details(K):
     for zz in (15.0, 16.6, 18.0):
         te_x = interp(zz, [r[0] for r in P['fin_stations']], [r[2] for r in P['fin_stations']])
         d.tube(Vector((te_x - 0.03, 0, zz)), Vector((te_x + 0.28, 0, zz - 0.02)), 0.006, 'DarkMetal', n=6)
+    # Windscreen wipers parked along the bottom of each front pane.
+    def on_skin(x, y, off=0.012):
+        w, zt, zb, zm = section(x)
+        t_ = min(0.999, abs(y) / w)
+        return Vector((x, y, zm + (zt - zm) * math.sqrt(1 - t_ * t_) + off))
+    def sill(y, z=6.16):
+        """The point on the upper skin at |y| whose height is z (the front panes' bottom edge)."""
+        x = 0.4
+        while x < 3.0 and on_skin(x, y, 0.0).z < z:
+            x += 0.005
+        return on_skin(x, y, 0.025)
+    for sgn in (-1, 1):
+        base, tip = sill(sgn * 0.82), sill(sgn * 0.2, 6.2)
+        d.tube(base, base + (tip - base) * 0.35, 0.016, 'DarkMetal', n=8)
+        d.tube(base + (tip - base) * 0.3, tip, 0.01, 'DarkMetal', n=6)
+        d.tube(base - Vector((0, 0, 0.02)), base + Vector((0, 0, 0.02)), 0.03, 'DarkMetal', n=10)
+    # Navigation lights at the wingtips (red left, green right, facing forward and out) and the
+    # white position lights on the tips' trailing edges.
+    for sgn, lens in ((1, 'LensGreen'), (-1, 'LensRed')):
+        yy = 31.9
+        lep = wing_point(yy, 0.04, 0.0, sgn)
+        d.revolve(lep + Vector((0.05, 0, 0.02)), Vector((-1, 0.3 * sgn, 0)), [(0.0, 0.07), (0.12, 0.06), (0.22, 0.0)], lens, n=16)
+        tep = wing_point(yy, 0.97, 0.0, sgn)
+        d.revolve(tep, Vector((1, 0, 0)), [(0.0, 0.05), (0.06, 0.045), (0.12, 0.0)], 'LensClear', n=12)
     # The APU's inlet door, open on the right side of the tail cone.
     w, zt, zb, zm = section(66.6)
     blade(66.2, D(55), 0.16, 0.7, 0.62, 0.05, t=0.03, mat='EnginePaint')
@@ -703,11 +740,19 @@ def tyre(part, center, axis_y, d, w, side):
         gc = -tread / 2 + tread * (g + 0.5) / 4
         prof += [(gc - 0.012, r), (gc - 0.008, r - 0.012), (gc + 0.008, r - 0.012), (gc + 0.012, r)]
     prof += [(w / 2 - 0.11, r), (w / 2 - 0.04, r * 0.97), (w / 2 - 0.005, r * 0.88), (w / 2, r * 0.75), (w / 2 - 0.03, r * 0.6)]
-    part.revolve(c, (0, 1, 0), prof, 'Tyre', n=40, ref=(1, 0, 0))
-    hub = [(-w / 2 + 0.01, 0.0), (-w / 2 + 0.01, r * 0.28), (-w / 2 + 0.05, r * 0.5), (-w / 2 + 0.02, r * 0.6)]
-    part.revolve(c, (0, 1, 0), hub, 'Hub', n=28, ref=(1, 0, 0))
-    hub2 = [(w / 2 - 0.02, r * 0.6), (w / 2 - 0.05, r * 0.5), (w / 2 - 0.01, r * 0.28), (w / 2 - 0.01, 0.0)]
-    part.revolve(c, (0, 1, 0), hub2, 'Hub', n=28, ref=(1, 0, 0))
+    part.revolve(c, (0, 1, 0), prof, 'Tyre', n=48, ref=(1, 0, 0))
+    # Wheel faces: rim lip, a dished web, and the hub cap in the middle.
+    hub = [(-w / 2 + 0.03, 0.0), (-w / 2 + 0.035, r * 0.1), (-w / 2 + 0.07, r * 0.18), (-w / 2 + 0.09, r * 0.3),
+           (-w / 2 + 0.075, r * 0.48), (-w / 2 + 0.035, r * 0.55), (-w / 2 + 0.02, r * 0.6)]
+    part.revolve(c, (0, 1, 0), hub, 'Hub', n=32, ref=(1, 0, 0))
+    hub2 = [(-a, b) for a, b in reversed(hub)]
+    part.revolve(c, (0, 1, 0), hub2, 'Hub', n=32, ref=(1, 0, 0))
+    # Wheel bolts round the hub on both faces.
+    for sgn in (-1, 1):
+        for k in range(10):
+            a = 2 * math.pi * k / 10
+            pc = c + Vector((math.cos(a) * r * 0.24, sgn * (w / 2 - 0.085), math.sin(a) * r * 0.24))
+            part.tube(pc, pc + Vector((0, sgn * 0.025, 0)), 0.013, 'DarkMetal', n=6)
 
 
 def build_gear(K):
@@ -718,10 +763,42 @@ def build_gear(K):
     K.bone('NoseGear', 'Root', pivot, (0, 1, 0))
     ng = K.part('NoseGear', 'NoseGear')
     axle = Vector((nx, 0, P['nose_axle_z']))
-    ng.tube(pivot, axle + Vector((-0.05, 0, 0.95)), 0.15, 'GearPaint', n=20)
-    ng.tube(axle + Vector((-0.05, 0, 1.0)), axle + Vector((0, 0, 0.12)), 0.1, 'Chrome', n=18)
-    ng.tube(axle + Vector((0, -P['nose_wheel_pitch'] / 2 - 0.1, 0)), axle + Vector((0, P['nose_wheel_pitch'] / 2 + 0.1, 0)), 0.07, 'GearPaint', n=12)
-    ng.tube(pivot + Vector((-0.2, 0, -0.3)), axle + Vector((-1.2, 0, 1.6)), 0.07, 'GearPaint', n=12)   # drag brace
+    up = lambda h: axle + Vector((0, 0, h))
+    # Trunnion: a cross tube at the pivot that the leg hangs from.
+    ng.tube(pivot + Vector((0, -0.45, 0)), pivot + Vector((0, 0.45, 0)), 0.09, 'GearPaint', n=16)
+    # Shock strut: outer cylinder down to the steering collar, chrome piston below it.
+    ng.tube(pivot + Vector((0.02, 0, 0.05)), up(1.12) + Vector((-0.03, 0, 0)), 0.175, 'GearPaint', n=28)
+    ng.tube(up(1.30), up(1.42), 0.205, 'GearPaint', n=28)            # gland nut ring
+    ng.tube(up(1.00), up(1.14), 0.225, 'GearPaint', n=28)            # steering collar
+    ng.tube(up(1.06), up(0.24), 0.12, 'Chrome', n=24)
+    # Axle body at the piston's foot, the axle through both wheels.
+    ng.box(up(0.14), (0.34, 0.42, 0.30), 'GearPaint', bevel=0.05)
+    ng.tube(axle + Vector((0, -P['nose_wheel_pitch'] / 2 - 0.12, 0)), axle + Vector((0, P['nose_wheel_pitch'] / 2 + 0.12, 0)), 0.075, 'GearPaint', n=16)
+    # Torque links on the front of the strut, from the collar to the axle body.
+    knee = up(0.62) + Vector((-0.36, 0, 0))
+    for y_ in (-0.06, 0.06):
+        for a_, b_ in ((up(1.02) + Vector((-0.16, y_, 0)), knee + Vector((0, y_, 0))), (knee + Vector((0, y_, 0)), up(0.24) + Vector((-0.16, y_, 0)))):
+            ng.tube(a_, b_, 0.035, 'GearPaint', n=10)
+    ng.tube(knee + Vector((0, -0.1, 0)), knee + Vector((0, 0.1, 0)), 0.03, 'DarkMetal', n=10)
+    # Folding drag brace: a V of two tubes from the strut forward and up to the bay's front.
+    top = Vector((nx - 1.55, 0, keel + 0.3))
+    mid = up(1.6) + Vector((-0.75, 0, 0.45))
+    for y_ in (-0.13, 0.13):
+        ng.tube(up(1.28) + Vector((-0.12, y_, 0)), mid + Vector((0, y_ * 0.6, 0)), 0.055, 'GearPaint', n=12)
+        ng.tube(mid + Vector((0, y_ * 0.6, 0)), top + Vector((0, y_ * 0.3, 0)), 0.06, 'GearPaint', n=12)
+    ng.tube(mid + Vector((0, -0.12, 0)), mid + Vector((0, 0.12, 0)), 0.045, 'DarkMetal', n=10)
+    # Steering actuators either side of the collar.
+    for y_ in (-1, 1):
+        ng.tube(up(1.07) + Vector((0.05, y_ * 0.22, 0)), up(1.25) + Vector((0.38, y_ * 0.18, 0)), 0.045, 'GearPaint', n=10)
+    # Taxi and runway turnoff lights on a bracket on the strut, facing forward.
+    lamp = up(1.62) + Vector((-0.24, 0, 0))
+    ng.box(lamp, (0.16, 0.5, 0.16), 'GearPaint', bevel=0.03)
+    for y_, toe in ((-0.14, -0.35), (0.0, 0.0), (0.14, 0.35)):
+        c = lamp + Vector((-0.08, y_, 0))
+        ng.revolve(c, (-math.cos(toe), math.sin(toe) * 0.6, 0), [(0.0, 0.065), (0.02, 0.06), (0.035, 0.0)], 'LensClear', n=16)
+    # Strut doors: two narrow panels on the leg that close the bay's aft slot when it retracts.
+    for y_ in (-1, 1):
+        ng.box(Vector((nx + 0.15, y_ * 0.36, keel + 0.25)), (0.9, 0.03, 0.62), 'Paint', bevel=0.012)
     for s in (1, -1):
         tyre(ng, axle + Vector((0, s * P['nose_wheel_pitch'] / 2, 0)), 1, P['nose_tyre_d'], P['nose_tyre_w'], s)
     # Two long doors under the well (x 2.0-5.6), shut while the gear is down. Each is a slab
@@ -774,6 +851,10 @@ def build_gear(K):
             mg.tube(ac + Vector((0, -P['wheel_pitch'] / 2 - 0.2, 0)), ac + Vector((0, P['wheel_pitch'] / 2 + 0.2, 0)), 0.09, 'GearPaint', n=12)
             for k in (1, -1):
                 tyre(mg, ac + Vector((0, k * P['wheel_pitch'] / 2, 0)), 1, P['main_tyre_d'], P['main_tyre_w'], k)
+                # Carbon brake stack and its torque tube, in the wheel's inboard half.
+                wc = ac + Vector((0, k * P['wheel_pitch'] / 2, 0))
+                mg.tube(wc - Vector((0, k * 0.24, 0)), wc - Vector((0, k * 0.02, 0)), 0.36, 'DarkMetal', n=24)
+                mg.box(wc - Vector((0, k * 0.27, -0.28)), (0.12, 0.06, 0.2), 'GearPaint', bevel=0.02)
         # Strut door on the leg's outer side; it closes the slot in the wing's lower surface.
         zt = trunnion.z + 0.25
         mg.box((gx - 0.1, gy + s * 0.34, (zt + piston_top.z) / 2), (1.3, 0.05, zt - piston_top.z), 'Paint', bevel=0.02)
@@ -915,21 +996,26 @@ def main():
     import skin
     tex = skin.paint_all(globals(), OUT)
     K = kit.Kit('B777_300ER')
+    # Texture addressing per axis (u, v): the fuselage wraps round but not along, the nacelle and
+    # spinner the other way, and the plan and side view windows not at all, so filtering never
+    # pulls the tail's soot onto the nose or the lip's metal onto the nozzle.
+    address = {'Paint': ('clamp', 'wrap'), 'Nacelle': ('wrap', 'clamp'), 'Spinner': ('wrap', 'clamp')}
     for name, maps in tex.items():
-        K.material(name, base=(1, 1, 1), rough=1.0, metal=1.0, tex=maps['BC'], orm=maps['ORM'], normal=maps['N'])
+        K.material(name, base=(1, 1, 1), rough=1.0, metal=1.0, tex=maps['BC'], orm=maps['ORM'], normal=maps['N'],
+                   address=address.get(name, ('clamp', 'clamp')))
     K.material('WingPaint', base=(0.42, 0.45, 0.48), rough=0.42, metal=0.05)
     K.material('EnginePaint', base=(0.82, 0.83, 0.85), rough=0.3)
     K.material('BareMetal', base=(0.62, 0.63, 0.66), rough=0.3, metal=0.9)
     K.material('Inlet', base=(0.5, 0.52, 0.55), rough=0.35, metal=0.7)
     K.material('DarkMetal', base=(0.03, 0.03, 0.035), rough=0.5, metal=0.6)
     K.material('Exhaust', base=(0.2, 0.17, 0.15), rough=0.55, metal=0.85)
-    K.material('Spinner', base=(0.02, 0.02, 0.022), rough=0.3, metal=0.3)
     K.material('FanBlade', base=(0.05, 0.055, 0.06), rough=0.28, metal=0.6)
     K.material('GearPaint', base=(0.6, 0.62, 0.65), rough=0.42, metal=0.1)
     K.material('Chrome', base=(0.9, 0.9, 0.92), rough=0.06, metal=1.0)
     K.material('Tyre', base=(0.012, 0.012, 0.012), rough=0.82)
     K.material('Hub', base=(0.35, 0.36, 0.38), rough=0.32, metal=0.9)
     K.material('LensRed', base=(0.55, 0.01, 0.01), rough=0.06, metal=0.0)
+    K.material('LensGreen', base=(0.01, 0.45, 0.08), rough=0.06, metal=0.0)
     K.material('LensClear', base=(0.7, 0.74, 0.78), rough=0.04, metal=0.2)
     build_fuselage(K)
     build_fairing(K)

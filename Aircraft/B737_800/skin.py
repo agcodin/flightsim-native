@@ -68,7 +68,7 @@ def paint_all(B, out):
         doors=[(x, w, h, ds, 'left') for _, x, w, h in P['doors_l']] + [(x, w, h, ds, 'right') for _, x, w, h in P['doors_r']],
         exits=[(x, P['exit_w'], P['exit_h'], wz - P['exit_h'] / 2 - 0.05) for x in P['exits']],
         cargo=[(x, w, h, sill) for _, x, w, h, sill in P['cargo_doors']],
-        deck=deck, deck_x=(0.85, 3.1), ports=(3.3, [2.95, 2.72]),
+        deck=deck, deck_x=(0.7, 3.1), ports=(3.3, [2.95, 2.72]),
         grime=dict(belly_from=14.0, zmid=(B.KEEL + B.CROWN) / 2, depth=(B.CROWN - B.KEEL) / 2, soot_from=35.0),
     )
     tex = {'Paint': AS.fuselage(cfg, out)}

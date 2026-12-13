@@ -646,92 +646,6 @@ def build_gear(K):
 
 
 # ====================================================================== textures
-def paint_textures():
-    """Fuselage livery (base colour and an ORM map: occlusion, roughness, metal) painted in the
-    fuselage's UV space: u along the length, v round from the keel. An original house scheme: white
-    upper body, a deep teal belly below a thin amber pinstripe, teal fin."""
-    W, H = 8192, 2048
-    col = np.ones((H, W, 3), np.float32) * np.array([0.93, 0.94, 0.95], np.float32)
-    orm = np.zeros((H, W, 3), np.float32); orm[..., 0] = 1.0; orm[..., 1] = 0.32; orm[..., 2] = 0.0
-    u = (np.arange(W) + 0.5) / W
-    v = (np.arange(H) + 0.5) / H
-    xs = u * L
-    th = (v * 2 - 1) * math.pi        # -pi .. pi, 0 = crown
-    X, TH = np.meshgrid(xs, th)
-    secs = [section(x) for x in xs]
-    zt = np.array([q[1] for q in secs]); zb = np.array([q[2] for q in secs]); zm = np.array([q[3] for q in secs])
-    hw = np.array([q[0] for q in secs])
-    C = np.cos(TH)
-    Z = np.where(C >= 0, zm + (zt - zm) * C, zm + (zm - zb) * C)
-    Y = np.sin(TH) * hw
-    side = np.sign(np.sin(TH))
-    # Belly: deep teal below a line that runs at z 3.05 along the cabin, sweeps up to the nose tip
-    # and rises gently along the tail cone.
-    teal = (0.02, 0.27, 0.30)
-    line = np.interp(X, [0.0, 1.2, 4.0, 26.0, 37.6], [3.14, 2.95, 3.05, 3.05, 4.95])
-    col[Z < line] = teal
-    amber = (0.95, 0.55, 0.10)
-    pin = (Z >= line + 0.04) & (Z < line + 0.10) & (X > 1.6)
-    col[pin] = amber
-    # Cabin windows: rounded rectangles in two groups, plus one in each overwing exit.
-    wz = P['window_z']
-    win = np.zeros((H, W), bool)
-    wx = [x0 + k * P['window_pitch'] for x0, n in P['window_groups'] for k in range(n)] + [e[1] for e in P['exits']]
-    for x in wx:
-        m = np.abs(X - x) < 0.2
-        dx = (X[m] - x) / (P['window_w'] / 2); dz = (Z[m] - wz) / (P['window_h'] / 2)
-        win[m] |= (np.abs(dx) ** 3 + np.abs(dz) ** 3 < 1)
-    win &= np.abs(Y) > 1.0
-    col[win] = (0.05, 0.06, 0.08); orm[win, 1] = 0.08; orm[win, 2] = 0.6
-    def outline(x0, x1, z0, z1, wpx=0.016):
-        inside = (X > x0) & (X < x1) & (Z > z0) & (Z < z1)
-        inner = (X > x0 + wpx) & (X < x1 - wpx) & (Z > z0 + wpx) & (Z < z1 - wpx)
-        return inside & ~inner & (np.abs(Y) > 0.8)
-    for _, dx, dw, dh, sill in P['doors']:
-        m = outline(dx - dw / 2, dx + dw / 2, sill, sill + dh)
-        col[m] = col[m] * 0.45
-        dwm = (((X - dx) / 0.1) ** 2 + ((Z - (wz + 0.12)) / 0.14) ** 2 < 1) & (np.abs(Y) > 1.0)
-        col[dwm] = (0.05, 0.06, 0.08); orm[dwm, 1] = 0.08
-    for _, dx, dw, dh, sill in P['exits']:
-        m = outline(dx - dw / 2, dx + dw / 2, sill, sill + dh, 0.012)
-        col[m] = col[m] * 0.5
-    for _, dx, dw, dh, sill in P['cargo_doors']:
-        m = outline(dx - dw / 2, dx + dw / 2, sill, sill + dh) & (side > 0)
-        col[m] = col[m] * 0.5
-    # Flight-deck windows in side view (x, z), from the AC side view: windscreen panes on the nose
-    # curve, then the sliding window and the fixed rear side window. Tops raised 0.07 m over the
-    # drawing so they clear the published eye height (4.56 m, AC 4-4-0) by about 0.15 m.
-    def quad(pts):
-        inside = np.ones_like(X, bool)
-        n = len(pts)
-        for i in range(n):
-            (x0, z0), (x1, z1) = pts[i], pts[(i + 1) % n]
-            inside &= ((x1 - x0) * (Z - z0) - (z1 - z0) * (X - x0)) >= 0
-        return inside
-    panes = [
-        [(1.20, 4.18), (1.76, 4.23), (2.08, 4.70), (1.72, 4.68)],      # windscreen
-        [(1.84, 4.22), (2.44, 4.14), (2.44, 4.71), (2.14, 4.71)],      # sliding window
-        [(2.51, 4.13), (3.14, 4.15), (3.14, 4.62), (3.05, 4.71), (2.51, 4.71)],   # fixed side window
-    ]
-    for pts in panes:
-        m = quad(pts) & (np.abs(Y) > 0.06)
-        col[m] = (0.04, 0.05, 0.07); orm[m, 1] = 0.05; orm[m, 2] = 0.75
-    # Nose radome a touch greyer above the belly colour.
-    rad = (X < 1.1) & (Z >= line)
-    col[rad] = col[rad] * 0.96
-    def save(arr, name):
-        img = bpy.data.images.new(name, W, H, alpha=False, float_buffer=False)
-        # Blender's pixel buffer starts at the bottom row, which is v = 0 here, so no flip (a flip would
-        # mirror the livery left to right and put the cargo doors on the left).
-        rgba = np.concatenate([arr, np.ones((H, W, 1), np.float32)], axis=2)
-        img.pixels.foreach_set(rgba.ravel())
-        img.filepath_raw = str(OUT / f'{name}.png'); img.file_format = 'PNG'
-        if name.endswith('ORM'): img.colorspace_settings.name = 'Non-Color'
-        img.save()
-        return OUT / f'{name}.png'
-    return save(col, 'T_A320_Fuselage_BC'), save(orm, 'T_A320_Fuselage_ORM')
-
-
 # ====================================================================== animation clips
 def build_animations(K):
     """Clips keyed by position (frame 0 = stowed / down, frame 100 = fully deployed / up), so the
@@ -832,12 +746,17 @@ def report(K):
 
 # ====================================================================== build
 def main():
-    bc, orm = paint_textures()
+    sys.path.insert(0, str(HERE))
+    import skin
+    import airliner_skin
+    tex = skin.paint_all(sys.modules[__name__], OUT)
     K = kit.Kit('A320_200')
-    K.material('Paint', base=(1, 1, 1), rough=0.32, metal=0.0, tex=bc, orm=orm)
+    address = {'Paint': ('clamp', 'wrap')}
+    for name, maps in tex.items():
+        K.material(name, base=(1, 1, 1), rough=1.0, metal=1.0, tex=maps['BC'], orm=maps['ORM'], normal=maps['N'],
+                   address=address.get(name, ('clamp', 'clamp')))
     K.material('WingPaint', base=(0.72, 0.74, 0.77), rough=0.4, metal=0.15)
     # Flat colours are linear; the texture's teal (0.02, 0.27, 0.30) is sRGB.
-    K.material('TailPaint', base=(0.0015, 0.06, 0.074), rough=0.3, metal=0.0)
     K.material('BellyPaint', base=(0.0015, 0.06, 0.074), rough=0.32, metal=0.0)
     K.material('EnginePaint', base=(0.9, 0.91, 0.92), rough=0.3)
     K.material('BareMetal', base=(0.8, 0.81, 0.83), rough=0.22, metal=1.0)
@@ -857,6 +776,8 @@ def main():
     build_tail(K)
     build_gear(K)
     report(K)
+    airliner_skin.assign_uvs(K, skin.WING_WIN, skin.STAB_WIN, skin.FIN_WIN, skin.fus_uv(sys.modules[__name__]),
+                             wing_parts=('Wing_', 'Slat', 'FlapIn_', 'FlapOut_', 'Aileron_', 'Spoiler'))
     # Frame (x aft, y right, z up) -> Blender (x forward, y left, z up), origin at the nose tip.
     to_blender = lambda p: Vector((-p.x, -p.y, p.z))
     K.build(to_blender)

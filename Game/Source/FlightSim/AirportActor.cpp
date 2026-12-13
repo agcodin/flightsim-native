@@ -557,6 +557,26 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				}
 			}
 
+			// Tyre rubber where the jets touch down, under the paint: thin dark streaks 8 to 40 m long
+			// along the main gear tracks, about 5 m either side of the centreline, thickest 300 to
+			// 600 m past the threshold, so the touchdown zone reads as used.
+			if (L > 1500)
+			{
+				FRandomStream Rng(int32(GetTypeHash(R.Ends[End].Ident) ^ GetTypeHash(Icao)));
+				const double Track = FMath::Min(5.5, HW * 0.3);
+				for (int32 K = 0; K < 420; ++K)
+				{
+					const double T0 = Thr + 150 + FMath::Abs(Rng.FRandRange(-1.0, 1.0) + Rng.FRandRange(-1.0, 1.0) + Rng.FRandRange(0.0, 1.0)) * 300.0;
+					const double Len = Rng.FRandRange(8.0, 40.0), W = Rng.FRandRange(0.2, 0.7);
+					const double Side = Rng.FRand() < 0.5 ? -1.0 : 1.0;
+					const double D = Side * Track + (Rng.FRandRange(-1.0, 1.0) + Rng.FRandRange(-1.0, 1.0)) * 1.6;
+					const double Drift = Rng.FRandRange(-0.25, 0.25);
+					const FLinearColor Rubber = Asphalt * Rng.FRandRange(0.3, 0.75);
+					auto Q = [&](double T, double Dd) { return End == 0 ? P(T, Dd, 0.02) : P(L - T, -Dd, 0.02); };
+					Marks.Quad(Q(T0, D - W / 2), Q(T0, D + W / 2), Q(T0 + Len, D + Drift + W / 2), Q(T0 + Len, D + Drift - W / 2), F.Up, Rubber);
+				}
+			}
+
 			// Aiming point blocks and touchdown zone bars on longer runways.
 			const double Inner = FMath::Max(3.5, 0.24 * R.WidthM);
 			if (L > 1200)
@@ -940,7 +960,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		// lines, and without them the photo's grass showed right up to the yellow edge. They sit under
 		// the aprons, so taxilanes across an apron keep the apron's concrete either side.
 		const double Shoulder = Pv.Kind == FPavement::EKind::Taxiway ? FMath::Clamp(Pv.WidthM / 3.0, 2.0, 7.5) : 0.0;
-		const FLinearColor ShoulderAsphalt = TaxiAsphalt * 1.35f;
+		const FLinearColor ShoulderAsphalt = TaxiAsphalt * 1.2f;
 		if (Shoulder > 0.0)
 		{
 			for (int32 K = 0; K + 1 < P.Num(); ++K)
@@ -951,7 +971,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			{
 				const int32* Use = TaxiNodeUse.Find(FIntPoint(FMath::RoundToInt32(P[K].X), FMath::RoundToInt32(P[K].Y)));
 				const bool bJunction = (Use && *Use > 1) || K == 0 || K == P.Num() - 1;
-				Surface.Disc(P[K], HW + Shoulder + (bJunction ? 10.0 : 0.0), -0.17, ShoulderAsphalt);
+				Surface.Disc(P[K], HW + Shoulder + (bJunction ? 4.0 : 0.0), -0.17, ShoulderAsphalt);
 				if (bJunction)
 				{
 					Surface.Disc(P[K], HW + 6.0, -0.09, TaxiAsphalt);   // the fillet: wider full-strength pavement in the corners
@@ -2393,6 +2413,27 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			Mesh->SetMaterial(Section, Mat);
 		}
 		Buildings->SetMaterial(0, Mat);
+	}
+	// The runways, taxiways and aprons get M_Pavement's slabs and mottling, its grid along the
+	// longest runway so the joints line up with the airfield.
+	if (UMaterialInterface* PaveMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Pavement.M_Pavement")))
+	{
+		UMaterialInstanceDynamic* Pave = UMaterialInstanceDynamic::Create(PaveMat, this);
+		int32 Longest = -1;
+		for (int32 Ri = 0; Ri < RunwayAxes.Num(); ++Ri)
+		{
+			if (Longest < 0 || FVector2D::Distance(RunwayAxes[Ri].Key, RunwayAxes[Ri].Value) > FVector2D::Distance(RunwayAxes[Longest].Key, RunwayAxes[Longest].Value))
+			{
+				Longest = Ri;
+			}
+		}
+		if (Longest >= 0)
+		{
+			const FVector D = World(RunwayAxes[Longest].Value, 0.0) - World(RunwayAxes[Longest].Key, 0.0);
+			Pave->SetScalarParameterValue(TEXT("GridYaw"), float(FMath::Atan2(D.Y, D.X)));
+		}
+		Mesh->SetMaterial(0, Pave);
+		Mesh->SetMaterial(2, Pave);
 	}
 	if (UMaterialInterface* BuildingMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Building.M_Building")))
 	{

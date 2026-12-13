@@ -682,10 +682,16 @@ void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double
 			switch (I.Kind)
 			{
 			case 'P':
-				Top.Block(K.Body, U - S * 0.28, V - S * 0.28, U + S * 0.28, V + S * 0.28, 0.007, Bezel);
-				K.Light(Top, U, V - S * 0.12, S * 0.38, S * 0.1, 0.0075, Unlit);
-				K.Light(Top, U, V + S * 0.1, S * 0.38, S * 0.1, 0.0075, Unlit);
+			{
+				// A switch-light: a low dark bezel on the panel, the square cap standing a few
+				// millimetres proud of it with its two legend windows inset in a dark glass face.
+				const FMatScope M(K.Body, ECockpitMat::Rubber);
+				Top.Block(K.Body, U - S * 0.3, V - S * 0.3, U + S * 0.3, V + S * 0.3, 0.0015, Bezel * 2.0f);
+				Top.Block(K.Body, U - S * 0.25, V - S * 0.25, U + S * 0.25, V + S * 0.25, 0.0055, Bezel);
+				K.Light(Top, U, V - S * 0.1, S * 0.36, S * 0.13, 0.0057, Unlit);
+				K.Light(Top, U, V + S * 0.1, S * 0.36, S * 0.13, 0.0057, Unlit);
 				break;
+			}
 			case 'K':
 				K.Dial(Top, U, V, S * 0.2, Cream);
 				break;
@@ -694,20 +700,45 @@ void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double
 				K.Dial(Top, U, V, S * 0.2, Cream, false);
 				break;
 			case 'T':
-				Top.Block(K.Body, U - S * 0.11, V - S * 0.11, U + S * 0.11, V + S * 0.11, 0.003, Bezel);
-				Top.Block(K.Body, U - 0.0015, V, U + 0.0015, V + S * 0.2, 0.016, Knob * 0.7f);
+			{
+				// A toggle: a round nut on the panel and a tapered steel bat leaning up from it.
+				const FMatScope M(K.Body, ECockpitMat::Metal);
+				K.Body.Rod(Top.P(U, V, 0.0), Top.P(U, V, 0.003), S * 0.1, Steel777 * 0.7f, 12);
+				K.Body.Tube(Top.P(U, V, 0.003), Top.P(U, V + S * 0.12, 0.017), 0.0022, 0.0016, Steel777, 8);
 				break;
+			}
 			case 'Y':
 				// A light switch: only its base here, its lever is a part that flips with the switch.
 				Top.Block(K.Body, U - S * 0.11, V - S * 0.11, U + S * 0.11, V + S * 0.11, 0.003, Bezel);
 				break;
 			case 'G':
-				Top.Block(K.Body, U - S * 0.22, V - S * 0.27, U + S * 0.22, V + S * 0.27, 0.012, Red * 0.35f);
+			{
+				// A guarded switch-light: the dark cap under a red hinged guard open at the bottom.
+				const FMatScope M(K.Body, ECockpitMat::Rubber);
+				Top.Block(K.Body, U - S * 0.28, V - S * 0.3, U + S * 0.28, V + S * 0.3, 0.0015, Bezel * 2.0f);
+				Top.Block(K.Body, U - S * 0.2, V - S * 0.22, U + S * 0.2, V + S * 0.22, 0.005, Bezel);
+				K.Light(Top, U, V, S * 0.3, S * 0.14, 0.0052, Unlit);
+				K.Body.Mat = ECockpitMat::Paint;
+				const FLinearColor Gd(0.085f, 0.008f, 0.006f);   // a deep red, darker than the lit warning red
+				Top.Block(K.Body, U - S * 0.28, V - S * 0.3, U - S * 0.24, V + S * 0.3, 0.012, Gd);
+				Top.Block(K.Body, U + S * 0.24, V - S * 0.3, U + S * 0.28, V + S * 0.3, 0.012, Gd);
+				Top.Block(K.Body, U - S * 0.28, V + S * 0.26, U + S * 0.28, V + S * 0.3, 0.012, Gd);
+				const FFace Lid { Top.P(0, 0, 0.012), Top.Right, Top.Up, Top.Normal };
+				Lid.Rect(K.Body, U - S * 0.28, V - S * 0.1, U + S * 0.28, V + S * 0.3, 0.002, Gd);
 				break;
+			}
 			case 'H':
-				Top.Block(K.Body, U - S * 0.35, V - S * 0.14, U + S * 0.35, V + S * 0.14, 0.03, Cream * 0.8f);
-				K.Light(Top, U, V, S * 0.3, S * 0.12, 0.0305, Red * 0.08f);
+			{
+				// A fire handle: a T grip on a short stem out of its slot, the warning light in the grip.
+				const FMatScope M(K.Body, ECockpitMat::Rubber);
+				Top.Block(K.Body, U - S * 0.36, V - S * 0.08, U + S * 0.36, V + S * 0.08, 0.002, Bezel);
+				K.Body.Mat = ECockpitMat::Metal;
+				K.Body.Rod(Top.P(U, V, 0.0), Top.P(U, V, 0.02), S * 0.06, Steel777 * 0.6f, 10);
+				K.Body.Mat = ECockpitMat::Paint;
+				Top.Block(K.Body, U - S * 0.36, V - S * 0.13, U + S * 0.36, V + S * 0.13, 0.032, Cream * 0.8f);
+				K.Light(Top, U, V, S * 0.32, S * 0.13, 0.0322, Red * 0.08f);
 				break;
+			}
 			case 'D':
 				Top.Block(K.Body, U - S * 0.45, V - S * 0.2, U + S * 0.45, V + S * 0.2, 0.002, Bezel);
 				K.Light(Top, U, V, S * 0.7, S * 0.12, 0.0025, Amber * 0.08f);
@@ -1379,7 +1410,7 @@ void BuildB777Deck(const FCockpitKit& K)
 			K.Body.Box(E(0.322, Yc - 0.011, StandZ), E(0.288, Yc + 0.011, StandZ + 0.006), Bezel * 2.0f);
 			K.Body.Tube(E(0.305, Yc, StandZ + 0.006), E(0.305, Yc, StandZ + 0.02), 0.0018, 0.0014, Knob * 0.6f, 8);
 			K.Body.Mat = ECockpitMat::Paint;
-			const FLinearColor Guard = Red * 0.45f;
+			const FLinearColor Guard(0.085f, 0.008f, 0.006f);
 			K.Body.Box(E(0.32, Yc - 0.0105, StandZ + 0.006), E(0.29, Yc - 0.0085, StandZ + 0.028), Guard);
 			K.Body.Box(E(0.32, Yc + 0.0085, StandZ + 0.006), E(0.29, Yc + 0.0105, StandZ + 0.028), Guard);
 			K.Body.Box(E(0.32, Yc - 0.0105, StandZ + 0.026), E(0.29, Yc + 0.0105, StandZ + 0.03), Guard);
@@ -1467,16 +1498,39 @@ void BuildB777Deck(const FCockpitKit& K)
 		// stowage box forward and outboard, and a chart holder slot aft.
 		{
 			const FMatScope M(K.Body, ECockpitMat::Leather);
-			K.Body.Box(E(0.2, Y + Out * 0.43, -0.48), E(-0.3, Y + Out * 0.53, -0.45), Hood777 * 2.5f);
+			Pillow(K, E, FVector(-0.05, Y + Out * 0.48, -0.462), FVector(0.25, 0.05, 0.02), 0, 0.35, Hood777 * 2.5f);
 		}
-		K.Body.Box(E(0.53, Y + Out * 0.58, -0.48), E(0.41, Y + Out * 0.70, -0.43), Hood777 * 3.0f);
-		K.Body.Box(E(0.52, Y + Out * 0.595, -0.43), E(0.42, Y + Out * 0.685, -0.428), Cream * 0.35f);
-		K.Label(FFace::Flat(E(0.47, Y + Out * 0.64, -0.427)), 0, 0, TEXT("OXYGEN"), 0.009);
+		{
+			// The quick-donning mask's box: a rounded case, its white TEST/RESET flap on top and the
+			// red squeeze levers of the mask's harness showing at the front.
+			const FMatScope M(K.Body, ECockpitMat::Paint);
+			Pillow(K, E, FVector(0.47, Y + Out * 0.64, -0.456), FVector(0.06, 0.06, 0.026), 0, 0.3, Hood777 * 3.0f);
+			Pillow(K, E, FVector(0.46, Y + Out * 0.64, -0.429), FVector(0.045, 0.05, 0.003), 0, 0.3, Cream * 0.4f);
+			K.Body.Mat = ECockpitMat::Rubber;
+			for (const double D : { -0.022, 0.022 })
+			{
+				K.Body.Rod(E(0.535, Y + Out * 0.64 + D, -0.448), E(0.535, Y + Out * 0.64 + D, -0.432), 0.006, Red * 0.35f, 10);
+			}
+		}
+		K.Label(FFace::Flat(E(0.455, Y + Out * 0.64, -0.4255)), 0, 0, TEXT("OXYGEN"), 0.009);
 		K.Control(S == 0 ? TEXT("CAPTAIN") : TEXT("FIRST OFFICER"), TEXT("OXYGEN MASK"), ECockpitControl::Button, E(0.47, Y + Out * 0.64, -0.43), 0.05,
 			TEXT("squeeze the red levers to pull out the quick-donning mask; TEST/RESET checks the flow"));
-		K.Body.Box(E(-0.1, Y + Out * 0.6, -0.48), E(-0.4, Y + Out * 0.7, -0.4), Hood777 * 2.0f);
-		K.Body.Box(E(0.42, Y + Out * 0.47 - 0.05, -0.48), E(0.32, Y + Out * 0.47 + 0.05, -0.455), Hood777 * 2.0f);   // tiller
-		K.Label(FFace::Flat(E(0.30, Y + Out * 0.47, -0.479)), 0, 0, TEXT("TILLER"), 0.007);
+		{
+			// The chart holder aft, a rounded bin.
+			const FMatScope M(K.Body, ECockpitMat::Paint);
+			Pillow(K, E, FVector(-0.25, Y + Out * 0.65, -0.44), FVector(0.15, 0.05, 0.04), 0, 0.3, Hood777 * 2.0f);
+		}
+		{
+			// The tiller: a small wheel on a boss, with a spinner knob on its rim.
+			const FMatScope M(K.Body, ECockpitMat::Rubber);
+			const FVector Tc = E(0.37, Y + Out * 0.47, -0.465);
+			K.Body.Rod(E(0.37, Y + Out * 0.47, -0.482), Tc, 0.03, Hood777 * 2.0f, 16);
+			K.Body.Rod(Tc, Tc + FVector(0, 0, 0.012), 0.055, Bezel * 2.0f, 24);
+			K.Body.Rod(Tc + FVector(0, 0, 0.012), Tc + FVector(0, 0, 0.016), 0.015, Steel777 * 0.6f, 12);
+			const FVector Spin = Tc + (E(0.33, Y + Out * 0.47 + Out * 0.025, 0) - E(0.37, Y + Out * 0.47, 0));
+			K.Body.Rod(Spin + FVector(0, 0, 0.012), Spin + FVector(0, 0, 0.04), 0.008, Bezel * 2.5f, 10);
+		}
+		K.Label(FFace::Flat(E(0.30, Y + Out * 0.47, -0.4795)), 0, 0, TEXT("TILLER"), 0.007);
 		const TCHAR* Who = S == 0 ? TEXT("CAPTAIN") : TEXT("FIRST OFFICER");
 		K.Control(Who, TEXT("TILLER"), ECockpitControl::Knob, E(0.37, Y + Out * 0.47, -0.455), 0.05, TEXT("steers the nose wheel on the ground, up to 70 degrees"));
 		K.Control(Who, TEXT("A/P DISCONNECT"), ECockpitControl::Button, E(0.55, Y + Out * 0.17, -0.49), 0.02, TEXT("button on the yoke's outer horn, disconnects the autopilot"));
@@ -1488,6 +1542,11 @@ void BuildB777Deck(const FCockpitKit& K)
 		K.Body.Quad(E(0.55, Yi + Out * 0.03, Ztop + 0.001), E(-0.45, Yi + Out * 0.03, Ztop + 0.001), E(-0.45, Yi - Out * 0.004, Ztop - 0.035), E(0.55, Yi - Out * 0.004, Ztop - 0.035),
 			FVector(0, -Out, 1).GetSafeNormal(), Tan777 * 0.65f);
 		K.Body.Box(E(0.53, Y + Out * 0.54, Ztop), E(-0.43, Y + Out * 0.705, Ztop + 0.002), Tan777 * 0.55f);
+		{
+			// A rounded nosing along the console's inboard top edge, where a hand rests.
+			const FMatScope M(K.Body, ECockpitMat::Lining);
+			K.Body.Rod(E(0.55, Yi + Out * 0.012, Ztop - 0.012), E(-0.45, Yi + Out * 0.012, Ztop - 0.012), 0.016, Tan777 * 0.7f, 16);
+		}
 		const FFace Inboard = FFace::Axes(E(-0.12, Yi - Out * 0.0045, -0.7), FVector(Out, 0, 0), FVector(0, 0, 1), E(-0.12, Y, -0.7));
 		Inboard.Rect(K.Body, -0.13, -0.06, 0.13, 0.06, 0.0, Bezel);
 		for (int32 Sl = 0; Sl < 7; ++Sl)

@@ -165,13 +165,16 @@ namespace
 	}
 
 	/**
-	 * Whether the terrarium pixel under a point and its eight neighbours are all exactly sea level.
-	 * Where the topobathymetric data has no soundings it leaves the sea flat at 0 (off Los Angeles
-	 * and in Jamaica Bay from level 12 on), which no land is to the centimetre. A missing tile is
-	 * never sea.
+	 * Whether the terrarium pixel under a point and its eight neighbours all lie at sea level or
+	 * below. Where the topobathymetric data has no soundings it leaves the sea at 0 (off Los Angeles
+	 * and in Jamaica Bay from level 12 on), with a band of small values either side of it for a
+	 * couple of kilometres off the beach. Outside the places where land lies below the sea, that is
+	 * anything up to 40 cm above it (the surf zone and wet sand at most) with no higher pixel round it; inside them only a flat 0 to the
+	 * centimetre counts, which no polder is. A missing tile is never sea.
 	 */
-	bool FlatSea(const FOpenTerrainServer::FTileMap& Tiles, int32 K, double Lat, double Lon)
+	bool SeaLevel(const FOpenTerrainServer::FTileMap& Tiles, int32 K, double Lat, double Lon, bool bBasin)
 	{
+		const float Lo = bBasin ? -0.02f : -1e9f, Hi = bBasin ? 0.02f : 0.4f;
 		const int32 N = (1 << K) * 256;
 		const FVector2D P = TerrariumPixel(K, Lat, Lon);
 		const int32 X0 = FMath::RoundToInt32(P.X), Y0 = FMath::RoundToInt32(P.Y);
@@ -181,7 +184,12 @@ namespace
 			{
 				const int32 X = (((X0 + I) % N) + N) % N, Y = FMath::Clamp(Y0 + J, 0, N - 1);
 				const TSharedPtr<const FOpenTerrainServer::FHeights>* T = Tiles.Find(FOpenTerrainServer::Key(K, X / 256, Y / 256));
-				if (!T || !T->IsValid() || FMath::Abs((**T)[(Y % 256) * 256 + X % 256]) > 0.02f)
+				if (!T || !T->IsValid())
+				{
+					return false;
+				}
+				const float H = (**T)[(Y % 256) * 256 + X % 256];
+				if (H < Lo || H > Hi)
 				{
 					return false;
 				}
@@ -393,7 +401,7 @@ namespace
 
 		// The water mask (extension 2), so Cesium draws the sea, bays and estuaries with its water
 		// material. Terrarium carries bathymetry, so water is wherever the raw height is below sea
-		// level, or flat at exactly sea level where there are no soundings (see FlatSea). Lakes above
+		// level, or at sea level where there are no soundings (see SeaLevel). Lakes above
 		// it stay land; see WaterDepth for land below it. The ground round runways is always land.
 		// One byte when the tile is all land or all water, else 256 x 256 from the north-west corner,
 		// east then south.
@@ -410,7 +418,8 @@ namespace
 					const double H = SampleMsl(Tiles, K, La, Ln);
 					Lo = FMath::Min(Lo, H);
 					Hi = FMath::Max(Hi, H);
-					Flat += FMath::Abs(H) <= 0.02 && WaterDepth(La, Ln) > -100.0 && FlatSea(Tiles, K, La, Ln);
+					const double D = WaterDepth(La, Ln);
+					Flat += H <= 0.4 && D > -100.0 && SeaLevel(Tiles, K, La, Ln, D < -1.0);
 				}
 			}
 			// Coarse tiles (below level 10, pixels over 150 m) sample heights that smear the sea over
@@ -437,7 +446,7 @@ namespace
 					{
 						const double Lon = West + Size * (Col + 0.5) / 256.0;
 						const double H = SampleMsl(Tiles, K, Lat, Lon), Depth = WaterDepth(Lat, Lon);
-						const bool bWater = H < FMath::Min(Depth, Coarse) || (FMath::Abs(H) <= 0.02 && Depth > -100.0 && FlatSea(Tiles, K, Lat, Lon));
+						const bool bWater = H < FMath::Min(Depth, Coarse) || (H <= 0.4 && Depth > -100.0 && Coarse == 0.0 && SeaLevel(Tiles, K, Lat, Lon, Depth < -1.0));
 						Mask[Row * 256 + Col] = bWater ? 255 : 0;
 						Wet += bWater;
 					}

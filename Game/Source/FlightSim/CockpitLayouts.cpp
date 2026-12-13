@@ -15,6 +15,12 @@ const FLinearColor BoeingGrey(0.06f, 0.07f, 0.077f), AirbusBlue(0.045f, 0.06f, 0
 	Red(0.9f, 0.08f, 0.05f), Amber(0.95f, 0.55f, 0.08f), Green(0.15f, 0.85f, 0.3f), Cyan(0.3f, 0.75f, 0.95f), White(0.85f, 0.85f, 0.8f),
 	Tan(0.16f, 0.13f, 0.1f), CessnaGrey(0.04f, 0.042f, 0.045f);
 
+// The 777's warm tan panels, its darker MCP housing and its dark brown glareshield hood, matched by
+// eye to photos of 777-200LR and -300ER flight decks on Wikimedia Commons, as linear colours.
+const FLinearColor Tan777(0.115f, 0.085f, 0.055f),   // the grey-brown of the photos (was a lighter, redder tan)
+	 Mcp777(0.11f, 0.075f, 0.045f), Hood777(0.035f, 0.026f, 0.02f),
+	Cream(0.55f, 0.52f, 0.44f), Unlit(0.09f, 0.09f, 0.085f), Steel777(0.22f, 0.22f, 0.23f);
+
 /** A point in the eye frame (x forward, y right, z up from the captain's eye). */
 struct FEye
 {
@@ -140,27 +146,28 @@ void TrimWheel(const FCockpitKit& K, const FVector& Centre, double Dia, double W
 }
 
 /** Boeing's control column and ram's-horn yoke: the column pitches about Base, the yoke turns about Hub. */
-void BoeingYoke(const FCockpitKit& K, bool bLeft, const FVector& Base, const FVector& Hub, double TopW, double BottomW, double Height)
+void BoeingYoke(const FCockpitKit& K, bool bLeft, const FVector& Base, const FVector& Hub, double TopW, double BottomW, double Height,
+	const FLinearColor& Paint = Glare * 1.8f, const FLinearColor& Grip = Glare * 2.8f)
 {
 	// The column: a rubber boot at the floor, then a round post tapering up to the hub, capped by
 	// the flat-faced housing that carries the checklist clip.
 	FDeck* Col = K.Pivot(bLeft ? UCockpitComponent::YokeL : UCockpitComponent::YokeR, Base);
 	Col->Mat = ECockpitMat::Rubber;
-	Col->Tube(Base, Base + FVector(0, 0, 0.12), 0.085, 0.05, Glare * 1.4f, 12);
+	Col->Tube(Base, Base + FVector(0, 0, 0.12), 0.085, 0.05, Grip * 0.5f, 20);
 	Col->Mat = ECockpitMat::Paint;
-	Col->Tube(Base + FVector(0, 0, 0.1), Hub - FVector(0, 0, 0.05), 0.045, 0.034, Glare * 1.8f, 12);
+	Col->Tube(Base + FVector(0, 0, 0.1), Hub - FVector(0, 0, 0.05), 0.045, 0.034, Paint, 20);
 	// The column's head, a rounded housing, with the logo plate on its face.
-	Col->Rod(Hub + FVector(-0.022, 0, -0.07), Hub + FVector(-0.022, 0, 0.07), 0.034, Glare * 1.6f, 16);
-	Col->Tube(Hub + FVector(-0.022, 0, 0.07), Hub + FVector(-0.022, 0, 0.088), 0.034, 0.02, Glare * 1.6f, 16);
-	Col->Disc(Hub + FVector(-0.022, 0, 0.088), FVector(0, 0, 1), 0.02, Glare * 1.6f, 16);
-	Col->Box(Hub + FVector(-0.058, -0.022, 0.04), Hub + FVector(-0.054, 0.022, 0.068), Glare * 3.5f);   // the logo plate
+	Col->Rod(Hub + FVector(-0.022, 0, -0.07), Hub + FVector(-0.022, 0, 0.07), 0.034, Paint * 0.9f, 16);
+	Col->Tube(Hub + FVector(-0.022, 0, 0.07), Hub + FVector(-0.022, 0, 0.088), 0.034, 0.02, Paint * 0.9f, 16);
+	Col->Disc(Hub + FVector(-0.022, 0, 0.088), FVector(0, 0, 1), 0.02, Paint * 0.9f, 16);
+	Col->Box(Hub + FVector(-0.058, -0.022, 0.04), Hub + FVector(-0.054, 0.022, 0.068), Paint * 1.4f);   // the logo plate
 	// The wheel: a straight bar under the hub turning up at each end into a grip, the ram's horn
 	// shape of the 777 and 737 yokes. Its own pivot so it turns with the ailerons.
 	FDeck* W = K.Pivot(bLeft ? UCockpitComponent::WheelL : UCockpitComponent::WheelR, Hub);
 	const double Wd = TopW / 2, B = BottomW / 2, H = Height * 0.75, R = 0.016;
 	// The wheel's hub, a rounded boss facing the pilot.
-	W->Rod(Hub + FVector(-0.06, 0, -0.012), Hub + FVector(0.01, 0, -0.012), 0.05, Glare * 1.6f, 20);
-	W->Disc(Hub + FVector(-0.061, 0, -0.012), FVector(-1, 0, 0), 0.036, Glare * 2.4f, 20);
+	W->Rod(Hub + FVector(-0.06, 0, -0.012), Hub + FVector(0.01, 0, -0.012), 0.05, Paint * 0.9f, 20);
+	W->Disc(Hub + FVector(-0.061, 0, -0.012), FVector(-1, 0, 0), 0.036, Grip * 0.85f, 20);
 	for (const double S : { -1.0, 1.0 })
 	{
 		const FVector Pts[] = {
@@ -170,13 +177,13 @@ void BoeingYoke(const FCockpitKit& K, bool bLeft, const FVector& Base, const FVe
 			Hub + FVector(-0.018, S * Wd, H * 0.45),
 			Hub + FVector(-0.02, S * (Wd - 0.01), H) };
 		W->Mat = ECockpitMat::Paint;
-		W->Path(Pts, R, Glare * 2.2f);
+		W->Path(Pts, R, Paint * 1.1f);
 		// The grip's thicker leather sleeve, a rounded cap with the trim switches and disconnect
 		// button on the outer horn.
 		W->Mat = ECockpitMat::Leather;
-		W->Tube(Pts[2] + FVector(0, S * 0.006, 0.01), Pts[4], R * 1.35, R * 1.25, Glare * 2.8f, 14);
+		W->Tube(Pts[2] + FVector(0, S * 0.006, 0.01), Pts[4], R * 1.35, R * 1.25, Grip, 14);
 		W->Mat = ECockpitMat::Rubber;
-		W->Rod(Pts[4] - FVector(0, 0, 0.004), Pts[4] + FVector(-0.002, 0, 0.012), R * 1.3, Glare * 2.4f);
+		W->Rod(Pts[4] - FVector(0, 0, 0.004), Pts[4] + FVector(-0.002, 0, 0.012), R * 1.3, Grip * 0.85f);
 		W->Disc(Pts[4] + FVector(-0.002 - R * 1.1, -S * 0.004, 0.004), FVector(-1, 0, 0), 0.0045, FLinearColor(0.35f, 0.03f, 0.02f), 8);   // A/P disconnect
 	}
 	W->Box(Hub + FVector(-0.03, -0.055, 0.0), Hub + FVector(-0.02, 0.055, 0.045), Bezel);   // the checklist clip
@@ -220,73 +227,98 @@ void Seat(const FCockpitKit& K, const FEye& E, double Y, double PanX, double Pan
 }
 
 /**
+ * A cushion: a superellipsoid (a box with rounded edges, Round 0 square to 1 an ellipsoid) centred at
+ * C in the eye frame with half sizes Half along x, y and z, its x and z axes tilted aft by RakeDeg
+ * about y, smooth-shaded from its own analytic normals.
+ */
+void Pillow(const FCockpitKit& K, const FEye& E, const FVector& C, const FVector& Half, double RakeDeg, double Round, const FLinearColor& Col)
+{
+	const double Rk = FMath::DegreesToRadians(RakeDeg);
+	const FVector O = E(0, 0, 0);
+	const FVector Ax = E(FMath::Cos(Rk), 0, FMath::Sin(Rk)) - O, Ay = E(0, 1, 0) - O, Az = E(-FMath::Sin(Rk), 0, FMath::Cos(Rk)) - O;
+	const FVector Ctr = E(C.X, C.Y, C.Z);
+	auto Sp = [](double V, double P) { return FMath::Sign(V) * FMath::Pow(FMath::Abs(V), P); };
+	constexpr int32 Nu = 28, Nv = 14;
+	auto At = [&](int32 Iu, int32 Iv, FVector& Nrm)
+	{
+		const double U = 2 * PI * Iu / Nu, V = -PI / 2 + PI * Iv / Nv;
+		const double Cu = FMath::Cos(U), Su = FMath::Sin(U), Cv = FMath::Cos(V), Sv = FMath::Sin(V);
+		const FVector L(Half.X * Sp(Cv, Round) * Sp(Cu, Round), Half.Y * Sp(Cv, Round) * Sp(Su, Round), Half.Z * Sp(Sv, Round));
+		const FVector Nl(Sp(Cv, 2 - Round) * Sp(Cu, 2 - Round) / Half.X, Sp(Cv, 2 - Round) * Sp(Su, 2 - Round) / Half.Y, Sp(Sv, 2 - Round) / Half.Z);
+		Nrm = (Ax * Nl.X + Ay * Nl.Y + Az * Nl.Z).GetSafeNormal();
+		if (Nrm.IsNearlyZero())
+		{
+			Nrm = Az * FMath::Sign(Sv);
+		}
+		return Ctr + Ax * L.X + Ay * L.Y + Az * L.Z;
+	};
+	for (int32 Iv = 0; Iv < Nv; ++Iv)
+	{
+		for (int32 Iu = 0; Iu < Nu; ++Iu)
+		{
+			FVector N0, N1, N2, N3;
+			const FVector P0 = At(Iu, Iv, N0), P1 = At(Iu + 1, Iv, N1), P2 = At(Iu + 1, Iv + 1, N2), P3 = At(Iu, Iv + 1, N3);
+			K.Body.Tri(P0, P1, P2, N0, N1, N2, Col);
+			K.Body.Tri(P0, P2, P3, N0, N2, N3, Col);
+		}
+	}
+}
+
+/**
  * A 777 pilot seat: the base on its floor tracks, a cushioned pan with a front bolster, a back
  * raked aft with side bolsters and a sheepskin centre, a separate headrest and padded armrests on
  * tubes. Y is the seat's centre line; PanX and PanZ the pan's centre and top from the eye.
  */
 void Seat777(const FCockpitKit& K, const FEye& E, double Y, double PanX, double PanZ, double Floor)
 {
-	const FLinearColor Leather(0.05f, 0.052f, 0.06f), Sheep(0.16f, 0.15f, 0.13f), Metal(0.08f, 0.08f, 0.085f);
+	// As in photos of the 777's deck: a beige moulded shell round the back and base, grey wool
+	// covers on the cushions, a dark grey headrest and beige armrests.
+	const FLinearColor Shell = Tan777 * 1.45f, Wool(0.062f, 0.058f, 0.054f), Head(0.03f, 0.03f, 0.034f), Metal(0.08f, 0.08f, 0.085f);
 	const double W = 0.25;
 	FDeck& B = K.Body;
-	const FMatScope Restore(B, ECockpitMat::Metal);   // the tracks, base and post first
+	const FMatScope Restore(B, ECockpitMat::Metal);   // the tracks and post first
 	for (const double S : { -1.0, 1.0 })
 	{
-		K.Body.Box(E(PanX + 0.35, Y + S * 0.16 - 0.015, Floor), E(PanX - 0.35, Y + S * 0.16 + 0.015, Floor + 0.03), Metal);   // tracks
+		B.Box(E(PanX + 0.35, Y + S * 0.16 - 0.015, Floor), E(PanX - 0.35, Y + S * 0.16 + 0.015, Floor + 0.03), Metal);   // tracks
+		B.Rod(E(PanX + 0.3, Y + S * 0.16, Floor + 0.04), E(PanX - 0.3, Y + S * 0.16, Floor + 0.04), 0.012, Metal, 10);
 	}
-	K.Body.Box(E(PanX + 0.18, Y - 0.15, Floor + 0.03), E(PanX - 0.18, Y + 0.15, PanZ - 0.16), Metal);
-	K.Body.Tube(E(PanX, Y, Floor + 0.1), E(PanX, Y, PanZ - 0.1), 0.06, 0.05, Metal);
-	// The pan, and its front bolster under the knees.
-	B.Mat = ECockpitMat::Leather;
-	K.Body.Box(E(PanX + 0.2, Y - W, PanZ - 0.13), E(PanX - 0.24, Y + W, PanZ - 0.02), Leather);
+	B.Rod(E(PanX, Y, Floor + 0.05), E(PanX, Y, PanZ - 0.12), 0.055, Metal, 16);
+	// The base's shroud, and the pan's frame under the cushion.
+	B.Mat = ECockpitMat::Paint;
+	const double BaseTop = PanZ - 0.13;
+	Pillow(K, E, FVector(PanX, Y, (Floor + 0.03 + BaseTop) / 2), FVector(0.2, 0.17, (BaseTop - Floor - 0.03) / 2), 0, 0.25, Shell * 0.8f);
+	Pillow(K, E, FVector(PanX - 0.02, Y, PanZ - 0.1), FVector(0.25, W + 0.01, 0.04), 0, 0.3, Shell);
+	// The seat cushion with its wool cover, fuller at the front under the knees.
 	B.Mat = ECockpitMat::Fabric;
-	K.Body.Box(E(PanX + 0.18, Y - W * 0.82, PanZ - 0.02), E(PanX - 0.22, Y + W * 0.82, PanZ), Sheep);
-	B.Mat = ECockpitMat::Leather;
-	K.Body.Box(E(PanX + 0.26, Y - W, PanZ - 0.12), E(PanX + 0.2, Y + W, PanZ + 0.015), Leather);
-	// The back: one slab raked about 15 degrees aft, with raised side bolsters and the sheepskin
-	// centre standing a little proud of it.
-	const double BackZ0 = PanZ - 0.02, BackZ1 = PanZ + 0.62, Rake = FMath::Tan(FMath::DegreesToRadians(15.0));
-	auto Slab = [&](double X0, double Y0, double Y1, double Z0, double Z1, double Depth, const FLinearColor& Col)
-	{
-		// A box whose front face leans aft with the rake: front at X0 at the bottom.
-		const double Xt = X0 - (Z1 - Z0) * Rake;
-		const FVector F0 = E(X0, Y0, Z0), F1 = E(X0, Y1, Z0), F2 = E(Xt, Y1, Z1), F3 = E(Xt, Y0, Z1);
-		const FVector Bk = E(-Depth, 0, 0) - E(0, 0, 0);
-		const FVector N = FVector::CrossProduct(F1 - F0, F3 - F0).GetSafeNormal();
-		const FVector Front = FVector::DotProduct(N, -Bk) > 0 ? N : -N;
-		K.Body.Quad(F0, F1, F2, F3, Front, Col);
-		K.Body.Quad(F0 + Bk, F1 + Bk, F2 + Bk, F3 + Bk, -Front, Col * 0.8f);
-		K.Body.Quad(F3, F2, F2 + Bk, F3 + Bk, FVector(0, 0, 1), Col);
-		K.Body.Quad(F0, F3, F3 + Bk, F0 + Bk, (F0 - F1).GetSafeNormal(), Col * 0.9f);
-		K.Body.Quad(F1, F2, F2 + Bk, F1 + Bk, (F1 - F0).GetSafeNormal(), Col * 0.9f);
-	};
-	const double Xb = PanX - 0.25;
-	Slab(Xb, Y - W, Y + W, BackZ0, BackZ1, 0.1, Leather);
-	B.Mat = ECockpitMat::Fabric;
-	Slab(Xb + 0.015, Y - W * 0.7, Y + W * 0.7, BackZ0 + 0.03, BackZ1 - 0.03, 0.02, Sheep);
-	B.Mat = ECockpitMat::Leather;
+	Pillow(K, E, FVector(PanX - 0.02, Y, PanZ - 0.04), FVector(0.23, W - 0.02, 0.05), -4, 0.35, Wool);
+	// The back: a beige shell raked aft with wings round the sides, the wool-covered cushion in it.
+	const double Rake = 14.0, Rt = FMath::Tan(FMath::DegreesToRadians(Rake));
+	const double Bz0 = PanZ, Bz1 = PanZ + 0.66, Bzm = (Bz0 + Bz1) / 2, Bx = PanX - 0.27;
+	B.Mat = ECockpitMat::Paint;
+	Pillow(K, E, FVector(Bx - 0.03 - (Bzm - Bz0) * Rt, Y, Bzm), FVector(0.06, W + 0.015, (Bz1 - Bz0) / 2 + 0.02), Rake, 0.3, Shell);
 	for (const double S : { -1.0, 1.0 })
 	{
-		Slab(Xb + 0.05, FMath::Min(Y + S * W, Y + S * (W - 0.05)), FMath::Max(Y + S * W, Y + S * (W - 0.05)), BackZ0, BackZ1 - 0.12, 0.06, Leather * 1.2f);
+		Pillow(K, E, FVector(Bx + 0.02 - (Bzm - 0.05 - Bz0) * Rt, Y + S * (W - 0.01), Bzm - 0.05), FVector(0.05, 0.03, (Bz1 - Bz0) / 2 - 0.06), Rake, 0.4, Shell * 1.05f);
 	}
-	// The headrest, a hand's width above the back.
-	const double Hz0 = BackZ1 + 0.04, Hx = PanX - 0.25 - (Hz0 - BackZ0) * Rake;
-	K.Body.Box(E(Hx, Y - 0.14, Hz0), E(Hx - 0.1, Y + 0.14, Hz0 + 0.17), Leather * 1.1f);
 	B.Mat = ECockpitMat::Fabric;
-	K.Body.Box(E(Hx + 0.01, Y - 0.1, Hz0 + 0.02), E(Hx - 0.02, Y + 0.1, Hz0 + 0.15), Sheep);
+	Pillow(K, E, FVector(Bx + 0.03 - (Bzm - Bz0) * Rt, Y, Bzm - 0.01), FVector(0.045, W - 0.05, (Bz1 - Bz0) / 2 - 0.04), Rake, 0.4, Wool);
+	// The headrest above the shell, on two posts.
+	const double Hz = Bz1 + 0.12, Hx = Bx - (Hz - Bz0) * Rt;
 	B.Mat = ECockpitMat::Metal;
-	for (const double S : { -0.07, 0.07 })
+	for (const double S : { -0.08, 0.08 })
 	{
-		K.Body.Tube(E(Hx - 0.05, Y + S, BackZ1 - 0.02), E(Hx - 0.05, Y + S, Hz0 + 0.02), 0.007, 0.007, Metal, 8);
+		B.Rod(E(Hx - 0.04 + 0.1 * Rt, Y + S, Hz - 0.12), E(Hx - 0.04, Y + S, Hz), 0.007, Metal, 8);
 	}
-	// Armrests on both sides, pads on short tubes from the back.
+	B.Mat = ECockpitMat::Leather;
+	Pillow(K, E, FVector(Hx - 0.01, Y, Hz), FVector(0.06, 0.16, 0.085), Rake, 0.4, Head);
+	// The armrests: beige pads hinged on the shell's sides.
 	for (const double S : { -1.0, 1.0 })
 	{
-		const double Ya = Y + S * (W + 0.035), Az = PanZ + 0.2;
-		B.Mat = ECockpitMat::Leather;
-		K.Body.Box(E(PanX + 0.12, Ya - 0.035, Az), E(PanX - 0.26, Ya + 0.035, Az + 0.05), Leather * 1.3f);
+		const double Ya = Y + S * (W + 0.05), Az = PanZ + 0.2;
+		B.Mat = ECockpitMat::Paint;
+		Pillow(K, E, FVector(PanX - 0.08, Ya, Az), FVector(0.19, 0.035, 0.028), 0, 0.4, Shell * 1.1f);
 		B.Mat = ECockpitMat::Metal;
-		K.Body.Tube(E(PanX - 0.24, Ya, Az), E(PanX - 0.3, Ya, BackZ0 + 0.1), 0.012, 0.012, Metal, 8);
+		B.Rod(E(PanX - 0.25, Ya, Az), E(PanX - 0.3, Ya - S * 0.03, Az - 0.02), 0.012, Metal, 8);
 	}
 }
 
@@ -552,11 +584,6 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 
 namespace
 {
-// The 777's warm tan panels, its darker MCP housing and its dark brown glareshield hood, matched by
-// eye to photos of 777-200LR and -300ER flight decks on Wikimedia Commons, as linear colours.
-const FLinearColor Tan777(0.115f, 0.085f, 0.055f),   // the grey-brown of the photos (was a lighter, redder tan)
-	 Mcp777(0.11f, 0.075f, 0.045f), Hood777(0.035f, 0.026f, 0.02f),
-	Cream(0.55f, 0.52f, 0.44f), Unlit(0.09f, 0.09f, 0.085f), Steel777(0.22f, 0.22f, 0.23f);
 
 /** One control in a panel's spec: its kind letter, its name and what it does. */
 struct FItem
@@ -1428,7 +1455,8 @@ void BuildB777Deck(const FCockpitKit& K)
 	{
 		const double Y = S * 2 * C, Out = S == 0 ? -1.0 : 1.0;
 		// The hub sits low enough that the yoke's top bar crosses under the PFD and ND from the seat.
-		BoeingYoke(K, S == 0, E(0.52, Y, Floor), E(0.55, Y, -0.58), 0.38, 0.29, 0.195);
+		// The 777's columns are the panels' warm grey-beige, the wheels a lighter grey with dark grips.
+		BoeingYoke(K, S == 0, E(0.52, Y, Floor), E(0.55, Y, -0.58), 0.38, 0.29, 0.195, Tan777 * 1.7f, FLinearColor(0.035f, 0.033f, 0.032f));
 		Pedals(K, S == 0, E(0.92, Y, -0.96), 0.16, 0.15, 0.23);
 		Seat777(K, E, Y, -0.10, -0.70, Floor);
 		{

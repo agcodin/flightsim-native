@@ -164,6 +164,32 @@ namespace
 		return -0.5;
 	}
 
+	/**
+	 * Whether the terrarium pixel under a point and its eight neighbours are all exactly sea level.
+	 * Where the topobathymetric data has no soundings it leaves the sea flat at 0 (off Los Angeles
+	 * and in Jamaica Bay from level 12 on), which no land is to the centimetre. A missing tile is
+	 * never sea.
+	 */
+	bool FlatSea(const FOpenTerrainServer::FTileMap& Tiles, int32 K, double Lat, double Lon)
+	{
+		const int32 N = (1 << K) * 256;
+		const FVector2D P = TerrariumPixel(K, Lat, Lon);
+		const int32 X0 = FMath::RoundToInt32(P.X), Y0 = FMath::RoundToInt32(P.Y);
+		for (int32 J = -1; J <= 1; ++J)
+		{
+			for (int32 I = -1; I <= 1; ++I)
+			{
+				const int32 X = (((X0 + I) % N) + N) % N, Y = FMath::Clamp(Y0 + J, 0, N - 1);
+				const TSharedPtr<const FOpenTerrainServer::FHeights>* T = Tiles.Find(FOpenTerrainServer::Key(K, X / 256, Y / 256));
+				if (!T || !T->IsValid() || FMath::Abs((**T)[(Y % 256) * 256 + X % 256]) > 0.02f)
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
 	/** Cesium's quantized-mesh-1.0 tile with oct-encoded vertex normals. */
 	TArray<uint8> BuildTile(int32 Z, int32 X, int32 Y, const FOpenTerrainServer::FTileMap& Tiles, const TArray<FFlatRunway>& Runways, const TArray<FAirport>& Paved, bool bWaterMask)
 	{
@@ -366,21 +392,25 @@ namespace
 		}
 
 		// The water mask (extension 2), so Cesium draws the sea, bays and estuaries with its water
-		// material. Terrarium carries bathymetry, so water is wherever the raw height is below sea level
-		// (lakes above it stay land; see WaterDepth for land below it). The flattened airport ground
-		// is always land. One byte when the
-		// tile is all land or all water, else 256 x 256 from the north-west corner, east then south.
+		// material. Terrarium carries bathymetry, so water is wherever the raw height is below sea
+		// level, or flat at exactly sea level where there are no soundings (see FlatSea). Lakes above
+		// it stay land; see WaterDepth for land below it. The ground round runways is always land.
+		// One byte when the tile is all land or all water, else 256 x 256 from the north-west corner,
+		// east then south.
 		if (bWaterMask)
 		{
 			// A 33 x 33 look first: most tiles are plainly land (or open sea) and skip the full pass.
 			double Lo = TNumericLimits<double>::Max(), Hi = TNumericLimits<double>::Lowest();
+			int32 Flat = 0;
 			for (int32 J = 0; J <= 32; ++J)
 			{
 				for (int32 I = 0; I <= 32; ++I)
 				{
-					const double H = SampleMsl(Tiles, K, South + Size * J / 32.0, West + Size * I / 32.0);
+					const double La = South + Size * J / 32.0, Ln = West + Size * I / 32.0;
+					const double H = SampleMsl(Tiles, K, La, Ln);
 					Lo = FMath::Min(Lo, H);
 					Hi = FMath::Max(Hi, H);
+					Flat += FMath::Abs(H) <= 0.02 && WaterDepth(La, Ln) > -100.0 && FlatSea(Tiles, K, La, Ln);
 				}
 			}
 			// Coarse tiles (below level 10, pixels over 150 m) sample heights that smear the sea over
@@ -395,7 +425,7 @@ namespace
 			TArray<uint8> Mask;
 			const double Deepest = FMath::Min(WaterDepth(South, West), FMath::Min(WaterDepth(South + Size, West + Size),
 				FMath::Min(WaterDepth(South, West + Size), WaterDepth(South + Size, West))));
-			int32 Wet = Lo > FMath::Min(3.0, Coarse) ? 0 : Hi < FMath::Min(Deepest, Coarse) - 3.0 && Size < 5.0 ? 256 * 256 : -1;
+			int32 Wet = Lo > FMath::Min(3.0, Coarse) ? 0 : (Hi < FMath::Min(Deepest, Coarse) - 3.0 || Flat == 33 * 33) && Size < 5.0 ? 256 * 256 : -1;
 			if (Wet < 0)
 			{
 				Mask.SetNumUninitialized(256 * 256);
@@ -406,7 +436,8 @@ namespace
 					for (int32 Col = 0; Col < 256; ++Col)
 					{
 						const double Lon = West + Size * (Col + 0.5) / 256.0;
-						const bool bWater = SampleMsl(Tiles, K, Lat, Lon) < FMath::Min(WaterDepth(Lat, Lon), Coarse);
+						const double H = SampleMsl(Tiles, K, Lat, Lon), Depth = WaterDepth(Lat, Lon);
+						const bool bWater = H < FMath::Min(Depth, Coarse) || (FMath::Abs(H) <= 0.02 && Depth > -100.0 && FlatSea(Tiles, K, Lat, Lon));
 						Mask[Row * 256 + Col] = bWater ? 255 : 0;
 						Wet += bWater;
 					}

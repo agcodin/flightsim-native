@@ -204,11 +204,28 @@ void AFlightSimHUD::DrawHUD()
 		Frame(FBox2D(At - FVector2D(110, 6) * S, At + FVector2D(110, 26) * S), Panel);
 		Text(TEXT("TAIL STRIKE"), FLinearColor(1.0f, 0.25f, 0.2f), At.X, At.Y, GEngine->GetMediumFont(), true);
 	}
+	if (!Plane->GetRealTimeReason().IsEmpty() && GetWorld()->GetRealTimeSeconds() - Plane->GetRealTimeDropTime() < 12.0)
+	{
+		// Fast time stopped by itself: say why, under the rate box.
+		const FVector2D At(Canvas->ClipX / 2, 80 * S);
+		const FString Why = FString::Printf(TEXT("BACK TO 1X: %s"), *Plane->GetRealTimeReason());
+		float Tw = 0, Th = 0;
+		Canvas->StrLen(GEngine->GetMediumFont(), Why, Tw, Th);
+		Frame(FBox2D(At - FVector2D(Tw / 2 + 14 * S, 6 * S), At + FVector2D(Tw / 2 + 14 * S, 26 * S)), Panel);
+		Text(Why, FLinearColor(1.0f, 0.75f, 0.2f), At.X, At.Y, GEngine->GetMediumFont(), true);
+	}
 	if (Plane->IsPaused() || Plane->GetSimRate() != 1.0)
 	{
-		const FString State = Plane->IsPaused() ? TEXT("PAUSED") : FString::Printf(TEXT("SIM RATE %gX"), Plane->GetSimRate());
+		// With the local solar time where the aircraft is, which runs with the sim rate.
+		FString State = Plane->IsPaused() ? TEXT("PAUSED") : FString::Printf(TEXT("SIM RATE %gX"), Plane->GetSimRate());
+		const AFlightSimGameMode* TimeMode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>();
+		const double Hours = TimeMode ? TimeMode->LocalSolarHours(Plane->FDM->AircraftState.Longitude) : -1.0;
+		if (Hours >= 0)
+		{
+			State += FString::Printf(TEXT("  %02d:%02d LT"), int32(Hours), int32(FMath::Fmod(Hours, 1.0) * 60.0));
+		}
 		const FVector2D At(Canvas->ClipX / 2, 40 * S);
-		Frame(FBox2D(At - FVector2D(90, 6) * S, At + FVector2D(90, 26) * S), Panel);
+		Frame(FBox2D(At - FVector2D(130, 6) * S, At + FVector2D(130, 26) * S), Panel);
 		Text(State, Plane->IsPaused() ? FLinearColor(1.0f, 0.75f, 0.2f) : White, At.X, At.Y, GEngine->GetMediumFont(), true);
 	}
 
@@ -1248,6 +1265,10 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	if (Warning != LastWarning)
 	{
 		UE_LOG(LogTemp, Log, TEXT("WARNING %s at %.0f ft radio, %.0f kt, sink %.0f fpm"), Warning.IsEmpty() ? TEXT("cleared") : *Warning, Radio, Ias, SinkFpm);
+		if (!Warning.IsEmpty())
+		{
+			const_cast<AAircraftPawn*>(Plane)->DropToRealTime(*Warning);
+		}
 	}
 	LastWarning = Warning;
 }

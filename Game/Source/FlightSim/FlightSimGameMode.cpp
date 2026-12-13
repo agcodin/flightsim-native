@@ -292,6 +292,7 @@ void AFlightSimGameMode::EndPlay(const EEndPlayReason::Type Reason)
 		Panels.Reset();
 	}
 	GetWorldTimerManager().ClearTimer(AirportTimer);
+	GetWorldTimerManager().ClearTimer(DayTimer);
 	if (Terrain)
 	{
 		Terrain->Stop();
@@ -722,7 +723,6 @@ void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 			Hour = FCString::Atod(*TimeText);
 		}
 	}
-	double SunElevation = 45;
 	for (TActorIterator<ACesiumSunSky> It(GetWorld()); It; ++It)
 	{
 		if (bNow)
@@ -731,18 +731,95 @@ void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 			It->Month = Today.GetMonth();
 			It->Year = Today.GetYear();
 		}
+		// Local solar time: a time zone of one hour per 15 degrees and no daylight saving. The sun is
+		// worked out for the georeference origin (the start), and since the sun is the same direction
+		// in the world from anywhere, that clock stays right as the aircraft flies away from it.
+		It->TimeZone = FMath::RoundToDouble(Lon / 15.0);
+		It->UseDaylightSavingTime = false;
 		if (Hour >= 0)
 		{
-			// Local solar time: a time zone of one hour per 15 degrees and no daylight saving.
-			It->TimeZone = FMath::RoundToDouble(Lon / 15.0);
-			It->UseDaylightSavingTime = false;
 			It->SolarTime = FMath::Fmod(Hour, 24.0);
-			It->UpdateSun();
 		}
+		ClockTimeZone = It->TimeZone;
+		if (It->DirectionalLight && SunDayIntensity < 0)
+		{
+			SunDayIntensity = It->DirectionalLight->Intensity;
+		}
+	}
+	bDayCycle = !FParse::Param(FCommandLine::Get(), TEXT("FreezeTime"));
+	ApplySun(false);
+	if (bNow)
+	{
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Real time at the airport: %s, %.2f h local solar time"), *Today.ToString(TEXT("%Y-%m-%d")), Hour);
+	}
+	UE_LOG(LogFlightSimWorld, Log, TEXT("Lights at %.0f, exposure EV %.1f to %.1f, day-night cycle %s"), LightBrightness, ExposureMin, ExposureMax, bDayCycle ? TEXT("on") : TEXT("frozen"));
+	GetWorldTimerManager().SetTimer(DayTimer, this, &AFlightSimGameMode::UpdateDayCycle, 1.0f, true, 1.0f);
+}
+
+double AFlightSimGameMode::LocalSolarHours(double Lon) const
+{
+	TActorIterator<ACesiumSunSky> It(GetWorld());
+	return It ? FMath::Fmod(It->SolarTime - ClockTimeZone + Lon / 15.0 + 48.0, 24.0) : -1.0;
+}
+
+void AFlightSimGameMode::UpdateDayCycle()
+{
+	const double Now = GetWorld()->GetRealTimeSeconds();
+	const double RealDt = DayLastReal < 0 ? 0.0 : Now - DayLastReal;
+	DayLastReal = Now;
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (!bDayCycle || !Pawn || RealDt <= 0)
+	{
+		return;
+	}
+	// The aircraft's time dilation is the sim rate (0 while paused).
+	const double GameDt = RealDt * Pawn->CustomTimeDilation;
+	for (TActorIterator<ACesiumSunSky> It(GetWorld()); It; ++It)
+	{
+		double T = It->SolarTime + GameDt / 3600.0;
+		if (T >= 24.0)
+		{
+			const FDateTime Next = FDateTime(It->Year, It->Month, It->Day) + FTimespan::FromDays(1.0);
+			It->Year = Next.GetYear();
+			It->Month = Next.GetMonth();
+			It->Day = Next.GetDay();
+			T -= 24.0;
+		}
+		It->SolarTime = T;
+	}
+	ApplySun(true);
+	// A line every half hour of game time, so a long flight's day and night show in the log.
+	DayLogClock += GameDt;
+	if (DayLogClock >= 1800.0)
+	{
+		DayLogClock = 0;
+		const double Lon = ACesiumGeoreference::GetDefaultGeoreference(GetWorld())->TransformUnrealPositionToLongitudeLatitudeHeight(Pawn->GetActorLocation()).X;
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Day: %.2f h local solar time at the aircraft, lights at %.0f, exposure EV %.1f to %.1f"), LocalSolarHours(Lon), LightBrightness, ExposureMin, ExposureMax);
+	}
+}
+
+void AFlightSimGameMode::ApplySun(bool bPush)
+{
+	UWorld* World = GetWorld();
+	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(World);
+	// The sun's height is measured from the local up where the aircraft is (or the start before
+	// there is one), since a long flight takes it far from the georeference origin.
+	FVector Up = FVector::UpVector;
+	const APlayerController* PC = World->GetFirstPlayerController();
+	if (const APawn* Pawn = PC ? PC->GetPawn() : nullptr; Pawn && Geo)
+	{
+		const FVector Llh = Geo->TransformUnrealPositionToLongitudeLatitudeHeight(Pawn->GetActorLocation());
+		Up = (Geo->TransformLongitudeLatitudeHeightPositionToUnreal(Llh + FVector(0, 0, 1000.0)) - Pawn->GetActorLocation()).GetSafeNormal();
+	}
+	double SunElevation = 45;
+	for (TActorIterator<ACesiumSunSky> It(World); It; ++It)
+	{
+		It->UpdateSun();
 		if (It->DirectionalLight)
 		{
-			// The light shines along its forward vector; the world's up is +Z at the origin.
-			SunElevation = FMath::RadiansToDegrees(FMath::Asin(-It->DirectionalLight->GetForwardVector().Z));
+			// The light shines along its forward vector.
+			SunElevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(-FVector::DotProduct(It->DirectionalLight->GetForwardVector(), Up), -1.0, 1.0)));
 			// The sun lights the sky as well as the ground, so after it sets the light stays on (fading
 			// out by 4 degrees below) to keep the dusk sky. But it still lights every face turned
 			// towards it (buildings, jet bridges, the aircraft), and as the exposure opens up for dusk
@@ -752,28 +829,52 @@ void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 			const double SkyUp = FMath::SmoothStep(-4.0, 0.0, SunElevation);
 			const double DuskNight = 1.0 - FMath::SmoothStep(-6.0, 4.0, SunElevation);
 			const float OnSurfaces = float(FMath::Pow(2.0, -13.0 * DuskNight) * FMath::SmoothStep(-1.0, 0.5, SunElevation));
-			It->DirectionalLight->SetIntensity(It->DirectionalLight->Intensity * float(SkyUp));
+			It->DirectionalLight->SetIntensity(float(FMath::Max(SunDayIntensity, 0.0) * CloudSunFactor * SkyUp));
 			It->DirectionalLight->SetLightingChannels(true, true, false);   // the flight deck is on channel 1
 			It->DirectionalLight->SetDiffuseScale(OnSurfaces);
 			It->DirectionalLight->SetSpecularScale(OnSurfaces);
-			if (SkyUp <= 0.0)
-			{
-				It->DirectionalLight->SetVisibility(false);
-			}
+			It->DirectionalLight->SetVisibility(SkyUp > 0.0);
 		}
 	}
 	// From day to night as the sun goes from 4 degrees above the horizon to 6 below (civil dusk):
 	// the lights dim from a glow that shows in daylight to one that suits the dark, and the
-	// cameras may expose for darkness instead of being held to daylight.
+	// cameras may expose for darkness instead of being held to daylight. Under cloud the day is
+	// a few stops darker.
 	const double Night = 1.0 - FMath::SmoothStep(-6.0, 4.0, SunElevation);
 	LightBrightness = FMath::Lerp(400.0, 2.5, Night);
-	ExposureMin = FMath::Lerp(12.0, -1.0, Night);
+	ExposureMin = FMath::Lerp(12.0, -1.0, Night) - CloudEv * (1.0 - Night);
 	ExposureMax = FMath::Lerp(15.0, 1.0, Night);
-	if (bNow)
+	if (!bPush || (FMath::Abs(LightBrightness - PushedBrightness) < 0.01 * FMath::Max(PushedBrightness, 1.0) && FMath::Abs(ExposureMin - PushedExposure) < 0.05))
 	{
-		UE_LOG(LogFlightSimWorld, Log, TEXT("Real time at the airport: %s, %.2f h local solar time"), *Today.ToString(TEXT("%Y-%m-%d")), Hour);
+		if (!bPush)
+		{
+			PushedBrightness = LightBrightness;
+			PushedExposure = ExposureMin;
+		}
+		return;
 	}
-	UE_LOG(LogFlightSimWorld, Log, TEXT("Sun %.1f degrees up; lights at %.0f, exposure EV %.1f to %.1f"), SunElevation, LightBrightness, ExposureMin, ExposureMax);
+	PushedBrightness = LightBrightness;
+	PushedExposure = ExposureMin;
+	for (TActorIterator<AAircraftPawn> It(World); It; ++It)
+	{
+		It->SetExposureRange(ExposureMin, ExposureMax);
+		It->SetLightBrightness(LightBrightness);
+	}
+	for (const TPair<FString, TObjectPtr<AAirportActor>>& A : Airports)
+	{
+		if (A.Value)
+		{
+			A.Value->SetLightBrightness(LightBrightness);
+		}
+	}
+	for (TActorIterator<ACityScenery> It(World); It; ++It)
+	{
+		It->SetLightBrightness(LightBrightness);
+	}
+	for (TActorIterator<ANightLights> It(World); It; ++It)
+	{
+		It->SetLightBrightness(LightBrightness);
+	}
 }
 
 void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
@@ -817,7 +918,6 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 			{
 				It->DirectionalLight->bCastCloudShadows = true;
 				It->DirectionalLight->CloudShadowStrength = 1.0f;
-				It->DirectionalLight->SetIntensity(It->DirectionalLight->Intensity * float(Cover->Sun));
 				It->DirectionalLight->MarkRenderStateDirty();
 			}
 			if (It->SkyLight)
@@ -829,7 +929,9 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 			}
 		}
 		// Under a thick deck the day is a few stops darker, so let the cameras expose for it.
-		ExposureMin -= FMath::Log2(1.0 / FMath::Max(Cover->Sun, 0.25));
+		CloudSunFactor = Cover->Sun;
+		CloudEv = FMath::Log2(1.0 / FMath::Max(Cover->Sun, 0.25));
+		ApplySun(false);
 		UE_LOG(LogFlightSimWorld, Log, TEXT("Clouds %s: base %.0f m above the runway, coverage %.2f, sun %.0f%%"), *Clouds, BaseM, Cover->Coverage, Cover->Sun * 100.0);
 	}
 	else if (!Clouds.IsEmpty())

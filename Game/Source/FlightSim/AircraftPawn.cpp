@@ -1174,6 +1174,68 @@ double AAircraftPawn::RouteRemainingNm() const
 	return D;
 }
 
+void AAircraftPawn::DropToRealTime(const TCHAR* Why)
+{
+	if (SimRate <= 4.0 || bFlightTest)
+	{
+		return;
+	}
+	SimRate = 1.0;
+	ApplySimRate();
+	RealTimeReason = Why;
+	RealTimeDropTime = GetWorld()->GetRealTimeSeconds();
+	const FAircraftState& St = FDM->AircraftState;
+	UE_LOG(LogAircraft, Display, TEXT("Back to 1x: %s at %.0f ft, %.0f kt, vs %+.0f fpm, AP %d, alt sel %.0f"), Why, St.AltitudeASLFt, St.CalibratedAirSpeedKts,
+		St.AltitudeRateFtps * 60.0, AP.bOn, AP.AltitudeFt);
+}
+
+void AAircraftPawn::WatchFastTime()
+{
+	const bool bAirborne = !IsOnGround();
+	const FAircraftState& St = FDM->AircraftState;
+	if (bWatchApWas && !AP.bOn && bAirborne)
+	{
+		DropToRealTime(TEXT("AUTOPILOT OFF"));
+	}
+	bWatchApWas = AP.bOn;
+	for (int32 E = 0; E < FMath::Min(2, FDM->EngineStates.Num()); ++E)
+	{
+		const bool bRun = FDM->EngineStates[E].Running;
+		if (bWatchRunWas[E] && !bRun && bAirborne)
+		{
+			DropToRealTime(E == 0 ? TEXT("ENGINE 1 STOPPED") : TEXT("ENGINE 2 STOPPED"));
+		}
+		bWatchRunWas[E] = bRun;
+	}
+	bool bFuel = false;
+	if (bSystems)
+	{
+		for (const TPair<FString, bool>& M : Systems.Messages)
+		{
+			bFuel |= M.Key.StartsWith(TEXT("FUEL LOW")) || M.Key.StartsWith(TEXT("FUEL IMBALANCE"));
+		}
+	}
+	if (bFuel && !bWatchFuelWas && bAirborne)
+	{
+		DropToRealTime(TEXT("FUEL"));
+	}
+	bWatchFuelWas = bFuel;
+	if (bAirborne && AP.bOn && !AP.bApproach)
+	{
+		// Moving away from the selected altitude, more than 500 ft off it and faster than 500 fpm.
+		const double AltFt = St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084;
+		const double Off = AltFt - AP.AltitudeFt, Vs = St.AltitudeRateFtps * 60.0;
+		if (FMath::Abs(Off) > 500.0 && Off * Vs > 0.0 && FMath::Abs(Vs) > 500.0)
+		{
+			DropToRealTime(TEXT("ALTITUDE"));
+		}
+	}
+	if (bAirborne && !AP.bApproach && FlapDetent == 0 && St.AltitudeAGLFt < 2500.0 && St.AltitudeRateFtps * 60.0 < -500.0)
+	{
+		DropToRealTime(TEXT("LOW"));
+	}
+}
+
 void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 {
 	const FAircraftType& T = GetType();
@@ -1265,6 +1327,19 @@ void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 	{
 		GrossClock = 0;
 		GrossKg = ReadProperty(TEXT("inertia/weight-lbs")) * 0.45359237;
+	}
+	WatchFastTime();
+	// A state line every 10 minutes of flight, so a long flight at a raised rate leaves a record.
+	StateClock += DeltaSeconds;
+	if (StateClock >= 600.0 && !IsOnGround())
+	{
+		StateClock = 0;
+		const FAircraftState& St = FDM->AircraftState;
+		UE_LOG(LogAircraft, Display, TEXT("State: %.0f ft  %.0f kt IAS  M%.2f  vs %+.0f  pitch %+.1f  N1 %.0f/%.0f  run %d/%d  fuel %.0f kg (L %.0f C %.0f R %.0f)  ff %.0f  gross %.0f  AP %d AT %d LNAV %d VNAV %d APP %d GS %d  alt sel %.0f spd sel %.0f  AC %d  x%g"),
+			St.AltitudeASLFt, St.CalibratedAirSpeedKts, ReadProperty(TEXT("velocities/mach")), St.AltitudeRateFtps * 60.0, St.LocalEulerAngles.Pitch,
+			GetEngineN1(0), GetEngineN1(1), FDM->EngineStates.IsValidIndex(0) && FDM->EngineStates[0].Running, FDM->EngineStates.IsValidIndex(1) && FDM->EngineStates[1].Running,
+			GetFuelKg(), GetTankKg(0), GetTankKg(2), GetTankKg(1), FuelFlowKgH, GrossKg,
+			AP.bOn, AP.bAutoThrottle, AP.bLnav, AP.bVnav, AP.bApproach, AP.bGlideslope, AP.AltitudeFt, AP.SpeedKts, !bSystems || Systems.bAc, SimRate);
 	}
 	// With three tanks the centre feeds first while it has fuel (and, on the 777, while a centre pump
 	// runs); JSBSim burns from the lowest priority number that has fuel.
@@ -1804,9 +1879,10 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 		}
 		// The gamepad's sticks go through the pitch, roll and rudder bindings' deadzone and curve too.
 		const FJoyAxisBinding &PB = Joy.Axis(EJoyFn::Pitch), &RB = Joy.Axis(EJoyFn::Roll), &YB = Joy.Axis(EJoyFn::Yaw);
-		if (bSystems && !Systems.bAutoflight)
+		if (bSystems && !Systems.bAutoflight && AP.bOn)
 		{
 			AP.bOn = false;   // no flight director computer to fly it
+			UE_LOG(LogAircraft, Display, TEXT("Autopilot disconnected: no autoflight power (AC %d)"), Systems.bAc ? 1 : 0);
 		}
 		if (!AP.bOn)
 		{
@@ -2909,7 +2985,7 @@ void AAircraftPawn::LogTest()
 	if (bTestShots && TestTime >= NextShot)
 	{
 		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("FlightTest_%03d.png"), int32(TestTime)), true, false);
-		NextShot += 6.0;
+		NextShot += 6.0 * FMath::Max(1.0, SimRate / 4.0);   // fewer shots in fast time
 	}
 	// The tests make each radio request as it comes up, pressing C every 6 s (-NoRadioCalls to stop it).
 	if (TestTime >= NextTestCall)

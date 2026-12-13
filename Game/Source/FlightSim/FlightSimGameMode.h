@@ -83,6 +83,25 @@ private:
 
 	/** Sets the sun for -Time= and picks light brightness and camera exposure for the sun's height. */
 	void SetUpTimeOfDay(double Lon);
+	/** The day-night cycle: the clock runs with the aircraft's sim rate (stopped while paused, or
+	 *  with -FreezeTime), the sun moves with it, and the lights and exposure follow the sun's height
+	 *  where the aircraft is. Called on a timer once a real second. */
+	void UpdateDayCycle();
+	/** Points the sun for the clock and sets the light levels for its height at the aircraft. With
+	 *  bPush the new levels go out to the aircraft, the airports and the city. */
+	void ApplySun(bool bPush);
+	FTimerHandle DayTimer;
+	bool bDayCycle = true;
+	double DayLastReal = -1, DayLogClock = 0;
+	double SunDayIntensity = -1, CloudSunFactor = 1, CloudEv = 0;
+	double PushedBrightness = -1, PushedExposure = -100;
+public:
+	/** Local solar time (hours) at a longitude, from the game's clock. -1 before the sun is set. */
+	double LocalSolarHours(double Lon) const;
+	bool IsTimeFrozen() const { return !bDayCycle; }
+	void SetTimeFrozen(bool bFrozen) { bDayCycle = !bFrozen; DayLastReal = -1; }
+private:
+	double ClockTimeZone = 0;
 	/** Clouds from -Clouds=BKN015 (METAR cover and base in hundreds of feet) and fog from -Visibility=metres. */
 	void SetUpWeather(double RunwayHeightM);
 	double LightBrightness = 30;

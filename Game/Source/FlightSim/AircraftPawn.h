@@ -325,6 +325,11 @@ public:
 	bool IsPaused() const { return bPaused; }
 	bool IsOnGroundForHud() const { return IsOnGround(); }
 	double GetSimRate() const { return SimRate; }
+	/** Above 4x, something that needs the pilot (a warning, the autopilot letting go, the altitude
+	 *  running away, an engine stopping, a fuel caution) puts the sim back to 1x and says why. */
+	void DropToRealTime(const TCHAR* Why);
+	const FString& GetRealTimeReason() const { return RealTimeReason; }
+	double GetRealTimeDropTime() const { return RealTimeDropTime; }
 	/** The last touchdown, for the HUD: sink rate, speed, where on the runway, and when (game seconds). */
 	struct FLanding
 	{
@@ -397,7 +402,11 @@ private:
 	double PlanCargoKg = -1, PlanFuelKg = -1;
 	double AboardPax = 0, AboardCargoKg = 0;
 	bool bLoadApplied = false, bFuelling = false, bLoading = false;
-	double LoadClock = 0;
+	double LoadClock = 0, StateClock = 0;
+	FString RealTimeReason;
+	double RealTimeDropTime = -100;
+	bool bWatchApWas = false, bWatchRunWas[2] = { true, true }, bWatchFuelWas = false;
+	void WatchFastTime();
 	double FuelFlowKgH = 0, FlowFuelKg = -1, FlowClock = 0, GrossKg = 0, GrossClock = 0;
 	int32 CentrePriority = -1;
 	enum EExtLight : int32 { NavLeft, NavRight, NavTail, StrobeLeft, StrobeRight, StrobeTail, BeaconTop, BeaconBottom, NumExtLights };

@@ -4,6 +4,7 @@
 #include "AircraftPawn.h"
 #include "AircraftTypes.h"
 #include "FlightSimHUD.h"
+#include "FlightSimGameMode.h"
 #include "GeoData.h"
 #include "FlightJoystick.h"
 #include "JSBSimMovementComponent.h"
@@ -599,6 +600,17 @@ TSharedRef<SWidget> SFlightPanels::MakeOptions()
 			.Value_Lambda([this] { const AAircraftPawn* P = Plane(); return P ? P->GetVolume() : 1.0f; })
 			.OnValueChanged_Lambda([this](float V) { if (AAircraftPawn* P = Plane()) { P->SetVolume(V); } })
 		], 10);
+	// The day-night cycle: the clock runs with the sim rate unless frozen.
+	auto Mode = [this]() { return World.IsValid() ? World->GetAuthGameMode<AFlightSimGameMode>() : nullptr; };
+	Add(B, Row({
+		Btn(TAttribute<FText>::CreateLambda([this, Mode]
+		{
+			const AFlightSimGameMode* M = Mode();
+			const AAircraftPawn* P = Plane();
+			const double H = M && P ? M->LocalSolarHours(P->FDM->AircraftState.Longitude) : -1.0;
+			const FString Clock = H >= 0 ? FString::Printf(TEXT("%02d:%02d"), int32(H), int32(FMath::Fmod(H, 1.0) * 60.0)) : FString(TEXT("--:--"));
+			return Txt(FString::Printf(TEXT("Time %s %s"), *Clock, M && M->IsTimeFrozen() ? TEXT("(frozen)") : TEXT("(running)")));
+		}), [Mode] { if (AFlightSimGameMode* M = Mode()) { M->SetTimeFrozen(!M->IsTimeFrozen()); } }, 200.0f) }));
 	Add(B, Row({
 		Btn(TAttribute<FText>::CreateLambda([this] { const AAircraftPawn* P = Plane(); return Txt(P && P->IsPaused() ? TEXT("Resume") : TEXT("Pause")); }),
 			[this] { if (AAircraftPawn* P = Plane()) { P->TogglePause(); } }, 90.0f),

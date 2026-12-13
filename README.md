@@ -340,6 +340,15 @@ followed by the wind, autopilot and control updates, and only the view, sound an
 once a frame. A heavy 777 at 100x holds 5,000 ft within 20 ft. `-FastAfterAp=N` switches a test to
 N times once the autopilot engages.
 
+Above 4x the sim drops back to 1x by itself when something needs the pilot, and says why under the
+rate: a cockpit warning, the autopilot letting go, the altitude running away from the selected one
+(500 ft off and moving away faster than 500 fpm), a descent below 2,500 ft with the flaps up off an
+approach, an engine stopping, or FUEL LOW or FUEL IMBALANCE in flight. At 100x a minute of trouble
+passes in under a second, which is too fast to catch. Every flight also logs a `State:` line every
+10 minutes of game time (altitude, speeds, N1, each tank, fuel flow, weight, autopilot modes and AC
+power), and a line when the systems drop the autopilot, so a long flight leaves a record. Two
+JFK to Delhi runs at 100x (6,347 nm, about 13 hours of game time) held FL350 and landed on 11R.
+
 Cockpit warnings show in a flashing red box at the top of the screen, the most urgent first. They
 are PULL UP, STALL (JSBSim's stall warning), SINK RATE, TOO LOW GEAR, FLAP OVERSPEED, OVERSPEED and
 BANK ANGLE, then DON'T SINK (losing height after take-off), TOO LOW FLAPS (gear down below 245 ft
@@ -469,6 +478,15 @@ dark at night.
 
 `-Time=H` sets the local solar time in hours, and `-Time=now` uses the real time and date at the
 departure airport, with its sun. The start menu uses now when the time box is left blank.
+
+The clock then runs: the sun moves, dusk and dawn come, and the airport, city and street lights,
+the aircraft's lights and the camera exposure follow the sun's height where the aircraft is, not at
+the departure airport. It runs with the sim rate (a day passes in under 15 minutes at 100x), stops
+while paused, and rolls the date over at midnight. The sun is worked out for the georeference
+origin, and since it shines from the same direction in the world from anywhere, that one clock
+stays right on a flight across the world. Above 1x the HUD shows the local solar time next to the
+rate, and the Options panel has a button that shows the time and freezes or restarts the clock.
+`-FreezeTime` starts with it frozen, as the time used to be.
 
 `-LiveWeather` (or the Live weather box on the start menu) fetches the departure airport's latest
 METAR from aviationweather.gov and fills in the wind, gusts, cloud, visibility, altimeter and

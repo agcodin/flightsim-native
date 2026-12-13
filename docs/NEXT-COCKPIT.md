@@ -58,6 +58,17 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - **Circuit breakers:** P11, the overhead circuit breaker panel, sits aft of P5 over the pilots' heads. It has nine labelled groups of 70 breakers.
 - **Exterior lights:** the logo, wing, taxi and runway turnoff lights now light the airframe and ground, each on its own switch. Logo lights start on.
 
+## Done on 2026-12-13
+
+- A JFK to Delhi flight at 100x came down near the end of the route. The log had no state to say
+  why, and two repeat runs (with and without traffic and ATC) flew it cleanly. Fast time now drops
+  to 1x on warnings, autopilot loss, altitude runaway, a low descent, an engine stopping or a fuel
+  caution, and flights log their state every 10 minutes. If it happens again, the State lines and
+  the "Back to 1x" line will show what went first.
+- Day-night cycle: the clock runs with the sim rate, the sun moves, and the lights and exposure
+  follow the sun's height at the aircraft. The HUD shows local time in fast time and Options
+  freezes the clock. `-FreezeTime` keeps the old fixed time.
+
 ## Done on 2026-12-12 (late)
 
 - The passenger view hides the night cabin window boxes, which showed edge-on as dark slabs from a

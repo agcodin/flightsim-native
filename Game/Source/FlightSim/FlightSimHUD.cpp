@@ -621,8 +621,30 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			TunedChannel = B;
 		}
 	};
+	// A station is heard within 50 nm of its airport; approach and departure radar a little further.
+	auto InRange = [&](const FString& Station)
+	{
+		FString A, B;
+		if (!Station.Split(TEXT(" "), &A, &B))
+		{
+			return true;
+		}
+		const FAirport* Ap = FAirportDatabase::Get().Find(A);
+		if (!Ap)
+		{
+			return true;
+		}
+		double Unused;
+		const double Nm = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, Ap->Lat, Ap->Lon, Unused) / 1852.0;
+		return Nm <= (B == TEXT("APPROACH") || B == TEXT("DEPARTURE") ? 100.0 : 50.0);
+	};
 	auto Transmit = [&](const FString& Station, const FString& Msg, const FString& Spoken, double Delay = 0.0)
 	{
+		if (!InRange(Station))
+		{
+			UE_LOG(LogTemp, Log, TEXT("ATC out of range, not heard: %s: %s"), *Station, *Msg);
+			return;
+		}
 		AutoTune(Station);
 		AtcMessages.Add({ Station, Msg, Spoken, Now + Delay });
 		UE_LOG(LogTemp, Log, TEXT("ATC %s: %s"), *Station, *Msg);
@@ -724,7 +746,8 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	{
 		Req = EReq::CheckIn;
 	}
-	else if (!bGround && App.bValid && !bAtcApproach && (!bAtcTakeoff || (bCheckedIn && Now - TakeoffClearedAt > 120.0)))
+	else if (!bGround && App.bValid && !bAtcApproach && (!bAtcTakeoff || (bCheckedIn && Now - TakeoffClearedAt > 120.0))
+		&& FVector::Dist(Plane->GetActorLocation(), App.Threshold) < 50.0 * 185200.0 && !(Plane->IsOnFlight() && Plane->IsPlannedEnroute()))
 	{
 		Req = EReq::Approach;
 	}
@@ -916,6 +939,11 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	if (bAtcTakeoff && !bAtcDeparture && !bGround && Radio > 1500.0 && St.AltitudeRateFtps > 0.0)
 	{
 		bAtcDeparture = true;
+		if (bAutoTune)
+		{
+			TunedIcao = Icao;
+			TunedChannel = TEXT("DEPARTURE");
+		}
 		Transmit(TowerStn, FString::Printf(TEXT("%s, contact departure. Good day."), CallsignText), FString::Printf(TEXT("%s, contact departure. Good day."), Callsign));
 	}
 	// Arming the approach (X) without having asked still gets the clearance.
@@ -1025,7 +1053,7 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		const FString Tuned = GetTunedStation();
 		for (const FTrafficCall& C : Traffic->TakeCalls())
 		{
-			if (C.Station.Equals(Tuned, ESearchCase::IgnoreCase))
+			if (C.Station.Equals(Tuned, ESearchCase::IgnoreCase) && InRange(C.Station))
 			{
 				AtcMessages.Add({ C.Station, C.Text, C.Spoken, Now, false, C.Voice });
 			}
@@ -1036,7 +1064,7 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	bool bTalking = SpeechProc.IsValid() && FPlatformProcess::IsProcRunning(SpeechProc);
 	const float Volume = Plane->GetVolume();
 	GSpeechVolume = Volume;
-	if (bTalking && Volume <= 0.01f)
+	if (bTalking && (Volume <= 0.01f || bAtcMuted))
 	{
 		FPlatformProcess::TerminateProc(SpeechProc, true);   // the slider at zero cuts the radio at once
 		bTalking = false;
@@ -1064,7 +1092,10 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			{
 				M.bSpoken = true;
 				M.SpokenAt = Now;
-				SpeechProc = Speak(M.Spoken, M.Voice, Volume, SimRate);
+				if (!bAtcMuted)
+				{
+					SpeechProc = Speak(M.Spoken, M.Voice, Volume, SimRate);
+				}
 				// Without sound the queue still keeps a short gap between messages.
 				break;
 			}
@@ -1944,8 +1975,10 @@ bool AFlightSimHUD::DrawStartChecklist(const AAircraftPawn* Plane)
 		{ TEXT("APU"), TEXT("START, then ON"), Sys->bApuRunning, Sys->On(FS::Apu) ? FString::Printf(TEXT("APU spooling, %.0f%%. It takes about 40 seconds."), Sys->ApuN)
 			: FString(TEXT("Click the APU knob twice, OFF to ON to START. It springs back to ON.")) },
 		{ TEXT("APU GEN, APU BLEED"), TEXT("ON"), Sys->On(FS::ApuGen) && Sys->On(FS::ApuBleed), TEXT("APU GEN on the electrical panel, APU BLEED on the bleed air panel.") },
-		{ TEXT("FUEL PUMPS"), TEXT("4 MAIN ON"), Sys->On(FS::FwdPumpL) && Sys->On(FS::AftPumpL) && Sys->On(FS::FwdPumpR) && Sys->On(FS::AftPumpR),
-			TEXT("FWD and AFT pumps, left and right. Their amber PRESS lights go out.") },
+		{ TEXT("FUEL PUMPS"), Plane->GetTankKg(2) > 1000.0 ? TEXT("4 MAIN + 2 CTR ON") : TEXT("4 MAIN ON"),
+			Sys->On(FS::FwdPumpL) && Sys->On(FS::AftPumpL) && Sys->On(FS::FwdPumpR) && Sys->On(FS::AftPumpR) && (Plane->GetTankKg(2) <= 1000.0 || (Sys->On(FS::CtrPumpL) && Sys->On(FS::CtrPumpR))),
+			Plane->GetTankKg(2) > 1000.0 ? TEXT("FWD and AFT pumps, left and right, and both CTR pumps: the centre tank only feeds with them on.")
+				: TEXT("FWD and AFT pumps, left and right. Their amber PRESS lights go out.") },
 		{ TEXT("HYDRAULIC PUMPS"), TEXT("ON"), Sys->On(FS::EngPumpL) && Sys->On(FS::EngPumpR) && Sys->On(FS::ElecPumpC1) && Sys->On(FS::ElecPumpC2),
 			TEXT("ENG PUMP L and R, ELEC PUMP C1 and C2.") },
 		{ TEXT("BEACON"), TEXT("ON"), Sys->On(FS::Beacon), TEXT("Exterior lights panel. The beacon goes on before the engines turn.") },

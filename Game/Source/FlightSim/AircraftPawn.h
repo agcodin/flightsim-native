@@ -190,6 +190,8 @@ public:
 	void StartFlight(const struct FPlannedFlight& NewPlan);
 	void StopFlight();
 	bool IsOnFlight() const { return Flight != EFlight::Off; }
+	/** On the planned route before the arrival fix: its approach control calls when it gets there. */
+	bool IsPlannedEnroute() const { return Flight == EFlight::Takeoff || Flight == EFlight::Enroute || Flight == EFlight::Taxi; }
 	/** The planned flight is on its runway, about to roll or rolling: the tower clears it. */
 	bool IsLinedUpForFlight() const { return Flight == EFlight::Takeoff || (Flight == EFlight::Taxi && LinedUpFor > 0.0); }
 	const struct FPlannedFlight* GetPlannedFlight() const { return Plan.Get(); }
@@ -226,6 +228,11 @@ public:
 	/** The route from -Route= and the waypoint LNAV is flying to (Route.Num() once it is done). */
 	const TArray<FWaypoint>& GetRoute() const { return Route; }
 	int32 GetActiveWaypoint() const { return ActiveWp; }
+	/** The planned flight's departure and destination ICAO codes, empty without one. */
+	FString GetPlannedFrom() const;
+	FString GetPlannedTo() const;
+	/** The highest speed for a flap setting. */
+	double FlapLimitKts(int32 Detent) const;
 	/** Great-circle distance (m) and initial bearing (degrees true) between two points. */
 	static double GreatCircle(double Lat1, double Lon1, double Lat2, double Lon2, double& BearingDeg);
 	/**
@@ -404,9 +411,11 @@ private:
 	bool bLoadApplied = false, bFuelling = false, bLoading = false;
 	double LoadClock = 0, StateClock = 0;
 	FString RealTimeReason;
-	double RealTimeDropTime = -100;
+	double RealTimeDropTime = -100, FuelDropReal = -1000;
 	bool bWatchApWas = false, bWatchRunWas[2] = { true, true }, bWatchFuelWas = false;
 	void WatchFastTime();
+	void CentrePumpsOnIfFuelled();
+	void ToCurrentFrame(FVector& At, FVector& Dir) const;
 	double FuelFlowKgH = 0, FlowFuelKg = -1, FlowClock = 0, GrossKg = 0, GrossClock = 0;
 	int32 CentrePriority = -1;
 	enum EExtLight : int32 { NavLeft, NavRight, NavTail, StrobeLeft, StrobeRight, StrobeTail, BeaconTop, BeaconBottom, NumExtLights };
@@ -488,6 +497,7 @@ private:
 	double PushForceHold = 0, PushRamp = 0;
 	void OnCameraToggle();
 	void OnReverseToggle();
+	void OnWorldMap();
 	bool IsOnGround() const;
 	// Autopilot: Z engages it (holding the present heading, altitude and speed, with the
 	// autothrottle), X arms the approach to the runway ahead, and these keys move the targets.
@@ -531,6 +541,7 @@ private:
 	EFlight Flight = EFlight::Off;
 	TSharedPtr<struct FPlannedFlight> Plan;
 	int32 VectorStep = 0, VectorSide = 1;
+	double TakeoffPitch = 0, TakeoffFlapStep = 0, TakeoffLogClock = 0, TakeoffElevI = 0;
 	double LastVectorHdg = -1, LinedUpFor = 0, TakeoffHdg = 0;
 	bool bCleared = false;
 	mutable TArray<FAtcCall> AtcCalls;

@@ -29,6 +29,7 @@
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
 #include "FlightSimGameMode.h"
+#include "Camera/PlayerCameraManager.h"
 #include "FlightPlan.h"
 #include "GeoData.h"
 #include "JSBSimMovementComponent.h"
@@ -551,6 +552,7 @@ void AAircraftPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	Input->BindAction(Actions["Radio"], ETriggerEvent::Started, this, &AAircraftPawn::OnRadioCall);
 	Input->BindAction(Actions["Menu"], ETriggerEvent::Started, this, &AAircraftPawn::OnMenu);
 	Input->BindAction(Actions["Map"], ETriggerEvent::Started, this, &AAircraftPawn::OnMapToggle);
+	Input->BindAction(Actions["WorldMap"], ETriggerEvent::Started, this, &AAircraftPawn::OnWorldMap);
 	Input->BindAction(Actions["TaxiRoute"], ETriggerEvent::Started, this, &AAircraftPawn::OnTaxiRoute);
 	Input->BindAction(Actions["Pause"], ETriggerEvent::Started, this, &AAircraftPawn::OnPauseToggle);
 	Input->BindAction(Actions["Atis"], ETriggerEvent::Started, this, &AAircraftPawn::OnAtis);
@@ -618,6 +620,7 @@ void AAircraftPawn::BuildInput()
 	Map(Action("Radio", EV::Boolean), EKeys::C);
 	Map(Action("Menu", EV::Boolean), EKeys::F10);
 	Map(Action("Map", EV::Boolean), EKeys::M);
+	Map(Action("WorldMap", EV::Boolean), EKeys::F9);
 	Map(Action("TaxiRoute", EV::Boolean), EKeys::K);
 	Map(Action("Pause", EV::Boolean), EKeys::SpaceBar);
 	Map(Action("Atis", EV::Boolean), EKeys::I);
@@ -736,6 +739,14 @@ void AAircraftPawn::OnGearToggle()
 bool AAircraftPawn::IsOnGround() const
 {
 	return FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel; });
+}
+
+void AAircraftPawn::OnWorldMap()
+{
+	if (AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
+	{
+		Mode->ToggleWorldMap();
+	}
 }
 
 void AAircraftPawn::OnReverseToggle()
@@ -1212,12 +1223,16 @@ void AAircraftPawn::WatchFastTime()
 	{
 		for (const TPair<FString, bool>& M : Systems.Messages)
 		{
-			bFuel |= M.Key.StartsWith(TEXT("FUEL LOW")) || M.Key.StartsWith(TEXT("FUEL IMBALANCE"));
+			bFuel |= M.Key.StartsWith(TEXT("FUEL LOW")) || M.Key.StartsWith(TEXT("FUEL IMBALANCE")) || M.Key.StartsWith(TEXT("FUEL IN CENTER"));
 		}
 	}
-	if (bFuel && !bWatchFuelWas && bAirborne)
+	// A fuel caution stops fast time when it appears, and again every 2 real minutes while it stays
+	// and the sim is sped back up, so it can't be left behind at 100x.
+	const double RealNow = GetWorld()->GetRealTimeSeconds();
+	if (bFuel && bAirborne && SimRate > 4.0 && (!bWatchFuelWas || RealNow - FuelDropReal > 120.0))
 	{
-		DropToRealTime(TEXT("FUEL"));
+		FuelDropReal = RealNow;
+		DropToRealTime(TEXT("FUEL - check the fuel page and pumps"));
 	}
 	bWatchFuelWas = bFuel;
 	if (bAirborne && AP.bOn && !AP.bApproach)
@@ -1233,6 +1248,20 @@ void AAircraftPawn::WatchFastTime()
 	if (bAirborne && !AP.bApproach && FlapDetent == 0 && St.AltitudeAGLFt < 2500.0 && St.AltitudeRateFtps * 60.0 < -500.0)
 	{
 		DropToRealTime(TEXT("LOW"));
+	}
+}
+
+void AAircraftPawn::CentrePumpsOnIfFuelled()
+{
+	// Ready to fly (not a cold and dark start, where the crew does it) with fuel in the centre tank:
+	// its pumps on, as the checklist has them. Without them the centre fuel never reaches the engines.
+	if (bSystems && !bColdDarkStart && GetTankKg(2) > 1000.0)
+	{
+		for (const int32 Sw : { int32(FAircraftSystems::CtrPumpL), int32(FAircraftSystems::CtrPumpR) })
+		{
+			Systems.Step(Sw, 1 - Systems.Get(Sw));
+		}
+		UE_LOG(LogAircraft, Display, TEXT("Centre fuel pumps on for %.0f kg in the centre tank"), GetTankKg(2));
 	}
 }
 
@@ -1268,14 +1297,7 @@ void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 			SetFuelKg(0.1 * PlanFuelKg);
 			bFuelling = true;
 		}
-		if (bSystems && !bColdDarkStart && GetTankKg(2) > 1000.0)
-		{
-			// Ready to fly with fuel in the centre tank: its pumps on, as the checklist has them.
-			for (const int32 Sw : { int32(FAircraftSystems::CtrPumpL), int32(FAircraftSystems::CtrPumpR) })
-			{
-				Systems.Step(Sw, 1 - Systems.Get(Sw));
-			}
-		}
+		CentrePumpsOnIfFuelled();
 		UE_LOG(LogAircraft, Display, TEXT("Load: %d passengers, %.0f kg cargo, %.0f kg fuel"), PlanPax, PlanCargoKg, PlanFuelKg);
 	}
 	// Boarding and fuelling, while stopped on the ground.
@@ -1300,6 +1322,10 @@ void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 			const double Next = FMath::FInterpConstantTo(Now, PlanFuelKg, double(DeltaSeconds), FMath::Min(Rate, FMath::Max(0.2, GetFuelCapacityKg() / 600.0)));
 			SetFuelKg(Next);
 			bFuelling = FMath::Abs(Next - PlanFuelKg) > 0.5;
+			if (!bFuelling)
+			{
+				CentrePumpsOnIfFuelled();
+			}
 			bLoading = true;
 			FlowFuelKg = -1;   // the truck's fuel isn't burn
 		}
@@ -1308,6 +1334,24 @@ void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 	{
 		UE_LOG(LogAircraft, Display, TEXT("Load: aboard after %.0f s, %.0f passengers, %.0f kg cargo, %.0f kg fuel, gross %.0f kg"),
 			LoadClock, AboardPax, AboardCargoKg, GetFuelKg(), ReadProperty(TEXT("inertia/weight-lbs")) * 0.45359237);
+	}
+	// Crossfeed: with a crossfeed valve open and pumps running, the engines draw from both wings,
+	// which keeps the wing tanks level (and feeds an engine whose own wing tank has run dry).
+	if (bSystems && FDM->Tanks.Num() >= 2 && Systems.bAc && (Systems.On(FAircraftSystems::XfeedFwd) || Systems.On(FAircraftSystems::XfeedAft)))
+	{
+		const double L = GetTankKg(0), R = GetTankKg(1);
+		const double Move = FMath::Min(FMath::Abs(L - R) * 0.5, 4.0 * DeltaSeconds);
+		if (Move > 0.01)
+		{
+			const int32 From = L > R ? 0 : 1, To = 1 - From;
+			FString Out;
+			FDM->CommandConsole(FString::Printf(TEXT("propulsion/tank[%d]/contents-lbs"), From), FString::SanitizeFloat((GetTankKg(From) - Move) / 0.45359237), Out);
+			FDM->CommandConsole(FString::Printf(TEXT("propulsion/tank[%d]/contents-lbs"), To), FString::SanitizeFloat((GetTankKg(To) + Move) / 0.45359237), Out);
+			for (const int32 K : { From, To })
+			{
+				FDM->Tanks[K].ContentGallons += (K == From ? -Move : Move) / 0.45359237 / FMath::Max(FDM->Tanks[K].FuelDensityPoundsPerGallon, 0.1);
+			}
+		}
 	}
 	// Fuel flow from the tanks' fall over 4 s of flight, and the gross weight twice a second.
 	FlowClock += DeltaSeconds;
@@ -1329,6 +1373,14 @@ void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 		GrossKg = ReadProperty(TEXT("inertia/weight-lbs")) * 0.45359237;
 	}
 	WatchFastTime();
+	// -Shots=N: a screenshot every N real seconds outside the flight tests (a managed flight, say).
+	static const double ShotEvery = [] { double V = 0; FParse::Value(FCommandLine::Get(), TEXT("Shots="), V); return V; }();
+	static double NextFreeShot = 5.0;
+	if (ShotEvery > 0 && GetWorld()->GetRealTimeSeconds() >= NextFreeShot)
+	{
+		NextFreeShot = GetWorld()->GetRealTimeSeconds() + ShotEvery;
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Shot_%04d.png"), int32(GetWorld()->GetRealTimeSeconds())), true, false);
+	}
 	// A state line every 10 minutes of flight, so a long flight at a raised rate leaves a record.
 	StateClock += DeltaSeconds;
 	if (StateClock >= 600.0 && !IsOnGround())
@@ -1794,19 +1846,36 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 				FVector RayAt, RayDir;
 				if (PC && (PC->GetViewportSize(Vx, Vy), Vx > 0) && PC->DeprojectScreenPositionToWorld(Vx * 0.5f, Vy * 0.5f, RayAt, RayDir))
 				{
+					const FVector Target = Cockpit->GetComponentTransform().TransformPosition(CockpitDeck::ToUe(Cockpit->GetControls()[Want].At));
+					const FVector RawAt = RayAt, RawDir = RayDir;
+					ToCurrentFrame(RayAt, RayDir);
+					static double PokeLogAt = 0;
+					if (GetWorld()->GetTimeSeconds() >= PokeLogAt)
+					{
+						PokeLogAt = GetWorld()->GetTimeSeconds() + 2.0;
+						UE_LOG(LogTemp, Log, TEXT("CockpitPoke miss: raw ray %.1f cm from the control, corrected %.1f cm, eye moved %.1f cm since the view, %.0f kt"),
+							FMath::PointDistToLine(Target, RawDir, RawAt), FMath::PointDistToLine(Target, RayDir, RayAt),
+							PC->PlayerCameraManager ? FVector::Dist(PC->PlayerCameraManager->GetCameraCacheView().Location, NoseCamera->GetComponentLocation()) : -1.0, FDM->AircraftState.CalibratedAirSpeedKts);
+					}
 					Hit = Cockpit->ControlAt(RayAt, RayDir);
 				}
-				if (Hit != INDEX_NONE && Clicks < MaxClicks && GetWorld()->GetTimeSeconds() > 4.0 + Clicks * 0.3)
+				static const double PokeAt = [] { double V = 4.0; FParse::Value(FCommandLine::Get(), TEXT("CockpitPokeAt="), V); return V; }();
+				if (bAiming && GetWorld()->GetTimeSeconds() > PokeAt - 1.0 && Clicks == 0 && GetWorld()->GetTimeSeconds() < PokeAt)
+				{
+					UE_LOG(LogTemp, Log, TEXT("CockpitPoke aiming: hit %s at %.0f kt"), Hit == INDEX_NONE ? TEXT("nothing") : *Cockpit->GetControls()[Hit].Name, FDM->AircraftState.CalibratedAirSpeedKts);
+				}
+				if (Hit != INDEX_NONE && Clicks < MaxClicks && GetWorld()->GetTimeSeconds() > PokeAt + Clicks * 0.3)
 				{
 					Cockpit->WorkControl(Hit, 1);
 					++Clicks;
-					UE_LOG(LogTemp, Log, TEXT("CockpitPoke: %s"), *Cockpit->DescribeControl(Hit).Replace(TEXT("\n"), TEXT(" | ")));
+					UE_LOG(LogTemp, Log, TEXT("CockpitPoke: %s at %.0f kt"), *Cockpit->DescribeControl(Hit).Replace(TEXT("\n"), TEXT(" | ")), FDM->AircraftState.CalibratedAirSpeedKts);
 				}
 			}
 		}
 		FVector At, Dir;
 		if (const APlayerController* PC = Cast<APlayerController>(GetController()); PC && !bLookHeld && PC->DeprojectMousePositionToWorld(At, Dir))
 		{
+			ToCurrentFrame(At, Dir);
 			HoveredControl = Cockpit->ControlAt(At, Dir);
 		}
 		static int32 LastHover = INDEX_NONE;
@@ -1820,6 +1889,25 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	{
 		HoveredControl = INDEX_NONE;
 	}
+}
+
+void AAircraftPawn::ToCurrentFrame(FVector& At, FVector& Dir) const
+{
+	// The mouse is deprojected through the view the last frame was drawn from. The aircraft has moved
+	// since (a metre or more a frame in flight), so carry the ray from that camera to the cockpit
+	// camera as it is now. Without this, clicks in flight landed behind where the cursor pointed, so
+	// the switches' hit spots seemed to sit ahead of the switches.
+	static const bool bOff = FParse::Param(FCommandLine::Get(), TEXT("NoRayFix"));
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	if (bOff || !PC || !PC->PlayerCameraManager)
+	{
+		return;
+	}
+	const FMinimalViewInfo& Drawn = PC->PlayerCameraManager->GetCameraCacheView();
+	const FTransform Was(Drawn.Rotation, Drawn.Location);
+	const FTransform Now(NoseCamera->GetComponentRotation(), NoseCamera->GetComponentLocation());
+	At = Now.TransformPosition(Was.InverseTransformPosition(At));
+	Dir = Now.TransformVectorNoScale(Was.InverseTransformVectorNoScale(Dir));
 }
 
 void AAircraftPawn::UpdateControls(float DeltaSeconds)
@@ -2805,7 +2893,27 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 		Elevator = bNoseDown ? 0.0 : FMath::Clamp(-0.12 * (PitchHold - Pitch) + 0.15 * PitchRate, -1.0, 1.0);
 		bNoseDown |= FDM->Gears.ContainsByPredicate([](const FGear& G) { return G.HasWeightOnWheel && G.Name.Contains(TEXT("NOSE")); });
 		bBrakesHeld = bNoseDown;
-		if (!bReverse)
+		// Jets: reverse thrust from touchdown to 60 kt, then stowed and idle, as crews fly it.
+		if (!GetType().bPiston)
+		{
+			if (!bReverse && S.GroundSpeedKts > 60.0)
+			{
+				Throttle = 0;
+				OnReverseToggle();
+				if (bReverse)
+				{
+					UE_LOG(LogAircraft, Display, TEXT("Autoland: reversers deployed at %.0f kt"), S.GroundSpeedKts);
+				}
+			}
+			else if (bReverse && S.GroundSpeedKts <= 60.0)
+			{
+				Throttle = 0;
+				OnReverseToggle();
+				UE_LOG(LogAircraft, Display, TEXT("Autoland: reversers stowed at %.0f kt"), S.GroundSpeedKts);
+			}
+			Throttle = bReverse ? 0.7 : 0.0;
+		}
+		else
 		{
 			Throttle = 0;
 		}

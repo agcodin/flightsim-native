@@ -30,6 +30,29 @@ namespace
 	}
 }
 
+double AAircraftPawn::FlapLimitKts(int32 Detent) const
+{
+	// The same placards as the HUD's FLAP OVERSPEED warning, by flap angle.
+	static const double Limits[][2] = { { 1, 255 }, { 5, 235 }, { 15, 215 }, { 20, 195 }, { 25, 180 }, { 30, 170 } };
+	const double Deg = FlapDetentsDeg.IsValidIndex(Detent) ? FlapDetentsDeg[Detent] : 0.0;
+	double V = 330.0;
+	for (const auto& L : Limits)
+	{
+		V = Deg >= L[0] ? L[1] : V;
+	}
+	return V;
+}
+
+FString AAircraftPawn::GetPlannedFrom() const
+{
+	return Plan.IsValid() ? Plan->From : FString();
+}
+
+FString AAircraftPawn::GetPlannedTo() const
+{
+	return Plan.IsValid() ? Plan->To : FString();
+}
+
 void AAircraftPawn::StartFlight(const FPlannedFlight& NewPlan)
 {
 	Plan = MakeShared<FPlannedFlight>(NewPlan);
@@ -185,6 +208,9 @@ void AAircraftPawn::UpdateFlight(float DeltaSeconds)
 		{
 			Flight = EFlight::Takeoff;
 			AP = FAutopilot{};
+			TakeoffPitch = 0;
+			TakeoffFlapStep = 0;
+			TakeoffElevI = 0;
 			UE_LOG(LogTemp, Display, TEXT("Flight: take-off from %s on heading %.0f"), *Plan->From, TakeoffHdg);
 		}
 		return;
@@ -198,10 +224,13 @@ void AAircraftPawn::UpdateFlight(float DeltaSeconds)
 		{
 			return;   // the pilot flies; the route stays on the map
 		}
-		// 250 kt below 10,000 ft, then 280, and 260 above FL300 to stay below about Mach 0.84.
+		// 250 kt below 10,000 ft, then 310 kt until that is the type's cruise Mach (about FL300 for
+		// the 777's 0.84), then the Mach: the indicated speed for it falls as the aircraft climbs.
 		if (!bPiston)
 		{
-			AP.SpeedKts = AltFt < 9800.0 ? 250.0 : (AltFt < 29500.0 ? 280.0 : 260.0);
+			const double Mach = ReadProperty(TEXT("velocities/mach"));
+			const double MachKts = Mach > 0.3 ? S.CalibratedAirSpeedKts * GetType().CruiseMach / Mach : 310.0;
+			AP.SpeedKts = AltFt < 9800.0 ? 250.0 : FMath::RoundToDouble(FMath::Min(310.0, MachKts));
 			FlapDetent = S.CalibratedAirSpeedKts > 215.0 ? 0 : FlapDetent;
 		}
 		else
@@ -253,22 +282,57 @@ void AAircraftPawn::FlightTakeoff(float DeltaSeconds)
 	const double Pitch = S.LocalEulerAngles.Pitch, Roll = S.LocalEulerAngles.Roll;
 	const double PitchRate = FMath::RadiansToDegrees(S.EulerRates.Y), RollRate = FMath::RadiansToDegrees(S.EulerRates.X);
 	const double YawRate = FMath::RadiansToDegrees(S.EulerRates.Z);
-	const double Rot = GetType().RotateKts;
+	const bool bPiston = GetType().bPiston;
+	// The rotation speed grows with the square root of the weight over the landing weight (VR for a
+	// heavy 777 is about 170 kt, not the 155 of a light one).
+	const double Gross = ReadProperty(TEXT("inertia/weight-lbs")) * 0.45359237;
+	const double Rot = bPiston || GetType().MlwKg <= 0 ? GetType().RotateKts : GetType().RotateKts * FMath::Max(1.0, FMath::Sqrt(Gross / GetType().MlwKg));
 	FDM->Commands.ParkingBrake = 0;
 	bBrakesHeld = false;
-	FlapDetent = FMath::Min(GetType().bPiston ? 1 : 2, FlapDetentsDeg.Num() - 1);
+	const double Ias = S.CalibratedAirSpeedKts, Agl = S.AltitudeAGLFt;
+	const bool bAirborne = Agl > 35.0;
+	if (!bAirborne && TakeoffFlapStep <= 0.0)
+	{
+		FlapDetent = FMath::Min(bPiston ? 1 : 2, FlapDetentsDeg.Num() - 1);
+	}
+	// Flaps in on schedule once climbing through 1,000 ft: a step whenever the speed is within 25 kt
+	// of the limit for the current setting, 3 s apart, so they are never overspeed.
+	auto FlapLimit = [this](int32 Detent) { return FlapLimitKts(Detent); };
+	TakeoffFlapStep = FMath::Max(0.0, TakeoffFlapStep - DeltaSeconds);
+	if (!bPiston && Agl > 1000.0 && S.AltitudeRateFtps > 0.0 && FlapDetent > 0 && Ias > FlapLimit(FlapDetent) - 25.0 && TakeoffFlapStep <= 0.0)
+	{
+		--FlapDetent;
+		TakeoffFlapStep = 3.0;
+	}
 	Throttle = FMath::Min(1.0, Throttle + DeltaSeconds / 3.0);
-	const bool bRotate = S.CalibratedAirSpeedKts > Rot;
-	const double TargetPitch = bRotate ? FMath::Min(GetType().bPiston ? 8.0 : 10.0, (S.CalibratedAirSpeedKts - Rot) * 0.5 + 2.0) : 0.0;
-	Elevator = bRotate ? FMath::Clamp(-0.12 * (TargetPitch - Pitch) + 0.15 * PitchRate, -1.0, 1.0) : 0.0;
+	const bool bRotate = Ias > Rot;
+	// On the ground: up to 8 degrees at 2.5 degrees a second from VR. Airborne: speed on pitch, a
+	// climb speed 15 kt under the current flap limit (at most 250 kt below 10,000 ft).
+	// V2 + 20 (about VR + 25) to 1,000 ft above the field, then the flap schedule's speeds.
+	const bool bAccelerate = Agl > 1000.0 || FlapDetent < FMath::Min(2, FlapDetentsDeg.Num() - 1);
+	const double ClimbKts = bPiston ? Rot + 15.0 : bAccelerate ? FMath::Min(FlapLimit(FlapDetent) - 15.0, 250.0) : Rot + 25.0;
+	TakeoffPitch = !bRotate ? 0.0 : !bAirborne ? FMath::Min(TakeoffPitch + 2.5 * DeltaSeconds, bPiston ? 8.0 : 12.0)
+		: FMath::Clamp(TakeoffPitch + 0.15 * (Ias - ClimbKts) * DeltaSeconds, bPiston ? 4.0 : 8.0, bPiston ? 10.0 : 20.0);
+	// Proportional plus integral: a heavy aircraft needs more and more up elevator to keep rotating,
+	// and a proportional loop alone stalled at about 5 degrees with the wheels still on the runway.
+	const double PitchErr = TakeoffPitch - Pitch;
+	TakeoffElevI = bRotate ? FMath::Clamp(TakeoffElevI - 0.08 * PitchErr * DeltaSeconds, -0.6, 0.3) : 0.0;
+	Elevator = bRotate ? FMath::Clamp(-0.2 * PitchErr + 0.15 * PitchRate + TakeoffElevI, -1.0, 1.0) : 0.0;
+	TakeoffLogClock += DeltaSeconds;
+	if (TakeoffLogClock >= 1.0)
+	{
+		TakeoffLogClock = 0;
+		UE_LOG(LogTemp, Log, TEXT("Takeoff: %.0f kt (VR %.0f, climb %.0f), %.0f ft, pitch %.1f for %.1f, elevator %+.2f, flaps %d, gross %.0f kg"),
+			Ias, Rot, ClimbKts, Agl, Pitch, TakeoffPitch, Elevator, FlapDetent, Gross);
+	}
 	Aileron = FMath::Clamp(-0.05 * Roll - 0.1 * RollRate, -1.0, 1.0);
 	Rudder = FMath::Clamp(0.15 * FMath::FindDeltaAngleDegrees(S.LocalEulerAngles.Yaw, TakeoffHdg) - 0.3 * YawRate, -1.0, 1.0);
 	if (S.AltitudeAGLFt > 50.0 && S.AltitudeRateFtps > 5.0)
 	{
 		FDM->Commands.GearDown = 0.0;
 	}
-	// At 800 ft the autopilot takes it: runway heading, then LNAV and VNAV along the route.
-	if (S.AltitudeAGLFt > 800.0)
+	// At 1,500 ft the autopilot takes it: runway heading, then LNAV and VNAV along the route.
+	if (S.AltitudeAGLFt > 1500.0)
 	{
 		Flight = EFlight::Enroute;
 		AP.HeadingDeg = FMath::RoundToDouble(TakeoffHdg);
@@ -276,7 +340,7 @@ void AAircraftPawn::FlightTakeoff(float DeltaSeconds)
 		AP.SpeedKts = GetType().bPiston ? 85.0 : 220.0;
 		EngageAutopilot();
 		EngageRoute();
-		UE_LOG(LogTemp, Display, TEXT("Flight: autopilot on at 800 ft, LNAV and VNAV"));
+		UE_LOG(LogTemp, Display, TEXT("Flight: autopilot on at 1,500 ft, LNAV and VNAV"));
 	}
 }
 
@@ -392,9 +456,15 @@ void AAircraftPawn::FlightVectors()
 		const bool bNear = (P - At(Gate, 0)).Size() < 10.0;
 		AP.SpeedKts = VectorStep >= 3 ? (AP.bGlideslope ? GetType().ApproachKts : 180.0) : (bNear ? 200.0 : 220.0);
 		const int32 Want = AP.bGlideslope ? Last : (VectorStep >= 3 ? FMath::Max(Last - 2, 0) : (bNear ? FMath::Min(2, Last) : FMath::Min(1, Last)));
-		if (S.CalibratedAirSpeedKts < 250.0 && FlapDetent != Want)
+		// One setting at a time, each only once the speed is 5 kt inside its limit (the FLAP
+		// OVERSPEED warning, and fast time stopping for it, came from putting them all out at once).
+		if (FlapDetent > Want)
 		{
 			FlapDetent = Want;
+		}
+		else if (FlapDetent < Want && S.CalibratedAirSpeedKts < FlapLimitKts(FlapDetent + 1) - 5.0)
+		{
+			++FlapDetent;
 		}
 	}
 	else

@@ -154,6 +154,7 @@ public:
 	static void Resolve(FRunway& Rwy, TFunctionRef<double(double, double)> TerrainHeightMsl);
 
 	int32 Num() const { return Airports.Num(); }
+	const TArray<FAirport>& All() const { return Airports; }
 
 private:
 	FAirportDatabase();

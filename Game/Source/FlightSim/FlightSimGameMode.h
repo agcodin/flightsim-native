@@ -75,6 +75,9 @@ private:
 	/** The in-flight panels down the left edge (not with -NoPanels). */
 	void ShowPanels();
 	TSharedPtr<class SFlightPanels> Panels;
+	TSharedPtr<class SWorldMap> WorldMap;
+	TSharedPtr<class SWidget> WorldMapHolder;
+	bool bWorldMapOpen = false;
 	FTSTicker::FDelegateHandle MenuTicker;
 	TMap<FString, TObjectPtr<AAirportActor>> Airports;
 	TSet<FString> Resolving;
@@ -99,6 +102,9 @@ public:
 	/** Local solar time (hours) at a longitude, from the game's clock. -1 before the sun is set. */
 	double LocalSolarHours(double Lon) const;
 	bool IsTimeFrozen() const { return !bDayCycle; }
+	/** The full-screen world map beside the panel buttons (F9, or the Map and Flight panels). */
+	void ToggleWorldMap();
+	bool IsWorldMapOpen() const { return bWorldMapOpen; }
 	void SetTimeFrozen(bool bFrozen) { bDayCycle = !bFrozen; DayLastReal = -1; }
 private:
 	double ClockTimeZone = 0;

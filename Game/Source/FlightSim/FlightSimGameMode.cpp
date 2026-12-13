@@ -34,6 +34,8 @@
 #include "OpenTerrainServer.h"
 #include "CityScenery.h"
 #include "NightLights.h"
+#include "WorldMap.h"
+#include "Widgets/Layout/SBox.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogFlightSimWorld, Log, All);
@@ -245,6 +247,20 @@ void AFlightSimGameMode::ShowPanels()
 		.OnRestart(TDelegate<void(const FFlightSetup&)>::CreateUObject(this, &AFlightSimGameMode::Fly))
 		.OnMenu(FSimpleDelegate::CreateUObject(this, &AFlightSimGameMode::ReturnToMenu));
 	Viewport->AddViewportWidgetContent(Panels.ToSharedRef(), 50);
+	// The world map: above the panels but clear of their button column, hidden until opened.
+	WorldMapHolder = SNew(SBox)
+		.Padding(FMargin(120, 56, 16, 16))
+		.Visibility_Lambda([this] { return bWorldMapOpen ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+		[
+			SAssignNew(WorldMap, SWorldMap)
+			.World(GetWorld())
+			.OnClose(FSimpleDelegate::CreateUObject(this, &AFlightSimGameMode::ToggleWorldMap))
+		];
+	Viewport->AddViewportWidgetContent(WorldMapHolder.ToSharedRef(), 55);
+	if (FParse::Param(FCommandLine::Get(), TEXT("WorldMap")))
+	{
+		ToggleWorldMap();
+	}
 	// The cursor stays on screen for the panels; the mouse only steers the camera while the right
 	// button is held, and the keyboard goes to the aircraft.
 	Viewport->SetMouseCaptureMode(EMouseCaptureMode::CaptureDuringRightMouseDown);
@@ -269,6 +285,19 @@ void AFlightSimGameMode::ShowPanels()
 	}
 }
 
+void AFlightSimGameMode::ToggleWorldMap()
+{
+	if (!WorldMap.IsValid())
+	{
+		return;
+	}
+	bWorldMapOpen = !bWorldMapOpen;
+	if (bWorldMapOpen)
+	{
+		WorldMap->Recentre();
+	}
+}
+
 void AFlightSimGameMode::EndPlay(const EEndPlayReason::Type Reason)
 {
 	if (MenuTicker.IsValid())
@@ -288,8 +317,14 @@ void AFlightSimGameMode::EndPlay(const EEndPlayReason::Type Reason)
 		if (UGameViewportClient* Viewport = GetWorld()->GetGameViewport())
 		{
 			Viewport->RemoveViewportWidgetContent(Panels.ToSharedRef());
+			if (WorldMapHolder.IsValid())
+			{
+				Viewport->RemoveViewportWidgetContent(WorldMapHolder.ToSharedRef());
+			}
 		}
 		Panels.Reset();
+		WorldMap.Reset();
+		WorldMapHolder.Reset();
 	}
 	GetWorldTimerManager().ClearTimer(AirportTimer);
 	GetWorldTimerManager().ClearTimer(DayTimer);

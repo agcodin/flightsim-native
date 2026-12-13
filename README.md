@@ -292,7 +292,11 @@ Real SIDs, STARs and approach charts are licensed procedure data the game doesn'
 straight-out departure and the vectors stand in for them.
 
 Once you line up on a runway at the departure airport and stop, the tower clears you and the
-take-off starts after 3 seconds. At 800 ft the autopilot takes over with LNAV and VNAV. Moving the
+take-off starts after 3 seconds. The rotation speed grows with the square root of the weight over
+the landing weight (about 172 kt for a 310 t 777), and the elevator loop has an integral term,
+since a proportional loop alone left a heavy 777 on the runway to 215 kt. Airborne, it holds
+VR + 25 kt with pitch to 1,000 ft, then lets the speed build and brings the flaps in a step at a
+time, each 25 kt before its limit. At 1,500 ft the autopilot takes over with LNAV and VNAV. Moving the
 yoke during the roll hands the controls back, and so does the Hand back button. Started in the
 air, the flight engages the autopilot straight away.
 
@@ -300,8 +304,10 @@ Approach control's vectors are spoken and written on the radio like the other AT
 read-backs. A downwind leg comes first if you arrive from the far side, then a base leg to 3 NM
 from the 12 NM gate. After that comes a 30 degree intercept with "maintain 3,000 until
 established, cleared ILS approach". The autopilot flies each heading and slows to 220 and then 180
-kt, setting flaps 1, 5 and 20 on the way. On the glideslope it lowers the gear and sets landing
-flaps, and the autoland lands the aircraft. With the autopilot off, the calls still come and you
+kt, setting flaps 1, 5 and 20 on the way, each only once the speed is 5 kt inside its limit (they
+used to go out together and set off FLAP OVERSPEED). On the glideslope it lowers the gear and sets landing
+flaps, and the autoland lands the aircraft. On the jets it deploys the reversers at touchdown
+with the levers at 70% in reverse and stows them at 60 kt, then brakes to 30 kt and hands back. With the autopilot off, the calls still come and you
 fly the headings yourself.
 
 The yaw damper used to damp all yaw, including the yaw a coordinated turn needs, so a 23 degree
@@ -339,6 +345,17 @@ Above 4x one frame covers too much flight for the autopilot to correct in one go
 followed by the wind, autopilot and control updates, and only the view, sound and lights update
 once a frame. A heavy 777 at 100x holds 5,000 ft within 20 ft. `-FastAfterAp=N` switches a test to
 N times once the autopilot engages.
+
+The managed flight climbs at 310 kt above 10,000 ft until that reaches the type's cruise Mach
+(0.84 for the 777, 0.785 for the 737, 0.78 for the A320), then holds the Mach. At FL350 that is
+about 288 kt indicated and 485 kt true for the 777. It used to hold 260 kt indicated, about Mach 0.77.
+
+Cockpit clicks in flight used to land behind the cursor, because the mouse was deprojected through
+the view of the last frame, drawn from where the aircraft was a frame earlier (a metre or more at
+speed). The ray is now carried from that camera to the cockpit camera as it is now. A click test on
+the overhead XFEED FWD switch at 220 kt hits it (0.0 cm off) and missed by about a metre before,
+pulling the beacon circuit breaker instead. `-CockpitPokeAt=` sets when that test clicks, and
+`-NoRayFix` turns the correction off for comparison.
 
 Above 4x the sim drops back to 1x by itself when something needs the pilot, and says why under the
 rate: a cockpit warning, the autopilot letting go, the altitude running away from the selected one
@@ -387,6 +404,12 @@ taxi" and so on. The controller answers and the pilot reads the clearance back.
   gets the landing clearance.
 - After landing, below 40 kt, tower asks you to turn off, and "request taxi to the gate" plans the
   route to a free gate and reads it out.
+
+Each station is heard within 50 NM of its airport (ground, tower, ATIS and the AI traffic's calls),
+or 100 NM for approach and departure. On auto-tune the radio moves to departure at the hand-off, so
+JFK tower's traffic no longer follows you up the coast. On a planned flight, the ILS request waits
+for the arrival, and it needs the runway within 50 NM anyway. **Mute ATC** in the ATC panel
+silences the radio but keeps the messages on screen.
 
 Tower also calls out moving onto the departure runway without a take-off clearance ("stop... hold
 position") and landing without a landing clearance. The flight tests press C every 6 s, so they
@@ -865,7 +888,12 @@ and the 777's centre tank last, the order airlines use.
 - **Readouts:** the HUD (and the 777's EICAS) show the total fuel, each tank, the gross weight, the
   fuel flow with the time it lasts, and LOADING while boarding or fuelling.
 - **Feed:** the 777's engines take from the centre tank first while it has fuel and one of its pumps
-  runs, then from the wing tanks. A ready start with centre fuel switches its pumps on. The EICAS
+  runs, then from the wing tanks. A ready start with centre fuel switches its pumps on, and so does
+  fuelling it on the ground (it didn't before, which left centre fuel stranded while the wings
+  emptied). The checklist asks for the CTR pumps whenever the centre tank holds more than a tonne.
+  With a crossfeed valve open (and AC power), fuel moves from the fuller wing tank to the other at up
+  to 4 kg a second until they match. A fuel caution stops fast time when it appears and every 2
+  minutes while it stays. The EICAS
   shows FUEL LOW under a tonne in a main tank, FUEL IMBALANCE beyond 1.5 t, and FUEL IN CENTER when
   centre fuel sits unused in flight.
 - **Weight and speed:** the autothrottle never flies slower than the approach speed scaled by the
@@ -976,7 +1004,17 @@ aircraft after a click.
 - **Location** shows the position, height, heading, ground speed and nearest airport, and can
   start again at another airport, runway or gate and time.
 - **Map** turns the map on and off, switches to a big map in the middle of the screen and sets
-  its range. It can also plan the taxi route.
+  its range. It can also plan the taxi route, and opens the world map.
+
+The **world map** (F9, or the button in the Map and Flight panels) fills the screen beside the
+panel buttons. It is north-up Mercator: drag to move it, scroll to zoom about the cursor, and
+double-click or Follow aircraft to keep the aircraft in the middle. It draws a latitude and
+longitude grid, and the 10,600 airports of the runway database as dots, which is enough to trace
+the continents. The long-runway airports get their names as you zoom in. The planned route is
+drawn as great-circle legs (the active one brighter) with the departure and destination airports,
+along with the track flown and the aircraft. A readout gives the position, altitude, ground speed,
+next waypoint, distance to go and time at the present speed. Whole route fits the trip on screen.
+`-WorldMap` opens it at the start. The widget is `SWorldMap` (`WorldMap.*`).
 - **Options** has the volume, pause, simulation rate, key list and the start menu.
 
 The layout borrows the toolbar-and-panels idea that browser flight sims such as GeoFS use. The

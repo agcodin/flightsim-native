@@ -58,7 +58,22 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - **Circuit breakers:** P11, the overhead circuit breaker panel, sits aft of P5 over the pilots' heads. It has nine labelled groups of 70 breakers.
 - **Exterior lights:** the logo, wing, taxi and runway turnoff lights now light the airframe and ground, each on its own switch. Logo lights start on.
 
-## Done on 2026-12-13
+## Done on 2026-12-13 (later)
+
+- The JFK to Delhi crash, found by the user: the wing tanks emptied while the centre tank stayed
+  full, because fuelling never switched the centre pumps on, and the overhead fuel switches couldn't
+  be clicked in flight. Fuelling now turns them on, crossfeed balances the wings, the fuel caution
+  stops fast time, and cockpit clicks are carried to the current camera.
+- Cruise at the type's Mach (0.84 for the 777) instead of 260 kt.
+- Managed take-off rotates at a weight-scaled VR with an integral pitch loop, holds VR + 25 to
+  1,000 ft and brings the flaps in on schedule. The approach puts the flaps out one at a time
+  inside their limits. Neither sets off FLAP OVERSPEED now, which had dropped 100x to 1x.
+- Autoland reverse thrust from touchdown to 60 kt.
+- Radio range (50 NM, 100 for approach and departure), departure retune at the hand-off, and a
+  Mute ATC button.
+- World map (F9): drag, scroll zoom, route, track, airports as dots. Coastlines would need outline
+  data the project doesn't have yet (Natural Earth is public domain).
+
 
 - A JFK to Delhi flight at 100x came down near the end of the route. The log had no state to say
   why, and two repeat runs (with and without traffic and ATC) flew it cleanly. Fast time now drops

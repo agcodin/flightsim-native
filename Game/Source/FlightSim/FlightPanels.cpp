@@ -208,7 +208,12 @@ TSharedRef<SWidget> SFlightPanels::MakeAtc()
 		const AFlightSimHUD* H = Hud();
 		return Txt(H && !H->GetNextRequest().IsEmpty() ? TEXT("Call: ") + H->GetNextRequest() : TEXT("Call ATC (C)"));
 	}), [this] { if (AAircraftPawn* P = Plane()) { P->CallRadio(); } }));
-	Add(B, Btn(LOCTEXT("Atis", "Play the ATIS (I)"), [this] { if (AAircraftPawn* P = Plane()) { P->RequestAtis(); } }), 12);
+	Add(B, Btn(LOCTEXT("Atis", "Play the ATIS (I)"), [this] { if (AAircraftPawn* P = Plane()) { P->RequestAtis(); } }), 4);
+	Add(B, Btn(TAttribute<FText>::CreateLambda([this]
+	{
+		const AFlightSimHUD* H = Hud();
+		return Txt(H && H->IsAtcMuted() ? TEXT("ATC muted (text only): unmute") : TEXT("Mute ATC"));
+	}), [this] { if (AFlightSimHUD* H = Hud()) { H->SetAtcMuted(!H->IsAtcMuted()); } }), 12);
 	// The frequency: other aircraft are heard only on the tuned airport and facility.
 	Add(B, Label(TAttribute<FText>::CreateLambda([this]
 	{
@@ -250,6 +255,7 @@ TSharedRef<SWidget> SFlightPanels::MakeFlight()
 				FlightError = FText::FromString(Error);
 			}
 		}),
+		Btn(LOCTEXT("FlightMap", "World map"), [this] { if (UWorld* W = World.Get()) { if (AFlightSimGameMode* M = W->GetAuthGameMode<AFlightSimGameMode>()) { M->ToggleWorldMap(); } } }),
 		Btn(LOCTEXT("FlightStop", "Hand back"), [this] { if (AAircraftPawn* P = Plane()) { P->StopFlight(); } }) }), 10);
 	Add(B, Label(TAttribute<FText>::CreateLambda([this] { return FlightError; }), 10, FLinearColor(1.0f, 0.5f, 0.4f)), 4);
 	Add(B, Label(TAttribute<FText>::CreateLambda([this]
@@ -516,6 +522,7 @@ TSharedRef<SWidget> SFlightPanels::MakeMap()
 			[this] { if (AAircraftPawn* P = Plane()) { P->ToggleBigMap(); } }, 100.0f),
 		Btn(TAttribute<FText>::CreateLambda([this] { const AAircraftPawn* P = Plane(); return Txt(FString(TEXT("Range ")) + Ranges[P ? P->GetMapRange() : 0]); }),
 			[this] { if (AAircraftPawn* P = Plane()) { P->CycleMapRange(); } }, 110.0f) }));
+	Add(B, Btn(LOCTEXT("WorldMap", "World map (F9)"), [this] { if (UWorld* W = World.Get()) { if (AFlightSimGameMode* M = W->GetAuthGameMode<AFlightSimGameMode>()) { M->ToggleWorldMap(); } } }), 6);
 	Add(B, Row({ Btn(LOCTEXT("Taxi", "Taxi route (K)"), [this] { if (AAircraftPawn* P = Plane()) { P->PlanTaxiRoute(); } }, 150.0f),
 		Btn(TAttribute<FText>::CreateLambda([this] { const AAircraftPawn* P = Plane(); return Txt(P && !P->ShowsMapTaxiways() ? TEXT("Taxiways hidden") : TEXT("Taxiways shown")); }),
 			[this] { if (AAircraftPawn* P = Plane()) { P->ToggleMapTaxiways(); } }, 140.0f) }));

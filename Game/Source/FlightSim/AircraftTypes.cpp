@@ -14,6 +14,7 @@ TArray<FAircraftType> MakeTypes()
 		T.Engines = TEXT("GE90-115B");
 		T.Mesh = TEXT("/Game/Aircraft/B777_300ER/B777_300ER.B777_300ER");
 		T.Model = TEXT("777-300ER");
+		T.CruiseMach = 0.84;
 		// A two-class 396 seat cabin (8 first, 42 business, 346 economy); Boeing's limits for the -300ER.
 		T.Seats = 396;
 		T.MaxCargoKg = 30000;
@@ -61,6 +62,7 @@ TArray<FAircraftType> MakeTypes()
 		T.Engines = TEXT("CFM56-7B");
 		T.Mesh = TEXT("/Game/Aircraft/B737_800/B737_800.B737_800");
 		T.Model = TEXT("737");
+		T.CruiseMach = 0.785;
 		T.Seats = 162;
 		T.MaxCargoKg = 5000;
 		T.MtowKg = 79016;
@@ -112,6 +114,7 @@ TArray<FAircraftType> MakeTypes()
 		T.Engines = TEXT("CFM56-5B");
 		T.Mesh = TEXT("/Game/Aircraft/A320_200/A320_200.A320_200");
 		T.Model = TEXT("A320");
+		T.CruiseMach = 0.78;
 		T.Seats = 150;
 		T.MaxCargoKg = 4000;
 		T.MtowKg = 78000;

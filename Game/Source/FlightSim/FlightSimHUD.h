@@ -96,7 +96,7 @@ private:
 	FString NextRequest;
 	double AtcStart = -1;
 	FString TunedIcao, TunedChannel = TEXT("GROUND");
-	bool bAutoTune = true;
+	bool bAutoTune = true, bAtcMuted = false;
 	int32 AtisSeen = 0;
 
 public:
@@ -109,6 +109,9 @@ public:
 	void TuneRadio(const FString& Icao, const FString& Channel);
 	void SetAutoTune(bool bOn) { bAutoTune = bOn; }
 	bool IsAutoTune() const { return bAutoTune; }
+	/** Muted, the radio still shows its messages but says nothing. */
+	void SetAtcMuted(bool bOn) { bAtcMuted = bOn; }
+	bool IsAtcMuted() const { return bAtcMuted; }
 	/** What C asks for next ("ready for departure"), or empty. */
 	const FString& GetNextRequest() const { return NextRequest; }
 	/** Speaks the text in the background with /usr/bin/say (macOS only; silent when unattended or with -nosound). */

@@ -43,6 +43,7 @@ struct FAircraftType
 	int32 Seats = 0;
 	double PaxKg = 100.0, MaxCargoKg = 0, MtowKg = 0, MzfwKg = 0, MlwKg = 0;
 	double CruiseBurnKgH = 0, CruiseTasKts = 0;
+	double CruiseMach = 0.78;      // what the managed flight holds once the climb speed reaches it
 	int32 DefaultPax = 0;
 	double DefaultCargoKg = 0;
 	TArray<FVector2D> PaxStations, CargoStations;

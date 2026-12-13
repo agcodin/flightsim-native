@@ -69,7 +69,7 @@ else if (A < 0.75)
         Glass = lerp(mull * band, 0.69, fade);
         H = frac(sin(dot(floor(g), float2(12.9898, 78.233))) * 43758.5453);
         float3 alu = float3(0.30, 0.31, 0.32);
-        Solid = lerp(alu, Col * 1.6 + 0.04, (1.0 - band) * (1.0 - fade));
+        Solid = lerp(alu, Col * 0.7 + 0.05, (1.0 - band) * (1.0 - fade));
         Density = 2.0;   // a terminal's glass glows all over from the hall behind it
     }
     else if (A < 0.68)

@@ -260,6 +260,7 @@ AAircraftPawn::AAircraftPawn()
 		PP.AutoExposureMinBrightness = 12.0f;
 		PP.AutoExposureMaxBrightness = 15.0f;
 	}
+	NoseCamera->PostProcessSettings.AutoExposureMinBrightness = 12.8f;   // see SetExposureRange
 	// The flight deck view keeps the engine's exposure: the world grade's two thirds of a stop darker
 	// (AFlightSimGameMode) would dim the displays, which are already the darkest thing in view.
 	NoseCamera->PostProcessSettings.bOverride_AutoExposureBias = true;
@@ -530,6 +531,11 @@ void AAircraftPawn::SetExposureRange(double MinEV, double MaxEV)
 		Camera->PostProcessSettings.AutoExposureMinBrightness = float(MinEV);
 		Camera->PostProcessSettings.AutoExposureMaxBrightness = float(MaxEV);
 	}
+	// By day the flight deck fills most of the view and is far darker than outside, so the exposure
+	// opened up for it and the world through the windscreen burned out. Its floor goes 0.8 EV up in
+	// daylight (none at night, when the displays need every bit).
+	const double Day = FMath::Clamp(MinEV / 12.0, 0.0, 1.0);
+	NoseCamera->PostProcessSettings.AutoExposureMinBrightness = float(FMath::Min(MinEV + 0.8 * Day, MaxEV));
 }
 
 

@@ -111,8 +111,10 @@ ACityScenery::ACityScenery()
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Game/Meshes/SM_Crown.SM_Crown"));   // 80 triangles; the engine sphere has thousands per tree
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeMesh(TEXT("/Engine/BasicShapes/Cone.Cone"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	Sphere = SphereMesh.Object;
 	Cone = ConeMesh.Object;
+	Cylinder = CylinderMesh.Object;
 }
 
 void ACityScenery::Init(TSharedPtr<FOpenTerrainServer> InTerrain)
@@ -125,9 +127,11 @@ void ACityScenery::Init(TSharedPtr<FOpenTerrainServer> InTerrain)
 	if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Foliage.M_Foliage")))
 	{
 		LeafMaterial = UMaterialInstanceDynamic::Create(M, this);
-		LeafMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.045f, 0.075f, 0.025f));
+		LeafMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.06f, 0.095f, 0.032f));
 		NeedleMaterial = UMaterialInstanceDynamic::Create(M, this);
-		NeedleMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.022f, 0.045f, 0.025f));
+		NeedleMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.03f, 0.058f, 0.032f));
+		BarkMaterial = UMaterialInstanceDynamic::Create(M, this);
+		BarkMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.055f, 0.04f, 0.028f));
 	}
 	SetLightBrightness(400);
 	ReadIndex();
@@ -638,6 +642,14 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 							// The engine's sphere and cone are 1 m across with the pivot in the middle.
 							const FVector Scale = bConifer ? FVector(Tr.Size * 0.55, Tr.Size * 0.55, Tr.Size * 1.4) : FVector(Tr.Size, Tr.Size, Tr.Size * 0.9);
 							Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, Scale.Z * 50.0 + (bConifer ? 50.0 : 120.0)), Scale));
+							if (!bConifer)
+							{
+								// A second, smaller lobe off to one side and up, so the crown isn't a perfect ball.
+								const uint32 H = GetTypeHash(Tr.Pos) * 2654435761u;
+								const double A = (H % 360) * UE_DOUBLE_PI / 180.0, K = 0.55 + 0.2 * ((H >> 9) % 100) / 100.0;
+								const FVector Off(FMath::Cos(A) * Tr.Size * 30.0, FMath::Sin(A) * Tr.Size * 30.0, Scale.Z * 50.0 + Tr.Size * 15.0);
+								Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, 120.0) + Off, Scale * K));
+							}
 						}
 					}
 					UStaticMesh* Shape = bConifer ? Self->Cone : Self->Sphere;
@@ -652,6 +664,28 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 					Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 					Ism->SetCastShadow(false);
 					Ism->SetCullDistances(0, 700000);
+					Ism->RegisterComponent();
+					Ism->AddInstances(Xf, false, false);
+					Keep(Ism);
+				}
+				// Trunks, so the crowns don't float: from the ground up into the crown, 2 m for broadleaves
+				// (whose crowns start 1.2 m up) and 1 m for conifers, about 4% of the tree's size across.
+				if (!Trees.IsEmpty() && Self->Cylinder)
+				{
+					TArray<FTransform> Xf;
+					Xf.Reserve(Trees.Num());
+					for (const FCityTree& Tr : Trees)
+					{
+						const double H = Tr.bConifer ? 1.0 : 2.0, D = FMath::Max(0.15, Tr.Size * 0.04);
+						Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, H * 50.0), FVector(D, D, H)));
+					}
+					UInstancedStaticMeshComponent* Ism = NewObject<UInstancedStaticMeshComponent>(Self);
+					Ism->SetupAttachment(Tile->Root);
+					Ism->SetStaticMesh(Self->Cylinder);
+					Ism->SetMaterial(0, Self->BarkMaterial);
+					Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+					Ism->SetCastShadow(false);
+					Ism->SetCullDistances(0, 150000);   // only seen from low and close
 					Ism->RegisterComponent();
 					Ism->AddInstances(Xf, false, false);
 					Keep(Ism);

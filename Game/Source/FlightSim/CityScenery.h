@@ -56,6 +56,10 @@ private:
 	TObjectPtr<class UStaticMesh> Sphere;
 	UPROPERTY(Transient)
 	TObjectPtr<class UStaticMesh> Cone;
+	UPROPERTY(Transient)
+	TObjectPtr<class UStaticMesh> Cylinder;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BarkMaterial;
 	/** Components of every tile, so the garbage collector keeps them. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UObject>> Owned;

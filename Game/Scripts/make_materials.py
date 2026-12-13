@@ -87,34 +87,8 @@ lib.recompile_material(mat)
 unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
 unreal.log(f'MATERIAL {PATH}/{NAME} saved')
 
-# /Game/Materials/M_Foliage: the city scenery's trees, instanced cones and spheres. Colour, darkened
-# by up to 45% per instance so a wood isn't one flat green.
-PATH, NAME = '/Game/Materials', 'M_Foliage'
-if unreal.EditorAssetLibrary.does_asset_exist(f'{PATH}/{NAME}'):
-    unreal.EditorAssetLibrary.delete_asset(f'{PATH}/{NAME}')
-mat = tools.create_asset(NAME, PATH, unreal.Material, unreal.MaterialFactoryNew())
-mat.set_editor_property('used_with_instanced_static_meshes', True)
-colour = node(unreal.MaterialExpressionVectorParameter, -900, 0, parameter_name='Colour',
-              default_value=unreal.LinearColor(0.04, 0.08, 0.03, 1))
-rand = node(unreal.MaterialExpressionPerInstanceRandom, -900, 200)
-shade = node(unreal.MaterialExpressionCustom, -500, 100)
-shade.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT3)
-inputs = []
-for n in ('C', 'R'):
-    ci = unreal.CustomInput()
-    ci.set_editor_property('input_name', n)
-    inputs.append(ci)
-shade.set_editor_property('inputs', inputs)
-shade.set_editor_property('code', 'return C.rgb * (0.55 + 0.45 * R) * float3(1.0 + 0.3 * frac(R * 7.1), 1.0, 1.0);')
-link(colour, shade, 'C')
-link(rand, shade, 'R')
-if not lib.connect_material_property(shade, '', unreal.MaterialProperty.MP_BASE_COLOR):
-    raise RuntimeError('could not connect the foliage colour')
-rough = node(unreal.MaterialExpressionConstant, -300, 250, r=0.9)
-lib.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS)
-lib.recompile_material(mat)
-unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
-unreal.log(f'MATERIAL {PATH}/{NAME} saved')
+# /Game/Materials/M_Foliage: see make_foliage_material.py.
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'make_foliage_material.py')).read())
 
 # /Game/Materials/M_SignLit: the taxiway sign boards, vertex colour, glowing by Glow (0 by day) as an
 # internally lit sign does at night.

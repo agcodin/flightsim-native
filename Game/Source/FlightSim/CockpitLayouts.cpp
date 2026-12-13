@@ -320,11 +320,21 @@ void Seat777(const FCockpitKit& K, const FEye& E, double Y, double PanX, double 
 	}
 	B.Mat = ECockpitMat::Leather;
 	Pillow(K, E, FVector(Hx - 0.01, Y, Hz), FVector(0.06, 0.16, 0.085), Rake, 0.4, Head);
-	// The armrests: beige pads hinged on the shell's sides.
+	// The armrests: beige pads hinged on the shell's sides. The seats sit hard against the aisle
+	// stand, so the inboard one is drawn stowed, folded up along the back, as it mostly is in photos;
+	// lowered it lay over the stand's radio panels.
 	for (const double S : { -1.0, 1.0 })
 	{
 		const double Ya = Y + S * (W + 0.05), Az = PanZ + 0.2;
 		B.Mat = ECockpitMat::Paint;
+		if (S * (E.C - Y) > 0)
+		{
+			const double Sz = Az + 0.16, Sx = Bx - (Sz - Bz0) * Rt + 0.02;
+			Pillow(K, E, FVector(Sx, Ya, Sz), FVector(0.035, 0.035, 0.19), Rake, 0.4, Shell * 1.1f);
+			B.Mat = ECockpitMat::Metal;
+			B.Rod(E(Sx - 0.02, Ya, Az - 0.03), E(Sx - 0.05, Ya - S * 0.03, Az - 0.05), 0.012, Metal, 8);
+			continue;
+		}
 		Pillow(K, E, FVector(PanX - 0.08, Ya, Az), FVector(0.19, 0.035, 0.028), 0, 0.4, Shell * 1.1f);
 		B.Mat = ECockpitMat::Metal;
 		B.Rod(E(PanX - 0.25, Ya, Az), E(PanX - 0.3, Ya - S * 0.03, Az - 0.02), 0.012, Metal, 8);

@@ -661,9 +661,11 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 			: Paved.FilterByPredicate([Now](const FAirport* A) { return A->Osm != FAirport::EOsm::Loaded && !(A->bOsmFailed && Now < A->OsmRetryAt); });
 		if (!Missing.IsEmpty() || !NoOsm.IsEmpty())
 		{
-			if (Missing.IsEmpty())
+			if (!NoOsm.IsEmpty())
 			{
-				// Only map data is outstanding: try again at the deadline whether or not it comes.
+				// Map data is outstanding: try again at the deadline whether or not it comes, even if
+				// heights are still loading too (a later attempt asks for those again, which only joins
+				// the download already under way).
 				FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Attempt](float) { if (*Attempt) { (*Attempt)(); } return false; }),
 					float(FMath::Max(Deadline - Now, 0.1)));
 			}

@@ -331,6 +331,82 @@ namespace
 			W.Put(uint8(FMath::RoundToInt32((FMath::Clamp(Oct.X, -1.0, 1.0) * 0.5 + 0.5) * 255)));
 			W.Put(uint8(FMath::RoundToInt32((FMath::Clamp(Oct.Y, -1.0, 1.0) * 0.5 + 0.5) * 255)));
 		}
+
+		// The water mask (extension 2), so Cesium draws the sea, bays and estuaries with its water
+		// material. Terrarium carries bathymetry, so water is wherever the raw height is below sea level
+		// (lakes above it stay land). The flattened airport ground is always land. One byte when the
+		// tile is all land or all water, else 256 x 256 from the north-west corner, east then south.
+		{
+			// A 33 x 33 look first: most tiles are plainly land (or open sea) and skip the full pass.
+			double Lo = TNumericLimits<double>::Max(), Hi = TNumericLimits<double>::Lowest();
+			for (int32 J = 0; J <= 32; ++J)
+			{
+				for (int32 I = 0; I <= 32; ++I)
+				{
+					const double H = SampleMsl(Tiles, K, South + Size * J / 32.0, West + Size * I / 32.0);
+					Lo = FMath::Min(Lo, H);
+					Hi = FMath::Max(Hi, H);
+				}
+			}
+			TArray<uint8> Mask;
+			int32 Wet = Lo > 3.0 ? 0 : Hi < -3.0 ? 256 * 256 : -1;
+			if (Wet < 0)
+			{
+				Mask.SetNumUninitialized(256 * 256);
+				Wet = 0;
+				for (int32 Row = 0; Row < 256; ++Row)
+				{
+					const double Lat = South + Size * (255.5 - Row) / 256.0;
+					for (int32 Col = 0; Col < 256; ++Col)
+					{
+						const double Lon = West + Size * (Col + 0.5) / 256.0;
+						const bool bWater = SampleMsl(Tiles, K, Lat, Lon) < -0.5;
+						Mask[Row * 256 + Col] = bWater ? 255 : 0;
+						Wet += bWater;
+					}
+				}
+				if (Wet > 0 && Wet < 256 * 256 && !Runways.IsEmpty())
+				{
+					for (int32 Row = 0; Row < 256; ++Row)
+					{
+						const double Lat = South + Size * (255.5 - Row) / 256.0;
+						for (int32 Col = 0; Col < 256; ++Col)
+						{
+							if (Mask[Row * 256 + Col])
+							{
+								const double Lon = West + Size * (Col + 0.5) / 256.0;
+								for (const FFlatRunway& R : Runways)
+								{
+									// Fill and causeways under a runway can read as sea in coarse bathymetry.
+									const double CosLat = FMath::Cos(FMath::DegreesToRadians((R.Lat0 + R.Lat1) / 2));
+									const FVector2D Axis((R.Lon1 - R.Lon0) * CosLat * Mpd, (R.Lat1 - R.Lat0) * Mpd);
+									const double Len = Axis.Size();
+									const FVector2D U = Axis / Len, Q((Lon - R.Lon0) * CosLat * Mpd, (Lat - R.Lat0) * Mpd);
+									const double T = FVector2D::DotProduct(Q, U), D = FMath::Abs(FVector2D::CrossProduct(U, Q));
+									if (T > -100.0 && T < Len + 100.0 && D < R.HalfWidth + 60.0)
+									{
+										Mask[Row * 256 + Col] = 0;
+										--Wet;
+										break;
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			W.Put(uint8(2));
+			if (Wet <= 0 || Wet == 256 * 256)
+			{
+				W.Put(uint32(1));
+				W.Put(uint8(Wet > 0 ? 255 : 0));
+			}
+			else
+			{
+				W.Put(uint32(Mask.Num()));
+				W.Bytes.Append(Mask);
+			}
+		}
 		return MoveTemp(W.Bytes);
 	}
 
@@ -342,9 +418,9 @@ namespace
 			Available += FString::Printf(TEXT("%s[{\"startX\":0,\"startY\":0,\"endX\":%d,\"endY\":%d}]"),
 				Z ? TEXT(",") : TEXT(""), (2 << Z) - 1, (1 << Z) - 1);
 		}
-		return FString::Printf(TEXT("{\"tilejson\":\"2.1.0\",\"name\":\"FlightSim open terrain\",\"version\":\"1.0.0\","
+		return FString::Printf(TEXT("{\"tilejson\":\"2.1.0\",\"name\":\"FlightSim open terrain\",\"version\":\"1.1.0\","
 			"\"format\":\"quantized-mesh-1.0\",\"scheme\":\"tms\",\"projection\":\"EPSG:4326\","
-			"\"bounds\":[-180,-90,180,90],\"minzoom\":0,\"maxzoom\":%d,\"extensions\":[\"octvertexnormals\"],"
+			"\"bounds\":[-180,-90,180,90],\"minzoom\":0,\"maxzoom\":%d,\"extensions\":[\"octvertexnormals\",\"watermask\"],"
 			"\"tiles\":[\"{z}/{x}/{y}.terrain?v={version}\"],\"available\":[%s]}"), MaxLevel, *Available);
 	}
 }

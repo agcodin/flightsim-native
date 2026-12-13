@@ -428,6 +428,45 @@ void AFlightSimGameMode::SetUpWorld()
 		// A finer terrain error (12 instead of Cesium's 16) and imagery picked at 1.25 pixels
 		// instead of 2 sharpen the ground, with a 1 GB tile cache so it isn't reloaded at once.
 		Globe->ForbidHoles = true;
+		Globe->SetEnableWaterMask(true);   // the server's tiles carry one; see BuildTile
+		// Cesium's water layer, with its wave parameters scaled (-WaterParam=Name:factor,... to try
+		// others). Cesium copies a dynamic instance's values onto each tile's own material.
+		if (UMaterialInterface* WaterBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/CesiumForUnreal/Materials/Instances/MI_CesiumThreeOverlaysAndClippingAndWater.MI_CesiumThreeOverlaysAndClippingAndWater")))
+		{
+			UMaterialInstanceDynamic* Water = UMaterialInstanceDynamic::Create(WaterBase, Globe);
+			// Cesium's waves repeat every 120 m, which showed in rows from approach heights, and its
+			// near-mirror surface made those rows glitter: tiles 1.7 times larger, softer normals and a
+			// little roughness.
+			TMap<FString, double> Factor = { { TEXT("Default Distant Water Scale"), 1.7 }, { TEXT("Default Distant Normal Strength"), 0.45 },
+				{ TEXT("Default Distant Normal StrengthB"), 0.45 }, { TEXT("WaterRoughness"), 25.0 } };
+			FString Spec;
+			FParse::Value(FCommandLine::Get(), TEXT("WaterParam="), Spec);
+			TArray<FString> Items;
+			Spec.ParseIntoArray(Items, TEXT(","));
+			for (const FString& It : Items)
+			{
+				FString N, V;
+				if (It.Split(TEXT(":"), &N, &V))
+				{
+					Factor.Add(N.Replace(TEXT("_"), TEXT(" ")), FCString::Atod(*V));
+				}
+			}
+			TArray<FMaterialParameterInfo> Infos;
+			TArray<FGuid> Ids;
+			Water->GetAllScalarParameterInfo(Infos, Ids);
+			for (const FMaterialParameterInfo& Info : Infos)
+			{
+				float Default = 0;
+				Water->GetScalarParameterDefaultValue(Info, Default);
+				const double* F = Factor.Find(Info.Name.ToString());
+				if (F)
+				{
+					Water->SetScalarParameterValueByInfo(Info, float(Default * *F));
+				}
+				UE_LOG(LogFlightSimWorld, Log, TEXT("Water: %s (layer %d) %.4g%s"), *Info.Name.ToString(), Info.Index, Default, F ? *FString::Printf(TEXT(" x %.3g"), *F) : TEXT(""));
+			}
+			Globe->SetWaterMaterial(Water);
+		}
 		Globe->MaximumCachedBytes = 1024ll * 1024 * 1024;
 		Globe->SetMaximumScreenSpaceError(12.0);
 		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, TEXT("EsriWorldImagery"));

@@ -202,6 +202,61 @@ inline int32 AddBuilding(FPavedBuilder& Roofs, TArray<FVector2D> P, const FPavem
 	static const float Windows[] = { 0.6f, 0.5f, 0.72f, 0.6f, 0.7f, 0.6f };
 	FLinearColor Col = WallColour ? *WallColour : Wall[int32(B.Use)];
 	FLinearColor RoofCol = WallColour ? FLinearColor(0.2f, 0.2f, 0.2f) * (0.7f + 0.6f * WallColour->G) : Col * 1.3f;
+	const uint32 Hash = GetTypeHash(B.OsmId) * 2654435761u;
+	// City buildings the size of a house (under 350 m2 and 12 m, standing on the ground) whose
+	// outline nearly fills its smallest bounding rectangle get a hipped roof over that rectangle,
+	// pitched about 35 degrees with a 35 cm overhang, the walls stopping at the eaves. Their
+	// roofs are clay tile, asphalt shingle or slate; the big flat roofs a pale membrane.
+	bool bPitched = false;
+	FVector2D RoofC, RoofU, RoofV;
+	double RoofL = 0, RoofW = 0, RoofH = 0;
+	double Top = B.HeightM;
+	if (WallColour && FMath::Abs(Area) < 350.0 && B.HeightM <= 12.0 && B.MinHeightM <= 0.5)
+	{
+		double Best = TNumericLimits<double>::Max();
+		for (int32 K = 0; K < P.Num(); ++K)
+		{
+			const FVector2D U = (P[(K + 1) % P.Num()] - P[K]).GetSafeNormal();
+			if (U.IsNearlyZero())
+			{
+				continue;
+			}
+			const FVector2D V(-U.Y, U.X);
+			double U0 = 1e9, U1 = -1e9, V0 = 1e9, V1 = -1e9;
+			for (const FVector2D& X : P)
+			{
+				U0 = FMath::Min(U0, FVector2D::DotProduct(X, U));
+				U1 = FMath::Max(U1, FVector2D::DotProduct(X, U));
+				V0 = FMath::Min(V0, FVector2D::DotProduct(X, V));
+				V1 = FMath::Max(V1, FVector2D::DotProduct(X, V));
+			}
+			if ((U1 - U0) * (V1 - V0) < Best)
+			{
+				Best = (U1 - U0) * (V1 - V0);
+				const bool bLongU = U1 - U0 >= V1 - V0;
+				RoofC = U * (U0 + U1) / 2 + V * (V0 + V1) / 2;
+				RoofU = bLongU ? U : V;
+				RoofL = (bLongU ? U1 - U0 : V1 - V0) / 2;
+				RoofW = (bLongU ? V1 - V0 : U1 - U0) / 2;
+			}
+		}
+		if (Best > 1.0 && FMath::Abs(Area) / Best > 0.8 && RoofW > 1.5)
+		{
+			bPitched = true;
+			RoofV = FVector2D(-RoofU.Y, RoofU.X);
+			RoofH = FMath::Clamp(RoofW * 0.7, 1.2, 3.5);
+			Top = FMath::Max(B.HeightM - RoofH, 2.6);
+			static const FLinearColor Tiles[] = {
+				FLinearColor(0.30f, 0.12f, 0.07f), FLinearColor(0.17f, 0.17f, 0.17f), FLinearColor(0.085f, 0.085f, 0.09f),
+				FLinearColor(0.12f, 0.12f, 0.12f), FLinearColor(0.16f, 0.11f, 0.08f), FLinearColor(0.13f, 0.14f, 0.15f),
+				FLinearColor(0.20f, 0.17f, 0.13f) };
+			RoofCol = Tiles[(Hash >> 4) % UE_ARRAY_COUNT(Tiles)] * (0.85f + 0.3f * ((Hash >> 12) % 100) / 100.0f);
+		}
+	}
+	if (WallColour && !bPitched && FMath::Abs(Area) > 800.0)
+	{
+		RoofCol = FLinearColor(0.42f, 0.42f, 0.41f) * (0.8f + 0.35f * ((Hash >> 12) % 100) / 100.0f);
+	}
 	RoofCol.A = 1.0f;  // no windows on the roof
 	Col.A = Windows[int32(B.Use)];
 	const double Base = B.MinHeightM > 0 ? B.MinHeightM : -3.0;
@@ -216,10 +271,36 @@ inline int32 AddBuilding(FPavedBuilder& Roofs, TArray<FVector2D> P, const FPavem
 		}
 		const FVector2D Outward(Dir.Y, -Dir.X);
 		const FVector2D Mid = (A + C) / 2;
-		const FVector Normal = (Roofs.World(Mid + Outward, B.HeightM) - Roofs.World(Mid, B.HeightM)).GetSafeNormal();
-		Out.Quad(Roofs.World(A, Base), Roofs.World(C, Base), Roofs.World(C, B.HeightM), Roofs.World(A, B.HeightM), Normal, Col);
+		const FVector Normal = (Roofs.World(Mid + Outward, Top) - Roofs.World(Mid, Top)).GetSafeNormal();
+		Out.Quad(Roofs.World(A, Base), Roofs.World(C, Base), Roofs.World(C, Top), Roofs.World(A, Top), Normal, Col);
 	}
-	Roofs.Polygon(MoveTemp(P), B.HeightM, RoofCol);
+	if (!bPitched)
+	{
+		Roofs.Polygon(MoveTemp(P), Top, RoofCol);
+		return 1;
+	}
+	// The hipped roof: eaves round the rectangle, a ridge along its long axis (a point for a square).
+	const double L = RoofL + 0.35, W = RoofW + 0.35, Ridge = FMath::Max(L - W, 0.0);
+	const FVector2D C1 = RoofC - RoofU * L - RoofV * W, C2 = RoofC + RoofU * L - RoofV * W;
+	const FVector2D C3 = RoofC + RoofU * L + RoofV * W, C4 = RoofC - RoofU * L + RoofV * W;
+	const FVector2D R1 = RoofC - RoofU * Ridge, R2 = RoofC + RoofU * Ridge;
+	const double Eave = Top, Peak = Top + RoofH;
+	auto Face = [&](const FVector2D& A, double Az, const FVector2D& Bp, double Bz, const FVector2D& Cp, double Cz, const FVector2D& D, double Dz2, float Shade)
+	{
+		// Outward normal from the face's slope in metres (east, north, up), then into mesh space.
+		const FVector Pa(A.X, A.Y, Az), Pb(Bp.X, Bp.Y, Bz), Pc(Cp.X, Cp.Y, Cz);
+		const FVector Nm = FVector::CrossProduct(Pb - Pa, Pc - Pa).GetSafeNormal();
+		const FVector2D Mid = (A + Bp + Cp) / 3;
+		const double MidZ = (Az + Bz + Cz) / 3;
+		const FVector Normal = (Roofs.World(Mid + FVector2D(Nm.X, Nm.Y), MidZ + Nm.Z) - Roofs.World(Mid, MidZ)).GetSafeNormal();
+		Out.Quad(Roofs.World(A, Az), Roofs.World(Bp, Bz), Roofs.World(Cp, Cz), Roofs.World(D, Dz2), Normal, RoofCol * Shade);
+	};
+	Face(C1, Eave, C2, Eave, R2, Peak, R1, Peak, 1.0f);
+	Face(C3, Eave, C4, Eave, R1, Peak, R2, Peak, 1.0f);
+	Face(C2, Eave, C3, Eave, R2, Peak, R2, Peak, 0.95f);
+	Face(C4, Eave, C1, Eave, R1, Peak, R1, Peak, 0.95f);
+	// The eaves' underside, so the overhang doesn't show the sky through it from below.
+	Out.Quad(Roofs.World(C1, Eave), Roofs.World(C4, Eave), Roofs.World(C3, Eave), Roofs.World(C2, Eave), -Roofs.Up, RoofCol * 0.4f);
 	return 1;
 }
 

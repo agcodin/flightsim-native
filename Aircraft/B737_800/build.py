@@ -805,116 +805,6 @@ def build_lights(K):
 
 
 # ====================================================================== textures
-def paint_textures():
-    """Fuselage livery (base colour and ORM) in the fuselage's UV space: u along the length, v round
-    from the keel over the left side (0) to the crown (0.5). An original house livery: white body,
-    teal cheatline with a coral pinstripe under the windows, grey belly, teal tail."""
-    W, H = 8192, 2048
-    col = np.ones((H, W, 3), np.float32) * np.array([0.93, 0.94, 0.95], np.float32)
-    orm = np.zeros((H, W, 3), np.float32); orm[..., 0] = 1.0; orm[..., 1] = 0.32; orm[..., 2] = 0.0
-    u = (np.arange(W) + 0.5) / W
-    v = (np.arange(H) + 0.5) / H
-    xs = u * L
-    th = (v * 2 - 1) * math.pi
-    X, TH = np.meshgrid(xs, th)
-    zt = np.array([crown_f(x) for x in xs]); zb = np.array([keel_f(x) for x in xs])
-    hw = np.array([half_f(x) for x in xs])
-    T = (1 + np.cos(TH)) / 2
-    Z = zb + (zt - zb) * T
-    # Section shape factor per pixel.
-    tt = np.clip(T, _sec_t[1], _sec_t[-2])
-    gfun = np.vectorize(lambda t: _g(t))
-    g_t = gfun(np.linspace(_sec_t[1], _sec_t[-2], 512))
-    G = np.interp(tt, np.linspace(_sec_t[1], _sec_t[-2], 512), g_t)
-    blend = np.array([smoothstep(1.0, 5.0, x) for x in xs])
-    G = 1 + (G - 1) * blend
-    Y = np.sin(TH) * G * hw
-    side = np.sign(np.sin(TH))
-    teal = (0.0, 0.18, 0.20)
-    coral = (0.95, 0.42, 0.30)
-    # Grey belly below the wing-root line.
-    belly = Z < KEEL + 0.62
-    col[belly] = (0.78, 0.79, 0.80)
-    # Cheatline: teal band under the windows, coral pinstripe above it, from behind the flight deck
-    # to the tail cone, sweeping up a little at the back.
-    rise = np.clip((X - 30.0) / 7.0, 0, 1) ** 2 * 0.55
-    zc = 3.05 + rise
-    # The band starts as a point at x 3.3 and reaches full depth by x 5.3.
-    lead = np.clip((X - 3.3) / 2.0, 0, 1)
-    cl = (Z > zc + 0.04 - 0.26 * lead) & (Z < zc + 0.04) & (X > 3.3) & (X < L - 0.4)
-    col[cl] = teal
-    cl2 = (Z > zc + 0.08) & (Z < zc + 0.13) & (X > 5.8) & (X < L - 0.8)
-    col[cl2] = coral
-    # Main wheel wells (the wheels sit in them flush with the belly).
-    gx, wy = P['main_gear_x'], P['main_track'] / 2 - (P['main_trunnion_z'] - P['main_axle_z'])
-    r_well = P['main_tyre_d'] / 2 + 0.06
-    well = (((X - gx) ** 2 + (np.abs(Y) - wy) ** 2) < r_well ** 2) & (Z < KEEL + 1.0)
-    col[well] = (0.08, 0.08, 0.09); orm[well, 1] = 0.7
-    # Cabin windows: rounded rectangles at the window pitch, skipping doors and the overwing exits.
-    wz = P['window_z']
-    win = np.zeros((H, W), bool)
-    for x in window_xs():
-        dx = (X - x) / (P['window_w'] / 2); dz = (Z - wz) / (P['window_h'] / 2)
-        win |= (np.abs(dx) ** 2.6 + np.abs(dz) ** 2.6 < 1)
-    col[win] = (0.05, 0.06, 0.08); orm[win, 1] = 0.08; orm[win, 2] = 0.6
-    def outline(x0, x1, z0, z1, wpx=0.016, mask=None):
-        inside = (X > x0) & (X < x1) & (Z > z0) & (Z < z1)
-        inner = (X > x0 + wpx) & (X < x1 - wpx) & (Z > z0 + wpx) & (Z < z1 - wpx)
-        m = inside & ~inner
-        return m if mask is None else m & mask
-    for _, dx, dw, dh in P['doors_l']:
-        z0 = P['door_sill']
-        m = outline(dx - dw / 2, dx + dw / 2, z0, z0 + dh, mask=side < 0)
-        col[m] = col[m] * 0.45
-        dwm = (((X - dx) / 0.11) ** 2 + ((Z - (wz + 0.12)) / 0.15) ** 2 < 1) & (side < 0)
-        col[dwm] = (0.05, 0.06, 0.08); orm[dwm, 1] = 0.08
-    for _, dx, dw, dh in P['doors_r']:
-        z0 = P['door_sill']
-        m = outline(dx - dw / 2, dx + dw / 2, z0, z0 + dh, mask=side > 0)
-        col[m] = col[m] * 0.45
-        dwm = (((X - dx) / 0.10) ** 2 + ((Z - (wz + 0.12)) / 0.14) ** 2 < 1) & (side > 0)
-        col[dwm] = (0.05, 0.06, 0.08); orm[dwm, 1] = 0.08
-    for x in P['exits']:
-        m = outline(x - P['exit_w'] / 2, x + P['exit_w'] / 2, wz - P['exit_h'] / 2 - 0.05, wz + P['exit_h'] / 2 - 0.05)
-        col[m] = col[m] * 0.5
-        dwm = (np.abs((X - x) / (P['window_w'] / 2)) ** 2.6 + np.abs((Z - wz) / (P['window_h'] / 2)) ** 2.6) < 1
-        col[dwm] = (0.05, 0.06, 0.08); orm[dwm, 1] = 0.08; orm[dwm, 2] = 0.6
-    for _, dx, dw, dh, sill in P['cargo_doors']:
-        m = outline(dx - dw / 2, dx + dw / 2, sill, sill + dh, mask=side > 0)
-        col[m] = col[m] * 0.5
-    # Flight-deck windows in side view (x, drawing z -> frame z): windscreen panel, then the two
-    # side windows, from the 3-view.
-    def quad(pts):
-        inside = np.ones_like(X, bool)
-        n = len(pts)
-        for i in range(n):
-            (x0, z0), (x1, z1) = pts[i], pts[(i + 1) % n]
-            inside &= ((x1 - x0) * (Z - z0) - (z1 - z0) * (X - x0)) >= 0
-        return inside
-    panes = [
-        [(1.30, 3.31), (1.73, 3.27), (1.93, 3.71), (1.62, 3.72)],
-        [(1.80, 3.26), (2.30, 3.21), (2.38, 3.66), (2.00, 3.71)],
-        [(2.38, 3.21), (2.89, 3.22), (2.83, 3.50), (2.46, 3.64)],
-    ]
-    for pts in panes:
-        q = [(x, zf(z)) for x, z in pts]
-        q = list(reversed(q)) if ((q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[0][0])) < 0 else q
-        m = quad(q) & (np.abs(Y) > 0.05)
-        col[m] = (0.04, 0.05, 0.07); orm[m, 1] = 0.05; orm[m, 2] = 0.75
-    # Radome a touch greyer, joint at x 0.89.
-    rad = X < 0.89
-    col[rad & ~belly] = col[rad & ~belly] * 0.96
-    def save(arr, name):
-        img = bpy.data.images.new(name, W, H, alpha=False, float_buffer=False)
-        rgba = np.concatenate([np.flipud(arr), np.ones((H, W, 1), np.float32)], axis=2)
-        img.pixels.foreach_set(rgba.ravel())
-        img.filepath_raw = str(OUT / f'{name}.png'); img.file_format = 'PNG'
-        if name.endswith('ORM'): img.colorspace_settings.name = 'Non-Color'
-        img.save()
-        return OUT / f'{name}.png'
-    return save(col, 'T_737_Fuselage_BC'), save(orm, 'T_737_Fuselage_ORM')
-
-
 def window_xs():
     """Cabin window centres: a 0.508 m pitch lined up on the first overwing exit, from behind door 1
     to ahead of door 2, skipping the slots that fall on the overwing exits."""
@@ -1023,11 +913,16 @@ def report():
 
 
 def main():
-    bc, orm = paint_textures()
+    sys.path.insert(0, str(HERE))
+    import skin
+    import airliner_skin
+    tex = skin.paint_all(sys.modules[__name__], OUT)
     K = kit.Kit('B737_800')
-    K.material('Paint', base=(1, 1, 1), rough=0.32, metal=0.0, tex=bc, orm=orm)
+    address = {'Paint': ('clamp', 'wrap')}
+    for name, maps in tex.items():
+        K.material(name, base=(1, 1, 1), rough=1.0, metal=1.0, tex=maps['BC'], orm=maps['ORM'], normal=maps['N'],
+                   address=address.get(name, ('clamp', 'clamp')))
     K.material('WingPaint', base=(0.72, 0.74, 0.77), rough=0.4, metal=0.15)
-    K.material('TailPaint', base=(0.003, 0.055, 0.065), rough=0.3, metal=0.0)
     K.material('EnginePaint', base=(0.9, 0.91, 0.92), rough=0.3)
     K.material('BareMetal', base=(0.8, 0.81, 0.83), rough=0.22, metal=1.0)
     K.material('Inlet', base=(0.7, 0.72, 0.74), rough=0.35, metal=0.6)
@@ -1049,6 +944,9 @@ def main():
     build_tail(K)
     build_gear(K)
     build_lights(K)
+    airliner_skin.assign_uvs(K, skin.WING_WIN, skin.STAB_WIN, skin.FIN_WIN, skin.fus_uv(sys.modules[__name__]),
+                             wing_parts=('Wing_', 'Slat', 'FlapIn_', 'FlapOut_', 'Aileron_', 'Spoiler', 'Krueger'),
+                             fus_parts=('Fairing', 'NoseDoor_', 'MainGear_'))
     to_blender = lambda p: Vector((-p.x, -p.y, p.z))
     K.build(to_blender)
     build_animations(K)

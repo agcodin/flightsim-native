@@ -428,7 +428,7 @@ void AFlightSimGameMode::SetUpWorld()
 		// A finer terrain error (12 instead of Cesium's 16) and imagery picked at 1.25 pixels
 		// instead of 2 sharpen the ground, with a 1 GB tile cache so it isn't reloaded at once.
 		Globe->ForbidHoles = true;
-		Globe->SetEnableWaterMask(true);   // the server's tiles carry one; see BuildTile
+		Globe->SetEnableWaterMask(!FParse::Param(FCommandLine::Get(), TEXT("NoWaterMask")));   // the server's tiles carry one; see BuildTile
 		// Cesium's water layer, with its wave parameters scaled (-WaterParam=Name:factor,... to try
 		// others). Cesium copies a dynamic instance's values onto each tile's own material.
 		if (UMaterialInterface* WaterBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/CesiumForUnreal/Materials/Instances/MI_CesiumThreeOverlaysAndClippingAndWater.MI_CesiumThreeOverlaysAndClippingAndWater")))

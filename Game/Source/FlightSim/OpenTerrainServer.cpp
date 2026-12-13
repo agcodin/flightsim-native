@@ -131,8 +131,41 @@ namespace
 		return bInside ? 0.0 : FMath::Max(0.0, D - S.Reach);
 	}
 
+	/**
+	 * How far below sea level the ground must lie to count as water. Terrarium carries bathymetry, so
+	 * the sea, bays and estuaries are negative, but so is some land: there only deeper water counts
+	 * (the North Sea off the Dutch polders, the Caspian below its -28 m shore), and in the inland
+	 * basins none does.
+	 */
+	double WaterDepth(double Lat, double Lon)
+	{
+		struct FBasin { double S, W, N, E, Depth; };
+		static const FBasin Basins[] = {
+			{ 50.9, 3.0, 53.7, 7.5, -12.0 },        // the Netherlands, Flanders and East Frisia
+			{ 52.2, -0.6, 52.9, 0.6, -12.0 },       // the Fens
+			{ 37.8, -121.9, 38.4, -121.3, -12.0 },  // the Sacramento-San Joaquin delta islands
+			{ 29.85, -90.35, 30.03, -89.7, -12.0 }, // New Orleans
+			{ 36.5, 45.5, 48.5, 55.0, -35.0 },      // the Caspian depression
+			{ 29.5, 34.8, 33.0, 36.0, -1e9 },       // the Dead Sea and the Jordan valley
+			{ 35.5, -117.6, 37.2, -116.3, -1e9 },   // Death Valley
+			{ 32.4, -116.4, 33.8, -115.2, -1e9 },   // the Salton trough
+			{ 28.5, 25.5, 30.8, 29.5, -1e9 },       // the Qattara depression
+			{ 42.3, 88.5, 43.2, 90.3, -1e9 },       // the Turpan depression
+			{ 13.0, 39.8, 15.0, 40.8, -1e9 },       // the Danakil depression
+			{ 27.5, 136.5, 29.8, 138.5, -1e9 },     // Lake Eyre
+		};
+		for (const FBasin& B : Basins)
+		{
+			if (Lat >= B.S && Lat <= B.N && Lon >= B.W && Lon <= B.E)
+			{
+				return B.Depth;
+			}
+		}
+		return -0.5;
+	}
+
 	/** Cesium's quantized-mesh-1.0 tile with oct-encoded vertex normals. */
-	TArray<uint8> BuildTile(int32 Z, int32 X, int32 Y, const FOpenTerrainServer::FTileMap& Tiles, const TArray<FFlatRunway>& Runways, const TArray<FAirport>& Paved)
+	TArray<uint8> BuildTile(int32 Z, int32 X, int32 Y, const FOpenTerrainServer::FTileMap& Tiles, const TArray<FFlatRunway>& Runways, const TArray<FAirport>& Paved, bool bWaterMask)
 	{
 		const double Size = 180.0 / double(1 << Z);
 		const double West = -180.0 + X * Size, South = -90.0 + Y * Size;
@@ -334,8 +367,10 @@ namespace
 
 		// The water mask (extension 2), so Cesium draws the sea, bays and estuaries with its water
 		// material. Terrarium carries bathymetry, so water is wherever the raw height is below sea level
-		// (lakes above it stay land). The flattened airport ground is always land. One byte when the
+		// (lakes above it stay land; see WaterDepth for land below it). The flattened airport ground
+		// is always land. One byte when the
 		// tile is all land or all water, else 256 x 256 from the north-west corner, east then south.
+		if (bWaterMask)
 		{
 			// A 33 x 33 look first: most tiles are plainly land (or open sea) and skip the full pass.
 			double Lo = TNumericLimits<double>::Max(), Hi = TNumericLimits<double>::Lowest();
@@ -348,8 +383,14 @@ namespace
 					Hi = FMath::Max(Hi, H);
 				}
 			}
+			// Coarse tiles (below level 10, pixels over 150 m) sample heights that smear the sea over
+			// low shores, and Cesium keeps drawing them until the detailed tiles are in: there only
+			// water 20 m deep counts, so a first visit to a low coast doesn't flash water over it.
+			const double Coarse = Z < 10 ? -20.0 : 0.0;
 			TArray<uint8> Mask;
-			int32 Wet = Lo > 3.0 ? 0 : Hi < -3.0 ? 256 * 256 : -1;
+			const double Deepest = FMath::Min(WaterDepth(South, West), FMath::Min(WaterDepth(South + Size, West + Size),
+				FMath::Min(WaterDepth(South, West + Size), WaterDepth(South + Size, West))));
+			int32 Wet = Lo > FMath::Min(3.0, Coarse) ? 0 : Hi < FMath::Min(Deepest, Coarse) - 3.0 && Size < 5.0 ? 256 * 256 : -1;
 			if (Wet < 0)
 			{
 				Mask.SetNumUninitialized(256 * 256);
@@ -360,7 +401,7 @@ namespace
 					for (int32 Col = 0; Col < 256; ++Col)
 					{
 						const double Lon = West + Size * (Col + 0.5) / 256.0;
-						const bool bWater = SampleMsl(Tiles, K, Lat, Lon) < -0.5;
+						const bool bWater = SampleMsl(Tiles, K, Lat, Lon) < FMath::Min(WaterDepth(Lat, Lon), Coarse);
 						Mask[Row * 256 + Col] = bWater ? 255 : 0;
 						Wet += bWater;
 					}
@@ -542,7 +583,18 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 	TSharedRef<TFunction<void()>> Attempt = MakeShared<TFunction<void()>>();
 	TSharedRef<bool> bServed = MakeShared<bool>(false);
 	const double Deadline = FPlatformTime::Seconds() + 15.0;
-	*Attempt = [Weak, Keys, Runways, Paved, Z, X, Y, Done, Attempt, bServed, Deadline]() mutable
+	// The water mask goes only to a client that asks for it: Cesium for Unreal names the extensions
+	// it wants in the query (extensions=octvertexnormals-watermask), Cesium JS in Accept.
+	const FString* Ext = Req.QueryParams.Find(TEXT("extensions"));
+	bool bWaterMask = Ext && Ext->Contains(TEXT("watermask"));
+	for (const TPair<FString, TArray<FString>>& H : Req.Headers)
+	{
+		if (H.Key.Equals(TEXT("Accept"), ESearchCase::IgnoreCase))
+		{
+			bWaterMask |= FString::Join(H.Value, TEXT(",")).Contains(TEXT("watermask"));
+		}
+	}
+	*Attempt = [Weak, Keys, Runways, Paved, Z, X, Y, bWaterMask, Done, Attempt, bServed, Deadline]() mutable
 	{
 		if (*bServed)
 		{
@@ -606,9 +658,9 @@ bool FOpenTerrainServer::HandleTerrain(const FHttpServerRequest& Req, const FHtt
 		}
 		++Self->Served;
 		*bServed = true;
-		Async(EAsyncExecution::ThreadPool, [Snapshot = MoveTemp(Snapshot), Flat = MoveTemp(Flat), PavedCopy = MoveTemp(PavedCopy), Z, X, Y, Done]() mutable
+		Async(EAsyncExecution::ThreadPool, [Snapshot = MoveTemp(Snapshot), Flat = MoveTemp(Flat), PavedCopy = MoveTemp(PavedCopy), Z, X, Y, bWaterMask, Done]() mutable
 		{
-			TArray<uint8> Bytes = BuildTile(Z, X, Y, Snapshot, Flat, PavedCopy);
+			TArray<uint8> Bytes = BuildTile(Z, X, Y, Snapshot, Flat, PavedCopy, bWaterMask);
 			AsyncTask(ENamedThreads::GameThread, [Bytes = MoveTemp(Bytes), Done]() mutable
 			{
 				Done(FHttpServerResponse::Create(MoveTemp(Bytes), TEXT("application/vnd.quantized-mesh")));

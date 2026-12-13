@@ -182,8 +182,11 @@ inline void AddBox(FPavedBuilder& B, const FVector2D& Centre, const FVector2D& D
 		const FVector Normal = (B.World(Mid + Outward, Z0) - B.World(Mid, Z0)).GetSafeNormal();
 		B.Out.Quad(B.World(A, Z0), B.World(C, Z0), B.World(C, Z1), B.World(A, Z1), Normal, Col);
 	}
-	B.Out.Quad(B.World(P[0], Z1), B.World(P[1], Z1), B.World(P[2], Z1), B.World(P[3], Z1), Up, Col * 1.15f);
-	B.Out.Quad(B.World(P[0], Z0), B.World(P[3], Z0), B.World(P[2], Z0), B.World(P[1], Z0), -Up, Col * 0.6f);
+	// Lighter on top, darker underneath; the alpha (which picks M_Building's facade) stays as given.
+	FLinearColor TopCol = Col * 1.15f, BottomCol = Col * 0.6f;
+	TopCol.A = BottomCol.A = Col.A;
+	B.Out.Quad(B.World(P[0], Z1), B.World(P[1], Z1), B.World(P[2], Z1), B.World(P[3], Z1), Up, TopCol);
+	B.Out.Quad(B.World(P[0], Z0), B.World(P[3], Z0), B.World(P[2], Z0), B.World(P[1], Z0), -Up, BottomCol);
 }
 
 /**
@@ -341,7 +344,9 @@ inline int32 AddBuilding(FPavedBuilder& Roofs, TArray<FVector2D> P, const FPavem
 				{
 					continue;
 				}
-				AddBox(Roofs, Q, Dir, Len, Wid, Top, Top + Rng.FRandRange(1.2, 2.4), Plant * Rng.FRandRange(0.8f, 1.2f));
+				FLinearColor Shade = Plant * Rng.FRandRange(0.8f, 1.2f);
+				Shade.A = 1.0f;   // plain panels, no windows
+				AddBox(Roofs, Q, Dir, Len, Wid, Top, Top + Rng.FRandRange(1.2, 2.4), Shade);
 				++K;
 			}
 		}

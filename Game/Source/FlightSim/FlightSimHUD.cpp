@@ -374,6 +374,10 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 		{
 			for (const TPair<FString, bool>& M : Sys->Messages)
 			{
+				if (M.Value && Plane->AreCautionsCancelled())
+				{
+					continue;
+				}
 				Text(M.Key, M.Value ? Amber : White, 300 * S, Ay, Small, true);
 				Ay += 20 * S;
 			}
@@ -458,16 +462,16 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 					DrawRect(Green, (X + 10) * S, 66 * S, 30 * S, 6 * S);
 				}
 			};
-			Btn(8, TEXT("F/D"), true);
+			Btn(8, TEXT("F/D"), Plane->GetCockpitPosition(TEXT("F/D")) != 1);
 			Btn(62, TEXT("A/T"), AP.bAutoThrottle);
 			Win(122, TEXT("IAS/MACH"), FString::Printf(TEXT("%.0f"), AP.SpeedKts));
 			Btn(240, TEXT("LNAV"), AP.bOn && AP.bLnav);
 			Btn(295, TEXT("VNAV"), AP.bOn && AP.bVnav);
-			Btn(350, TEXT("FLCH"), false);
+			Btn(350, TEXT("FLCH"), AP.bOn && !AP.bVnav && AP.bAutoThrottle);
 			Btn(410, TEXT("A/P"), AP.bOn);
 			Win(470, TEXT("HDG/TRK"), FString::Printf(TEXT("%03.0f"), FMath::Fmod(AP.HeadingDeg + 360.0, 360.0)));
 			Btn(588, TEXT("HOLD"), false);
-			Win(645, TEXT("V/S"), FString(TEXT("")));
+			Win(645, TEXT("V/S"), Plane->GetVsSelFpm() != 0.0 ? FString::Printf(TEXT("%+.0f"), Plane->GetVsSelFpm()) : FString());
 			Win(760, TEXT("ALTITUDE"), FString::Printf(TEXT("%.0f"), AP.AltitudeFt));
 			Btn(878, TEXT("LOC"), AP.bOn && AP.bApproach && !AP.bGlideslope);
 			Btn(935, TEXT("APP"), AP.bOn && AP.bApproach);
@@ -1188,7 +1192,8 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 
 	// Radio altitude callouts, each once on the way down through it.
 	// "Minimums" at 200 ft, a CAT I decision height.
-	static const int32 Calls[] = { 2500, 1000, 500, 200, 100, 50, 40, 30, 20, 10 };
+	static int32 Calls[] = { 2500, 1000, 500, 200, 100, 50, 40, 30, 20, 10 };
+	Calls[3] = int32(Plane->GetMinimumsFt());   // the MINS knob's decision height
 	static const TCHAR* Words[] = { TEXT("twenty five hundred"), TEXT("one thousand"), TEXT("five hundred"), TEXT("minimums"), TEXT("one hundred"),
 		TEXT("fifty"), TEXT("forty"), TEXT("thirty"), TEXT("twenty"), TEXT("ten") };
 	if (LastRadioFt >= 0 && SinkFpm > 100.0)
@@ -1247,11 +1252,15 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	{
 		Warning = TEXT("DON'T SINK");
 	}
-	else if (bAirborne && Radio < 500.0 && SinkFpm > 0.0 && Gear < 0.99 && Ias < 190.0)
+	else if (Plane->IsFireTest())
+	{
+		Warning = TEXT("FIRE TEST");
+	}
+	else if (bAirborne && Radio < 500.0 && SinkFpm > 0.0 && Gear < 0.99 && Ias < 190.0 && Plane->GetCockpitPosition(TEXT("GEAR OVRD")) != 1)
 	{
 		Warning = TEXT("TOO LOW GEAR");
 	}
-	else if (bAirborne && !bAfterTakeoff && Radio < 245.0 && SinkFpm > 0.0 && Gear >= 0.99 && Plane->GetFlapLeverDeg() < 20.0)
+	else if (bAirborne && !bAfterTakeoff && Radio < 245.0 && SinkFpm > 0.0 && Gear >= 0.99 && Plane->GetFlapLeverDeg() < 20.0 && Plane->GetCockpitPosition(TEXT("FLAP OVRD")) != 1)
 	{
 		Warning = TEXT("TOO LOW FLAPS");
 	}
@@ -1263,7 +1272,7 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	{
 		Warning = TEXT("BANK ANGLE");
 	}
-	else if (bAirborne && bIls && Radio > 30.0 && Radio < 1000.0 && Gear >= 0.99 && GsDots < -1.3)
+	else if (bAirborne && bIls && Radio > 30.0 && Radio < 1000.0 && Gear >= 0.99 && GsDots < -1.3 && Plane->GetCockpitPosition(TEXT("G/S INHB")) != 1)
 	{
 		Warning = TEXT("GLIDESLOPE");   // well below the glideslope: a caution, in amber
 	}
@@ -1276,7 +1285,13 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 		const FLinearColor Lit = Warning == TEXT("GLIDESLOPE") ? FLinearColor(0.8f, 0.45f, 0.02f, 0.85f) : FLinearColor(0.75f, 0.05f, 0.03f, 0.85f);
 		Frame(FBox2D(At - FVector2D(120, 8) * S, At + FVector2D(120, 30) * S), bOn ? Lit : Panel);
 		Text(Warning, White, At.X, At.Y, GEngine->GetMediumFont(), true);
-		if (Warning != LastWarning || Now >= NextWarningSpeech)
+		// MASTER WARNING or MASTER CAUTION silences this warning until another comes.
+		if (Plane->GetMasterResets() != MasterResetsSeen)
+		{
+			MasterResetsSeen = Plane->GetMasterResets();
+			SilencedWarning = Warning;
+		}
+		if (Warning != SilencedWarning && (Warning != LastWarning || Now >= NextWarningSpeech))
 		{
 			Say(Warning.ToLower());
 			NextWarningSpeech = Now + 2.5;

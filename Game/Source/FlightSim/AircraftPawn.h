@@ -141,6 +141,19 @@ public:
 	/** The cockpit control under the mouse cursor, or INDEX_NONE. */
 	int32 GetHoveredControl() const { return HoveredControl; }
 	const class UCockpitComponent* GetCockpit() const { return Cockpit; }
+	/** The lower centre display's page, picked with the DISPLAY SELECT buttons (ENG, FUEL, ELEC, ...). */
+	const FString& GetLowerPage() const { return LowerPage; }
+	/** The CANC button hid the cautions on EICAS (RCL or a new caution shows them again). */
+	bool AreCautionsCancelled() const { return bCautionsCancelled; }
+	/** Counts presses of MASTER WARNING and MASTER CAUTION, which silence the warning of the moment. */
+	int32 GetMasterResets() const { return MasterResets; }
+	bool IsFireTest() const;
+	double GetMinimumsFt() const { return MinsFt; }
+	double GetVsSelFpm() const { return VsSelFpm; }
+	double GetBaroInHg() const { return bBaroStd ? 29.92 : BaroInHg; }
+	bool IsJettisoning() const { return bJettisoning; }
+	/** A flight deck control's own position by name (see UCockpitComponent::GetPosition), -1 if none. */
+	int32 GetCockpitPosition(const TCHAR* Name) const;
 	/** The flight deck screens' brightness, 0 to 1 in fifths (0.6 normal). */
 	float GetDisplayBrightness() const;
 	void SetDisplayBrightness(float Level);
@@ -433,6 +446,20 @@ private:
 	int32 ServiceStand = -1;
 	double ServiceLookClock = 0;
 	double SvcTestClock = 0;
+	// The flight deck's other controls (AircraftCockpit.cpp).
+	void SetUpCockpitWiring();
+	bool WorkCockpitControl(const struct FCockpitControlTag& T, int32 Steps);
+	FString DescribeCockpitControl(const struct FCockpitControlTag& T) const;
+	void UpdateCockpitEffects(float DeltaSeconds);
+	FString LowerPage = TEXT("NAV");
+	bool bCautionsCancelled = false;
+	int32 CautionsWas = 0, MasterResets = 0;
+	double FireTestUntil = -1;
+	double BaroInHg = 29.92, MinsFt = 200, VsSelFpm = 0, FuelToRemainKg = -1;
+	bool bBaroStd = false, bJettisoning = false;
+	int32 XpdrCode = 2000, TunedRadio = 0, ChronoState = 0;
+	double VhfActive[4] = { 118.300, 121.500, 131.550, 8.879 }, VhfStandby[4] = { 121.900, 121.500, 129.350, 5.598 };
+	double ChronoStart = 0, ChronoHeld = 0;
 	double LoadClock = 0, StateClock = 0;
 	FString RealTimeReason;
 	double RealTimeDropTime = -100, FuelDropReal = -1000;

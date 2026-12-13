@@ -86,6 +86,9 @@ private:
 	/** The in-flight panels down the left edge (not with -NoPanels). */
 	void ShowPanels();
 	TSharedPtr<class SFlightPanels> Panels;
+public:
+	class SFlightPanels* GetPanels() const { return Panels.Get(); }
+private:
 	TSharedPtr<class SWorldMap> WorldMap;
 	TSharedPtr<class SWidget> WorldMapHolder;
 	bool bWorldMapOpen = false;

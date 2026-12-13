@@ -896,6 +896,10 @@ and the 777's centre tank last, the order airlines use.
   baggage loaders, catering, and chocks and cones one by one at a stand. Boarding waits for the
   bridge, the holds for the loaders and the tanks for the truck. Load instantly finishes the load
   plan at once. Moving off the stand sends everything away.
+- **Every flight deck control works:** the MCP, levers, trims, EFIS, radios, transponder, fire
+  handles, fuel jettison, GND PROX inhibits, MASTER WARNING and the rest. Hover a control to see
+  its state. Switches with no system behind them still move and keep their position, and many
+  show an EICAS caution or memo.
 - **Display brightness:** the 777's DISPLAY BRIGHT knob (flight deck lights panel) or the slider in
   Options. Step 3 of 5 is normal and each step doubles or halves it.
 - **Centre tanks:** the 777, 737 and A320 all have one, burned before the wings. JSBSim's A320 had

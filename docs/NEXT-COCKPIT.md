@@ -72,9 +72,21 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - DISPLAY BRIGHT knob on the 777's flight deck lights panel and a slider in Options (each step
   doubles or halves the screens' brightness).
 - `-CockpitDump` lists every flight deck control and whether it is wired: 88 of the 777's 292 are.
+- Every 777 control now works (AircraftCockpit.cpp). The MCP buttons and knobs set the autopilot,
+  the thrust, reverse, flap, speed brake, gear and parking brake levers and the trims move the
+  aircraft, EFIS RANGE sets the map, BARO and MINS set the altimeter and decision height callout,
+  DISPLAY SELECT picks the lower display's page and CANC/RCL hide and recall cautions. The radio
+  panels tune and swap frequencies, the transponder takes a squawk, the fire handles shut off an
+  engine or the APU, fuel jettison drains to FUEL TO REMAIN, the RAT switch drops the RAT, the GND
+  PROX switches inhibit their warnings and MASTER WARNING silences the warning of the moment.
+  Switches with nothing to simulate keep their own position (from the list in what they do), and
+  their levers and pointers move. Many add EICAS cautions or memos (window heat off, anti-ice on,
+  EEC alternate, stabiliser cutout and others). `-CockpitDump -CockpitWorkAll` clicks each once
+  and logs the change: 289 of the 292 report a state and 268 change on a click at the gate (the
+  rest are push buttons that do nothing with the autopilot off on the ground).
 - Still open: the HUD's moving map is blank on the ground at the arrival airport after an autoland
-  at Boston (with or without re-centring); unwired 777 controls (MCP buttons, levers, EFIS, radios,
-  air conditioning, anti-ice, fire, wipers and more).
+  at Boston (with or without re-centring). The lower display still shows the route and radio
+  page whichever DISPLAY SELECT page is picked.
 
 ## Done on 2026-12-13 (centre tanks)
 

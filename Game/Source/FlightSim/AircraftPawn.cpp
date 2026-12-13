@@ -402,6 +402,7 @@ void AAircraftPawn::BeginPlay()
 			}
 		}
 	}
+	SetUpCockpitWiring();
 	// -CockpitDump (tests): every flight deck control and whether it works anything yet.
 	if (FParse::Param(FCommandLine::Get(), TEXT("CockpitDump")))
 	{
@@ -410,6 +411,18 @@ void AAircraftPawn::BeginPlay()
 		{
 			const bool bWired = !Cockpit->DescribeControl(K).Contains(TEXT("(not wired yet)"));
 			UE_LOG(LogAircraft, Display, TEXT("CockpitDump\t%s\t%s\t%s\t%s"), bWired ? TEXT("wired") : TEXT("NOT"), *All[K].Panel, *All[K].Name, *All[K].Does);
+		}
+		// With -CockpitWorkAll, click each once and log the hover tag's first line before and after.
+		if (FParse::Param(FCommandLine::Get(), TEXT("CockpitWorkAll")))
+		{
+			for (int32 K = 0; K < All.Num(); ++K)
+			{
+				FString Before, After, Rest;
+				Cockpit->DescribeControl(K).Split(TEXT("\n"), &Before, &Rest);
+				const bool bWorked = Cockpit->WorkControl(K, 1);
+				Cockpit->DescribeControl(K).Split(TEXT("\n"), &After, &Rest);
+				UE_LOG(LogAircraft, Display, TEXT("CockpitWork\t%s\t%s\t%s -> %s"), bWorked ? TEXT("ok") : TEXT("NOOP"), Before == After ? TEXT("same") : TEXT("changed"), *Before, *After);
+			}
 		}
 	}
 	Super::BeginPlay();
@@ -1009,6 +1022,7 @@ void AAircraftPawn::UpdateSystems(float DeltaSeconds)
 				In.N2[0], In.N2[1], In.bRunning[0], In.bRunning[1], Systems.bStarter[0], Systems.bStarter[1], Systems.bCutoff[0], Systems.bCutoff[1], *Msgs);
 		}
 	}
+	In.bRatSwitch = Cockpit && Cockpit->GetPosition(TEXT("RAM AIR TURBINE")) == 1;
 	Systems.Tick(DeltaSeconds, In);
 	if (bFlightTest)
 	{
@@ -2263,6 +2277,7 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	{
 		UpdateSystems(DeltaSeconds);
 	}
+	UpdateCockpitEffects(DeltaSeconds);
 	if (bReverse != bReverseApplied)
 	{
 		// JSBSim scales thrust by cos(reverser angle): 2 rad gives 42% of forward thrust backwards.

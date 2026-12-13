@@ -102,6 +102,18 @@ public:
 	class FAircraftSystems* Systems = nullptr;
 	/** The systems switch a control works, or -1. */
 	int32 SystemSwitch(int32 Index) const;
+	/**
+	 * Every control with no systems switch or light behind it keeps a position of its own, from the
+	 * list at the end of what it does ("..., OFF, AUTO or ON"), else OFF and ON. A fire handle is IN,
+	 * PULLED or DISCH. The aircraft reads them by name for what they do.
+	 */
+	int32 GetPosition(const FString& Name) const;
+	FString GetPositionName(const FString& Name) const;
+	void SetPosition(const FString& Name, int32 Pos);
+	/** The aircraft's own handler, tried before the generic position: true if it worked the control. */
+	TFunction<bool(const FCockpitControlTag&, int32 Steps)> OnWork;
+	/** The aircraft's word on a control's state for the hover tag ("ON", "240 KT"), empty for none. */
+	TFunction<FString(const FCockpitControlTag&)> OnDescribe;
 	/** Every switch, button, knob and lever, tagged with what it does (see FCockpitControlTag). */
 	const TArray<FCockpitControlTag>& GetControls() const { return Controls; }
 
@@ -113,6 +125,14 @@ private:
 	/** The parts that show the systems switches' positions: lit button legends and the fuel control handles. */
 	void BuildSwitchParts();
 	void UpdateSwitchParts(double Dc);
+	void BuildGeneric();
+	/** Per control: its own positions' index in GenericNames, or -1. */
+	TArray<int32> GenericOf;
+	TArray<TArray<FString>> GenericNames;
+	TArray<int32> GenericPos;
+	/** A pointer's angle or a lever's state for any control that has one (light, systems or generic). */
+	bool LeverOn(const FCockpitControlTag& T, int32 K) const;
+	double PointerDeg(const FCockpitControlTag& T, int32 K) const;
 
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Parts;

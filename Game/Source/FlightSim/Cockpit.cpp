@@ -322,6 +322,7 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		T->RegisterComponent();
 	}
 
+	BuildGeneric();
 	BuildLights(Spec);
 	BuildSwitchParts();
 
@@ -474,16 +475,14 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		// Up (towards the face's top) when on, down when off, 25 degrees each way.
 		const FCockpitControlTag& T = Controls[LeverControl[K]];
 		const FVector Right = FVector::CrossProduct(T.Up, T.Normal);
-		const int32 Sw = SwitchOf(T);
-		const bool bOn = T.Light >= 0 ? LightLevel[T.Light] > 0.5f : (!Systems || Systems->On(Sw));
+		const bool bOn = LeverOn(T, LeverControl[K]);
 		Levers[K]->SetRelativeRotation(FQuat(NormalToUe(Right), FMath::DegreesToRadians(bOn ? 25.0 : -25.0)));
 	}
 	for (int32 K = 0; K < Pointers.Num(); ++K)
 	{
 		// OFF at seven o'clock, turning clockwise to BRIGHT at five o'clock.
 		const FCockpitControlTag& T = Controls[PointerControl[K]];
-		const int32 Sw = SwitchOf(T);
-		const double Deg = T.Light >= 0 ? 140.0 - 280.0 * LightLevel[T.Light] : KnobDeg(Sw, Systems ? Systems->Get(Sw) : 0);
+		const double Deg = PointerDeg(T, PointerControl[K]);
 		Pointers[K]->SetRelativeRotation(FQuat(NormalToUe(T.Normal), FMath::DegreesToRadians(Deg)));
 	}
 	if (Legends)
@@ -622,16 +621,12 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 			}
 		}
 	}
-	if (!bAny)
-	{
-		return;
-	}
 	// A lever for each light switch: a bar standing off the face, its own mesh pivoting at the face
 	// so it can flip up (on) and down (off).
 	for (int32 K = 0; K < Controls.Num(); ++K)
 	{
 		const FCockpitControlTag& T = Controls[K];
-		if ((T.Light < 0 && SwitchOf(T) < 0) || T.Kind != ECockpitControl::Toggle || T.Normal.IsZero())
+		if ((T.Light < 0 && SwitchOf(T) < 0 && GenericOf[K] < 0) || T.Kind != ECockpitControl::Toggle || T.Normal.IsZero())
 		{
 			continue;
 		}
@@ -665,7 +660,7 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 	for (int32 K = 0; K < Controls.Num(); ++K)
 	{
 		const FCockpitControlTag& T = Controls[K];
-		if ((T.Light < 0 && SwitchOf(T) < 0) || T.Kind != ECockpitControl::Knob || T.Normal.IsZero())
+		if ((T.Light < 0 && SwitchOf(T) < 0 && GenericOf[K] < 0) || T.Kind != ECockpitControl::Knob || T.Normal.IsZero())
 		{
 			continue;
 		}
@@ -690,6 +685,10 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 		}
 		Pointers.Add(M);
 		PointerControl.Add(K);
+	}
+	if (!bAny)
+	{
+		return;
 	}
 	// The lamps, in model metres from the captain's eye: the dome in the ceiling, the floods under
 	// the glareshield's lip and over the aisle stand, a map light over each pilot's lap and a chart
@@ -930,9 +929,25 @@ bool UCockpitComponent::WorkControl(int32 Index, int32 Steps)
 		Systems->Step(Sw, Steps);
 		return true;
 	}
-	if (!Controls.IsValidIndex(Index) || Controls[Index].Light < 0 || Steps == 0)
+	if (!Controls.IsValidIndex(Index) || Steps == 0)
 	{
 		return false;
+	}
+	if (OnWork && OnWork(Controls[Index], Steps))
+	{
+		return true;
+	}
+	if (Controls[Index].Light < 0)
+	{
+		const int32 G = GenericOf.IsValidIndex(Index) ? GenericOf[Index] : -1;
+		if (G < 0)
+		{
+			return false;
+		}
+		const int32 N = GenericNames[G].Num();
+		// Two positions flip whichever way it is clicked; more step along and stop at the ends.
+		GenericPos[G] = N == 2 ? 1 - GenericPos[G] : FMath::Clamp(GenericPos[G] + Steps, 0, N - 1);
+		return true;
 	}
 	float& L = LightLevel[Controls[Index].Light];
 	if (Controls[Index].Light == int32(ECockpitLight::Storm))
@@ -954,7 +969,12 @@ FString UCockpitComponent::DescribeControl(int32 Index) const
 	}
 	const FCockpitControlTag& T = Controls[Index];
 	FString Head = T.Name;
-	if (const int32 Sw = SystemSwitch(Index); Sw >= 0)
+	const FString Own = OnDescribe ? OnDescribe(T) : FString();
+	if (!Own.IsEmpty())
+	{
+		Head += TEXT("  ") + Own;
+	}
+	else if (const int32 Sw = SystemSwitch(Index); Sw >= 0)
 	{
 		Head += FString(TEXT("  ")) + FAircraftSystems::Positions(Sw)[Systems->Get(Sw)];
 	}
@@ -967,9 +987,131 @@ FString UCockpitComponent::DescribeControl(int32 Index) const
 		const int32 Step = FMath::RoundToInt(LightLevel[T.Light] * 5.f);
 		Head += Step == 0 ? FString(TEXT("  OFF")) : Step == 5 ? FString(TEXT("  BRIGHT")) : FString::Printf(TEXT("  %d/5"), Step);
 	}
+	else if (GenericOf.IsValidIndex(Index) && GenericOf[Index] >= 0)
+	{
+		Head += TEXT("  ") + GenericNames[GenericOf[Index]][GenericPos[GenericOf[Index]]];
+	}
 	else
 	{
 		Head += TEXT("  (not wired yet)");
 	}
 	return Head + TEXT("\n") + T.Does;
+}
+
+void UCockpitComponent::BuildGeneric()
+{
+	GenericOf.Init(-1, Controls.Num());
+	// Switches a crew leaves on (or the list's other end) rather than at the first position.
+	static const TCHAR* const LeftOn[] = { TEXT("WDO HEAT"), TEXT("RECIRC"), TEXT("TRIM AIR"), TEXT("BACKUP GEN"), TEXT("CABIN UTILITY"), TEXT("IFE PASS SEATS"),
+		TEXT("THRUST ASYM COMP"), TEXT("P6 BREAKERS"), TEXT("ISLN"), TEXT("F/D"), TEXT("HEADSET JACKS") };
+	for (int32 K = 0; K < Controls.Num(); ++K)
+	{
+		const FCockpitControlTag& T = Controls[K];
+		if (T.Light >= 0 || SwitchOf(T) >= 0 || T.Kind == ECockpitControl::Keyboard)
+		{
+			continue;
+		}
+		TArray<FString> Names;
+		if (T.Kind == ECockpitControl::FireHandle)
+		{
+			Names = { TEXT("IN"), TEXT("PULLED"), TEXT("DISCH") };
+		}
+		else
+		{
+			// "what it does, A, B or C": the positions, when every one is a short capital word.
+			FString Head, List;
+			if (T.Does.Split(TEXT(", "), &Head, &List))
+			{
+				List.ReplaceInline(TEXT(" or "), TEXT(", "));
+				TArray<FString> Words;
+				List.ParseIntoArray(Words, TEXT(","));
+				bool bAll = Words.Num() >= 2;
+				for (FString& P : Words)
+				{
+					P.TrimStartAndEndInline();
+					bAll &= !P.IsEmpty() && P.Len() <= 10 && P == P.ToUpper() && !P.Contains(TEXT(";"));
+				}
+				if (bAll)
+				{
+					Names = Words;
+				}
+			}
+			if (Names.IsEmpty())
+			{
+				Names = { TEXT("OFF"), TEXT("ON") };
+			}
+		}
+		int32 Start = 0;
+		for (const TCHAR* Pref : { TEXT("AUTO"), TEXT("NORM"), TEXT("ARMED") })
+		{
+			Start = Names.IndexOfByKey(FString(Pref)) >= 0 ? Names.IndexOfByKey(FString(Pref)) : Start;
+		}
+		if (Start == 0 && Names.Num() == 2 && Names[1] == TEXT("ON"))
+		{
+			for (const TCHAR* On : LeftOn)
+			{
+				Start = T.Name.StartsWith(On) ? 1 : Start;
+			}
+		}
+		if (T.Name == TEXT("F/D"))
+		{
+			Start = 0;   // its list is ON or OFF
+		}
+		GenericOf[K] = GenericNames.Add(Names);
+		GenericPos.Add(Start);
+	}
+}
+
+int32 UCockpitComponent::GetPosition(const FString& Name) const
+{
+	const int32 K = Controls.IndexOfByPredicate([&](const FCockpitControlTag& T) { return T.Name == Name; });
+	return GenericOf.IsValidIndex(K) && GenericOf[K] >= 0 ? GenericPos[GenericOf[K]] : -1;
+}
+
+FString UCockpitComponent::GetPositionName(const FString& Name) const
+{
+	const int32 K = Controls.IndexOfByPredicate([&](const FCockpitControlTag& T) { return T.Name == Name; });
+	return GenericOf.IsValidIndex(K) && GenericOf[K] >= 0 ? GenericNames[GenericOf[K]][GenericPos[GenericOf[K]]] : FString();
+}
+
+void UCockpitComponent::SetPosition(const FString& Name, int32 Pos)
+{
+	for (int32 K = 0; K < Controls.Num(); ++K)
+	{
+		if (Controls[K].Name == Name && GenericOf.IsValidIndex(K) && GenericOf[K] >= 0)
+		{
+			GenericPos[GenericOf[K]] = FMath::Clamp(Pos, 0, GenericNames[GenericOf[K]].Num() - 1);
+		}
+	}
+}
+
+bool UCockpitComponent::LeverOn(const FCockpitControlTag& T, int32 K) const
+{
+	if (T.Light >= 0)
+	{
+		return LightLevel[T.Light] > 0.5f;
+	}
+	if (const int32 Sw = SwitchOf(T); Sw >= 0)
+	{
+		return !Systems || Systems->On(Sw);
+	}
+	return GenericOf.IsValidIndex(K) && GenericOf[K] >= 0 && GenericPos[GenericOf[K]] > 0;
+}
+
+double UCockpitComponent::PointerDeg(const FCockpitControlTag& T, int32 K) const
+{
+	if (T.Light >= 0)
+	{
+		return 140.0 - 280.0 * LightLevel[T.Light];
+	}
+	if (const int32 Sw = SwitchOf(T); Sw >= 0)
+	{
+		return KnobDeg(Sw, Systems ? Systems->Get(Sw) : 0);
+	}
+	if (GenericOf.IsValidIndex(K) && GenericOf[K] >= 0)
+	{
+		const int32 N = GenericNames[GenericOf[K]].Num();
+		return 45.0 * ((N - 1) / 2.0 - GenericPos[GenericOf[K]]);
+	}
+	return 0.0;
 }

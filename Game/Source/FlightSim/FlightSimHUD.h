@@ -66,6 +66,8 @@ private:
 	FString Callout;
 	double CalloutUntil = 0, NextWarningSpeech = 0;
 	FString LastWarning;
+	FString SilencedWarning;
+	int32 MasterResetsSeen = 0;
 	bool bAfterTakeoff = false;   // set on the ground, so a start in the air on final is not after take-off
 
 	/**

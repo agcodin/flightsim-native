@@ -58,6 +58,7 @@ public:
 		double AltitudeFt = 0, IasKts = 0;
 		double FuelKg[3] = { 0, 0, 0 };   // left, right and centre tanks
 		bool bAirborne = false;
+		bool bRatSwitch = false;   // the RAM AIR TURBINE switch was pushed
 	};
 	void Tick(double Dt, const FInputs& In);
 

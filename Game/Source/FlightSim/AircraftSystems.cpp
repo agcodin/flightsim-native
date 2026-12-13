@@ -254,7 +254,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 	bFault[ElecPumpC1] = On(ElecPumpC1) && !bElecC[0];
 	bFault[ElecPumpC2] = On(ElecPumpC2) && !bElecC[1];
 	auto AirDem = [&](int32 Sw) { return bDuctPress && (Pos[Sw] == 2 || (Pos[Sw] == 1 && !bElecC[0] && !bElecC[1])); };
-	if (In.bAirborne && In.IasKts > 120.0 && !In.bRunning[0] && !In.bRunning[1])
+	if (In.bAirborne && ((In.IasKts > 120.0 && !In.bRunning[0] && !In.bRunning[1]) || In.bRatSwitch))
 	{
 		bRat = true;   // it stays out until it is stowed on the ground
 	}

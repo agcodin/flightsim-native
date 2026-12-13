@@ -1063,17 +1063,34 @@ void BuildB777Deck(const FCockpitKit& K)
 		// The hood in profile: the painted face up to a padded nose that rolls over in a quarter
 		// round into the anti-glare top, which runs down to the windshield. Extruded across the
 		// deck in strips, its width following the fuselage from the face to the windshield.
-		const double Rn = 0.02;
+		// The brow overhangs the face by Brow, as the real hood shades the MCP under its lip: up the
+		// face to its top, out along the brow's underside just clear of the MCP, then up its front
+		// and rolling over in a quarter round into the anti-glare top, BrowH above the face's top.
+		const double Rn = 0.02, Brow = 0.045, BrowH = 0.028;
+		const double Bx = GX - Brow, Zu = GTop, Zt = GTop + BrowH;
 		TArray<FVector2D> Prof;   // (x forward, z up) from the eye
 		TArray<FVector2D> Nrm;    // the profile's outward normal at each point
 		Prof.Add({ GX, GBot });
 		Nrm.Add({ -1, 0 });
-		Prof.Add({ GX, GTop - Rn });
+		Prof.Add({ GX, Zu });
 		Nrm.Add({ -1, 0 });
+		Prof.Add({ GX, Zu });
+		Nrm.Add({ 0, -1 });
+		Prof.Add({ Bx + 0.006, Zu });
+		Nrm.Add({ 0, -1 });
+		for (int32 A = 1; A <= 4; ++A)
+		{
+			const double Th = UE_HALF_PI * A / 4.0;
+			Prof.Add({ Bx + 0.006 - 0.006 * FMath::Sin(Th), Zu + 0.006 - 0.006 * FMath::Cos(Th) });
+			Nrm.Add({ -FMath::Sin(Th), -FMath::Cos(Th) });
+		}
+		Prof.Add({ Bx, Zt - Rn });
+		Nrm.Add({ -1, 0 });
+		const int32 NoseFirst = Prof.Num();
 		for (int32 A = 1; A <= 8; ++A)
 		{
 			const double Th = UE_HALF_PI * A / 8.0;
-			Prof.Add({ GX + Rn - Rn * FMath::Cos(Th), GTop - Rn + Rn * FMath::Sin(Th) });
+			Prof.Add({ Bx + Rn - Rn * FMath::Cos(Th), Zt - Rn + Rn * FMath::Sin(Th) });
 			Nrm.Add({ -FMath::Cos(Th), FMath::Sin(Th) });
 		}
 		const FVector2D TopDir = (FVector2D(GFwdX, GFwdZ) - Prof.Last()).GetSafeNormal();
@@ -1081,17 +1098,22 @@ void BuildB777Deck(const FCockpitKit& K)
 		Nrm.Last() = TopN;
 		for (int32 T = 1; T <= 4; ++T)
 		{
-			Prof.Add(FMath::Lerp(FVector2D(GX + Rn, GTop), FVector2D(GFwdX, GFwdZ), T / 4.0));
+			Prof.Add(FMath::Lerp(FVector2D(Bx + Rn, Zt), FVector2D(GFwdX, GFwdZ), T / 4.0));
 			Nrm.Add(TopN);
 		}
-		auto HalfW = [&](double X) { return FMath::Lerp(Wa, Wf, FMath::Clamp((X - GX) / (GFwdX - GX), 0.0, 1.0)); };
+		auto HalfW = [&](double X) { return FMath::Lerp(Wa, Wf, FMath::Clamp((X - Bx) / (GFwdX - Bx), 0.0, 1.0)); };
 		for (int32 I = 0; I + 1 < Prof.Num(); ++I)
 		{
 			const FVector2D P0 = Prof[I], P1 = Prof[I + 1];
 			const double W0 = HalfW(P0.X), W1 = HalfW(P1.X);
 			// In the eye frame x runs forward, which is the model's -x.
 			const FVector N0(-Nrm[I].X, 0, Nrm[I].Y), N1(-Nrm[I + 1].X, 0, Nrm[I + 1].Y);
-			const bool bFace = I == 0;
+			// The face and the brow's underside and front are painted, the rest is anti-glare foam.
+			const bool bFace = I < NoseFirst - 1;
+			if (Prof[I] == Prof[I + 1])
+			{
+				continue;
+			}
 			const FMatScope M(K.Body, bFace ? ECockpitMat::Paint : ECockpitMat::Foam);
 			const FLinearColor Col = bFace ? Hood777 : Foam;
 			const FVector A0 = E(P0.X, C - W0, P0.Y), A1 = E(P0.X, C + W0, P0.Y), B0 = E(P1.X, C - W1, P1.Y), B1 = E(P1.X, C + W1, P1.Y);
@@ -1099,7 +1121,7 @@ void BuildB777Deck(const FCockpitKit& K)
 			K.Body.Tri(A0, B1, B0, N0, N1, N1, Col);
 		}
 		// A stitched seam along the nose, a hair lighter than the foam.
-		const FVector2D Sm = Prof[6];
+		const FVector2D Sm = Prof[NoseFirst + 4];
 		K.Body.Quad(E(Sm.X - 0.0008, C - Wa, Sm.Y), E(Sm.X - 0.0008, C + Wa, Sm.Y), E(Sm.X - 0.0012, C + Wa, Sm.Y + 0.002), E(Sm.X - 0.0012, C - Wa, Sm.Y + 0.002),
 			FVector(1, 0, 1).GetSafeNormal(), Foam * 2.5f);
 	}
@@ -1165,10 +1187,20 @@ void BuildB777Deck(const FCockpitKit& K)
 	{
 		// Unlit lenses: they light only for a real warning, which the HUD shows for now.
 		const double U = S * 0.41;
-		K.Light(Gc, U, 0.017, 0.032, 0.026, 0.004, Red * 0.05f);
-		K.Light(Gc, U, -0.015, 0.032, 0.026, 0.004, Amber * 0.05f);
-		K.Label(Gc, U, 0.017, TEXT("WARNING"), 0.0045, 0.0045, FColor(150, 40, 30));
-		K.Label(Gc, U, -0.015, TEXT("CAUTION"), 0.0045, 0.0045, FColor(160, 110, 30));
+		// Each pair sits on its own small panel with a fastener in each corner, the lenses on
+		// raised push-button caps.
+		SubPanel(K, Gc, U - 0.03, -0.038, U + 0.03, 0.04, TEXT(""), TEXT(""));
+		{
+			const FFace Pn { Gc.P(0, 0, 0.006), Gc.Right, Gc.Up, Gc.Normal };
+			const FMatScope M(K.Body, ECockpitMat::Rubber);
+			Pn.Block(K.Body, U - 0.019, 0.017 - 0.015, U + 0.019, 0.017 + 0.015, 0.006, Bezel);
+			Pn.Block(K.Body, U - 0.019, -0.015 - 0.015, U + 0.019, -0.015 + 0.015, 0.006, Bezel);
+		}
+		const FFace Caps { Gc.P(0, 0, 0.0125), Gc.Right, Gc.Up, Gc.Normal };
+		K.Light(Caps, U, 0.017, 0.032, 0.026, 0.0, Red * 0.05f);
+		K.Light(Caps, U, -0.015, 0.032, 0.026, 0.0, Amber * 0.05f);
+		K.Label(Caps, U, 0.017, TEXT("WARNING"), 0.0045, 0.0005, FColor(150, 40, 30));
+		K.Label(Caps, U, -0.015, TEXT("CAUTION"), 0.0045, 0.0005, FColor(160, 110, 30));
 		K.Control(S < 0 ? TEXT("GLARESHIELD L") : TEXT("GLARESHIELD R"), TEXT("MASTER WARNING"), ECockpitControl::Button, Gc.P(U, 0.017, 0.005), 0.018, TEXT("lit red for a warning; push to silence and reset"));
 		K.Control(S < 0 ? TEXT("GLARESHIELD L") : TEXT("GLARESHIELD R"), TEXT("MASTER CAUTION"), ECockpitControl::Button, Gc.P(U, -0.015, 0.005), 0.018, TEXT("lit amber for a caution; push to silence and reset"));
 	}

@@ -311,7 +311,18 @@ struct FCockpitKit
 		const FMatScope M(Body, ECockpitMat::Rubber);
 		F.Block(Body, U - Case / 2, V - Case / 2, U + Case / 2, V + Case / 2, 0.012, Bezel);
 		const double H = Picture / 2;
+		Lip(F, U - H, V - H, U + H, V + H);
 		Screens[int32(Which)].Quad(F.P(U - H, V + H, 0.0125), F.P(U + H, V + H, 0.0125), F.P(U + H, V - H, 0.0125), F.P(U - H, V - H, 0.0125), F.Normal, FLinearColor::White);
+	}
+	/** A raised lip round a display's glass, 4 mm wide and 3 mm proud, so the glass sits recessed in its case. */
+	void Lip(const FFace& F, double U0, double V0, double U1, double V1) const
+	{
+		constexpr double Wd = 0.004, Out = 0.012, Up = 0.003;
+		const FLinearColor Col = Bezel * 2.2f;
+		F.Block(Body, U0 - Wd, V0 - Wd, U1 + Wd, V0, Out + Up, Col);
+		F.Block(Body, U0 - Wd, V1, U1 + Wd, V1 + Wd, Out + Up, Col);
+		F.Block(Body, U0 - Wd, V0, U0, V1, Out + Up, Col);
+		F.Block(Body, U1, V0, U1 + Wd, V1, Out + Up, Col);
 	}
 	/** A display whose case is CaseW x CaseH with a PicW x PicH picture, offset PicV up in the case. */
 	void Display(const FFace& F, double U, double V, double CaseW, double CaseH, double PicW, double PicH, double PicV, ECockpitDisplay Which) const
@@ -319,6 +330,7 @@ struct FCockpitKit
 		const FMatScope M(Body, ECockpitMat::Rubber);
 		F.Block(Body, U - CaseW / 2, V - CaseH / 2, U + CaseW / 2, V + CaseH / 2, 0.012, Bezel);
 		const double W = PicW / 2, H = PicH / 2, C = V + PicV;
+		Lip(F, U - W, C - H, U + W, C + H);
 		Screens[int32(Which)].Quad(F.P(U - W, C + H, 0.0125), F.P(U + W, C + H, 0.0125), F.P(U + W, C - H, 0.0125), F.P(U - W, C - H, 0.0125), F.Normal, FLinearColor::White);
 	}
 	/** A lit square (an annunciator or a legend) Out off the face. */

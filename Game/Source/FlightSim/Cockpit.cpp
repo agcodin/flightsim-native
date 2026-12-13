@@ -718,7 +718,11 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	}
 	if (Fill)
 	{
-		Fill->SetIntensity(float(FillCandela * (1.0 - Night)));
+		// Daylight's stand-in on the flight deck, so it fades as the daylight does: the exposure
+		// floor opens 13 EV from day to night, so the fill halves with each of those (fading in a
+		// straight line instead, it was still half on at dusk while the exposure had opened some
+		// 6 EV, and the whole deck burned out white).
+		Fill->SetIntensity(float(FillCandela * FMath::Pow(2.0, -13.0 * Night) * (1.0 - Night)));
 	}
 	// The light knobs start where a crew would leave them: off by day, the backlighting and a
 	// little flood at night. From then on only the knobs change them.
@@ -781,7 +785,9 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 	}
 	for (int32 K = 0; K < ScreenMaterials.Num(); ++K)
 	{
-		static double Day = [] { double B = 250.0; FParse::Value(FCommandLine::Get(), TEXT("ScreenBrightness="), B); return B; }();
+		// By day: the cockpit's exposure floor sits high in sunlight, so the screens need this much to
+		// read as lit LCDs rather than dim glass.
+		static double Day = [] { double B = 600.0; FParse::Value(FCommandLine::Get(), TEXT("ScreenBrightness="), B); return B; }();
 		// The standby display runs off the battery, the rest off AC.
 		const double Power = K == int32(ECockpitDisplay::Standby) ? Dc : Ac;
 		// The DISPLAY BRIGHT knob: its middle step (3 of 5) is the screens' usual brightness, and each

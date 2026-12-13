@@ -91,6 +91,7 @@ public:
 	// For the flight display.
 	double GetThrottle() const { return Throttle; }
 	double GetFlapLeverDeg() const { return FlapDetentsDeg[FlapDetent]; }
+	int32 GetFlapDetent() const { return FlapDetent; }
 
 	/** The load. The plan is what the crew asked for. On the ground and stopped, passengers board or
 	 *  leave at 20 a minute, cargo moves at 1.5 t a minute and the fuel truck pumps a tonne or so a minute
@@ -415,6 +416,7 @@ private:
 	bool bWatchApWas = false, bWatchRunWas[2] = { true, true }, bWatchFuelWas = false;
 	void WatchFastTime();
 	void CentrePumpsOnIfFuelled();
+	bool bCtrPumpAutoDone = false;
 	void ToCurrentFrame(FVector& At, FVector& Dir) const;
 	double FuelFlowKgH = 0, FlowFuelKg = -1, FlowClock = 0, GrossKg = 0, GrossClock = 0;
 	int32 CentrePriority = -1;
@@ -541,7 +543,7 @@ private:
 	EFlight Flight = EFlight::Off;
 	TSharedPtr<struct FPlannedFlight> Plan;
 	int32 VectorStep = 0, VectorSide = 1;
-	double TakeoffPitch = 0, TakeoffFlapStep = 0, TakeoffLogClock = 0, TakeoffElevI = 0;
+	double TakeoffPitch = 0, TakeoffFlapStep = 0, TakeoffLogClock = 0, TakeoffElevI = 0, ApproachLogClock = 0;
 	double LastVectorHdg = -1, LinedUpFor = 0, TakeoffHdg = 0;
 	bool bCleared = false;
 	mutable TArray<FAtcCall> AtcCalls;

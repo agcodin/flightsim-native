@@ -31,6 +31,7 @@ TArray<FAircraftType> MakeTypes()
 		T.MainGearX = 37.11;
 		T.Wheelbase = 31.2;
 		T.FlapDetentsDeg = { 0, 1, 5, 15, 20, 25, 30 };
+		T.FlapLimitsKts = { 330, 255, 235, 215, 195, 180, 170 };
 		T.ClipFlapDeg = 30;
 		T.FanRpmAtFull = 2355;
 		T.TailStrikeDeg = 8.5;
@@ -78,6 +79,7 @@ TArray<FAircraftType> MakeTypes()
 		T.MainGearX = 19.69;
 		T.Wheelbase = 15.6;
 		T.FlapDetentsDeg = { 0, 1, 2, 5, 10, 15, 25, 30, 40 };
+		T.FlapLimitsKts = { 340, 250, 250, 250, 210, 200, 190, 175, 162 };
 		T.ClipFlapDeg = 40;
 		T.FanRpmAtFull = 5380;   // CFM56-7B, 24 fan blades
 		T.FanBlades = 24;
@@ -130,6 +132,8 @@ TArray<FAircraftType> MakeTypes()
 		T.MainGearX = 17.71;
 		T.Wheelbase = 12.64;
 		T.FlapDetentsDeg = { 0, 10, 15, 20, 40 };   // CONF 0, 1+F, 2, 3 and FULL
+		T.FlapLimitsKts = { 350, 230, 200, 185, 177 };
+		T.bAutoTrim = true;
 		T.ClipFlapDeg = 40;
 		T.FanRpmAtFull = 5000;   // CFM56-5B, 36 fan blades
 		T.FanBlades = 36;
@@ -183,6 +187,7 @@ TArray<FAircraftType> MakeTypes()
 		T.MainGearX = 2.863;
 		T.Wheelbase = 1.651;
 		T.FlapDetentsDeg = { 0, 10, 20, 30 };
+		T.FlapLimitsKts = { 163, 110, 85, 85 };
 		T.ClipFlapDeg = 30;
 		T.bPiston = true;
 		T.FanRpmAtFull = 2700;

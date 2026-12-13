@@ -1227,15 +1227,8 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 
 	// The warnings, the most urgent first. The sink rate envelope is roughly GPWS mode 1: 1,500 fpm
 	// at 50 ft rising to 5,000 fpm at 2,450 ft, and pull up 30% beyond it.
-	static const double FlapLimits[][2] = { { 1, 255 }, { 5, 235 }, { 15, 215 }, { 20, 195 }, { 25, 180 }, { 30, 170 } };
-	double Vmax = 330.0;
-	for (const auto& L : FlapLimits)
-	{
-		if (Plane->GetFlapLeverDeg() >= L[0])
-		{
-			Vmax = L[1];
-		}
-	}
+	// The type's placard for the flap lever's detent (the clean limit with the flaps up).
+	const double Vmax = Plane->FlapLimitKts(Plane->GetFlapDetent());
 	const double SinkLimit = 1500.0 + 1.46 * FMath::Max(Radio - 50.0, 0.0);
 	FString Warning;
 	if (bAirborne && Radio < 2450.0 && SinkFpm > 1.3 * SinkLimit)
@@ -1264,7 +1257,7 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	}
 	else if (Ias > Vmax + 2.0)
 	{
-		Warning = Vmax < 330.0 ? TEXT("FLAP OVERSPEED") : TEXT("OVERSPEED");
+		Warning = Plane->GetFlapDetent() > 0 ? TEXT("FLAP OVERSPEED") : TEXT("OVERSPEED");
 	}
 	else if (bAirborne && FMath::Abs(St.LocalEulerAngles.Roll) > 35.0)
 	{

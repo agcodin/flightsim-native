@@ -305,7 +305,9 @@ read-backs. A downwind leg comes first if you arrive from the far side, then a b
 from the 12 NM gate. After that comes a 30 degree intercept with "maintain 3,000 until
 established, cleared ILS approach". The autopilot flies each heading and slows to 220 and then 180
 kt, setting flaps 1, 5 and 20 on the way, each only once the speed is 5 kt inside its limit (they
-used to go out together and set off FLAP OVERSPEED). On the glideslope it lowers the gear and sets landing
+used to go out together and set off FLAP OVERSPEED). Each type has its own flap placards
+(`FlapLimitsKts` in `AircraftTypes.cpp`), which the HUD's FLAP OVERSPEED warning uses as well.
+They had been the 777's, looked up by flap angle, for every type. On the glideslope it lowers the gear and sets landing
 flaps, and the autoland lands the aircraft. On the jets it deploys the reversers at touchdown
 with the levers at 70% in reverse and stows them at 60 kt, then brakes to 30 kt and hands back. With the autopilot off, the calls still come and you
 fly the headings yourself.
@@ -887,6 +889,12 @@ and the 777's centre tank last, the order airlines use.
   `-Board` starts empty with a tenth of the fuel and loads it all on the ground, like a turnaround.
 - **Readouts:** the HUD (and the 777's EICAS) show the total fuel, each tank, the gross weight, the
   fuel flow with the time it lasts, and LOADING while boarding or fuelling.
+- **Centre tanks:** the 777, 737 and A320 all have one, burned before the wings. JSBSim's A320 had
+  only wing tanks, so it got the real one (about 6.5 t, in the centre wing box at the CG) with the
+  wing tanks set to about 6.9 t each. The 737 and A320 feed from it by themselves. The 777 needs a
+  CTR pump running, and if both are off at lift-off with centre fuel aboard, they switch on (once
+  a flight, so turning them off by hand sticks). `-Tanks=L,C,R` sets each tank in kg and
+  `-CtrPumpsOff` starts with the pumps off, for tests.
 - **Feed:** the 777's engines take from the centre tank first while it has fuel and one of its pumps
   runs, then from the wing tanks. A ready start with centre fuel switches its pumps on, and so does
   fuelling it on the ground (it didn't before, which left centre fuel stranded while the wings
@@ -972,8 +980,11 @@ C172's nose gear also sits level with the mains, as the models do.
   approach at 65 kt.
 
 Test runs take off with all three and fly a 5 nm ILS approach on the autopilot. The 737 and the
-C172 hold the glideslope. The A320's autopilot pitches down to about -7 degrees in the first 10 s of
-the approach and dives before it recovers, so its gains need tuning for that model. All of them bank
+C172 hold the glideslope. The A320 used to dive below it with the elevator at full nose-up,
+because JSBSim's A320 had only 25 degrees of up elevator and summed the pitch trim into the
+elevator's own clip, so trim added nothing. It now has the real 30 up and 17 down, and a trimmable
+horizontal stabiliser (13.5 degrees nose up to 4 down) worked by the pitch trim, which the game
+trims automatically in flight as Airbus fly-by-wire does. It flies the glideslope and autolands. All of them bank
 a little right just after lift-off, the 737 most (about 15 degrees hands off).
 
 | 737-800 from the chase camera | 737-800 pedestal |

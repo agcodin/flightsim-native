@@ -21,7 +21,8 @@ struct FAircraftType
 	double Wheelbase = 0;            // nose to main gear, metres
 	TArray<double> FlapDetentsDeg;
 	double ClipFlapDeg = 30;         // the Flaps clip's full travel
-	bool bPiston = false;            // a propeller on a piston engine instead of turbofans
+	bool bPiston = false;
+	bool bAutoTrim = false;          // the stabiliser trims itself in flight (Airbus fly-by-wire)            // a propeller on a piston engine instead of turbofans
 	double FanRpmAtFull = 2355;      // fan (or propeller) rpm at 100% N1 (or full rpm)
 	int32 FanBlades = 22;
 	double RotateKts = 155, ApproachKts = 160;
@@ -43,6 +44,8 @@ struct FAircraftType
 	int32 Seats = 0;
 	double PaxKg = 100.0, MaxCargoKg = 0, MtowKg = 0, MzfwKg = 0, MlwKg = 0;
 	double CruiseBurnKgH = 0, CruiseTasKts = 0;
+	/** The highest speed for each flap detent (the first, flaps up, is the clean limit). */
+	TArray<double> FlapLimitsKts;
 	double CruiseMach = 0.78;      // what the managed flight holds once the climb speed reaches it
 	int32 DefaultPax = 0;
 	double DefaultCargoKg = 0;

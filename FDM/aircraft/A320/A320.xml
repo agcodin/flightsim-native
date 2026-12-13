@@ -266,6 +266,7 @@
     <propulsion>
         <engine file="CFM56_5">
             <feed>0</feed>
+            <feed>2</feed>
             <thruster file="direct">
                 <location unit="IN">
                     <x> 670 </x>
@@ -281,6 +282,7 @@
         </engine>
         <engine file="CFM56_5">
             <feed>1</feed>
+            <feed>2</feed>
             <thruster file="direct">
                 <location unit="IN">
                     <x> 670 </x>
@@ -300,7 +302,7 @@
                 <y> -90 </y>
                 <z> -20 </z>
             </location>
-            <capacity unit="LBS"> 23940 </capacity>
+            <capacity unit="LBS"> 15300 </capacity>
             <contents unit="LBS"> 15000 </contents>
         </tank>
         <tank type="FUEL">    <!-- Tank number 1 -->
@@ -309,36 +311,62 @@
                 <y> 90 </y>
                 <z> -20 </z>
             </location>
-            <capacity unit="LBS"> 23940 </capacity>
+            <capacity unit="LBS"> 15300 </capacity>
             <contents unit="LBS"> 15000 </contents>
+        </tank>
+        <!-- FlightSim: the centre tank the real A320 has (about 6.5 t; the wing tanks set to about
+             6.9 t each, for about 20 t in all). Both engines draw from it. It sits at the CG, in the
+             centre wing box, so its fuel doesn't move the balance. -->
+        <tank type="FUEL">    <!-- Tank number 2 -->
+            <location unit="IN">
+                <x> 672 </x>
+                <y> 0 </y>
+                <z> -30 </z>
+            </location>
+            <capacity unit="LBS"> 14280 </capacity>
+            <contents unit="LBS"> 0 </contents>
         </tank>
     </propulsion>
     <flight_control name="FCS: A320">
         <channel name="Pitch">
+            <!-- FlightSim: pitch trim moves the trimmable horizontal stabiliser (THS, below) instead of
+                 adding to the elevator inside its +-1 clip, where it gave no extra authority. -->
             <summer name="Pitch Trim Sum">
                 <input>fcs/elevator-cmd-norm</input>
-                <input>fcs/pitch-trim-cmd-norm</input>
                 <clipto>
                     <min>-1</min>
                     <max>1</max>
                 </clipto>
             </summer>
 
+            <!-- FlightSim: 30 degrees up and 17 down, the A320's elevator travel (was -25 to 35,
+                 which left too little nose-up authority to hold a 3 degree glideslope with FULL flaps). -->
             <aerosurface_scale name="Elevator Control">
                 <input>fcs/pitch-trim-sum</input>
                 <gain>0.018</gain>
                 <range>
-                    <min>-25</min>
-                    <max>35</max>
+                    <min>-30</min>
+                    <max>17</max>
                 </range>
                 <output>fcs/elevator-pos-rad</output>
+            </aerosurface_scale>
+
+            <!-- FlightSim: the THS, 13.5 degrees nose up to 4 nose down, as on the A320. -->
+            <aerosurface_scale name="THS Position">
+                <input>fcs/pitch-trim-cmd-norm</input>
+                <range>
+                    <min>-13.5</min>
+                    <max>4</max>
+                </range>
+                <gain>0.0174533</gain>
+                <output>fcs/ths-pos-rad</output>
             </aerosurface_scale>
 
             <aerosurface_scale name="Elevator position normalized">
                 <input>fcs/elevator-pos-deg</input>
                 <domain>
-                    <min>-25</min>
-                    <max>35</max>
+                    <min>-30</min>
+                    <max>17</max>
                 </domain>
                 <range>
                     <min>-1</min>
@@ -791,6 +819,17 @@
                     <property>metrics/cbarw-ft</property>
                     <property>fcs/elevator-pos-rad</property>
                     <value>-1.5000</value>
+                </product>
+            </function>
+            <!-- FlightSim: the trimmable stabiliser's pitching moment. -->
+            <function name="aero/coefficient/CmTHS">
+                <description>Pitch_moment_due_to_stabiliser_trim</description>
+                <product>
+                    <property>aero/qbar-psf</property>
+                    <property>metrics/Sw-sqft</property>
+                    <property>metrics/cbarw-ft</property>
+                    <property>fcs/ths-pos-rad</property>
+                    <value>-2.0000</value>
                 </product>
             </function>
             <function name="aero/coefficient/Cmq">

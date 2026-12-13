@@ -32,15 +32,9 @@ namespace
 
 double AAircraftPawn::FlapLimitKts(int32 Detent) const
 {
-	// The same placards as the HUD's FLAP OVERSPEED warning, by flap angle.
-	static const double Limits[][2] = { { 1, 255 }, { 5, 235 }, { 15, 215 }, { 20, 195 }, { 25, 180 }, { 30, 170 } };
-	const double Deg = FlapDetentsDeg.IsValidIndex(Detent) ? FlapDetentsDeg[Detent] : 0.0;
-	double V = 330.0;
-	for (const auto& L : Limits)
-	{
-		V = Deg >= L[0] ? L[1] : V;
-	}
-	return V;
+	// The type's placard for that detent, the same one the HUD's FLAP OVERSPEED warning uses.
+	const TArray<double>& L = GetType().FlapLimitsKts;
+	return L.IsValidIndex(Detent) ? L[Detent] : (L.IsEmpty() ? 330.0 : L.Last());
 }
 
 FString AAircraftPawn::GetPlannedFrom() const
@@ -311,8 +305,13 @@ void AAircraftPawn::FlightTakeoff(float DeltaSeconds)
 	// V2 + 20 (about VR + 25) to 1,000 ft above the field, then the flap schedule's speeds.
 	const bool bAccelerate = Agl > 1000.0 || FlapDetent < FMath::Min(2, FlapDetentsDeg.Num() - 1);
 	const double ClimbKts = bPiston ? Rot + 15.0 : bAccelerate ? FMath::Min(FlapLimit(FlapDetent) - 15.0, 250.0) : Rot + 25.0;
-	TakeoffPitch = !bRotate ? 0.0 : !bAirborne ? FMath::Min(TakeoffPitch + 2.5 * DeltaSeconds, bPiston ? 8.0 : 12.0)
-		: FMath::Clamp(TakeoffPitch + 0.15 * (Ias - ClimbKts) * DeltaSeconds, bPiston ? 4.0 : 8.0, bPiston ? 10.0 : 20.0);
+	// Accelerating, it holds about 1,200 fpm and lowers the nose at most a degree a second (dropping
+	// it at once sank a 737 into DON'T SINK at 1,100 ft).
+	const double VsFpm = S.AltitudeRateFtps * 60.0;
+	const double PitchRateCmd = bAccelerate && !bPiston ? FMath::Clamp(0.003 * (1200.0 - VsFpm) + 0.05 * FMath::Max(0.0, Ias - ClimbKts), -1.0, 1.0)
+		: FMath::Clamp(0.15 * (Ias - ClimbKts), -2.0, 2.0);
+	TakeoffPitch = !bRotate ? 0.0 : !bAirborne ? FMath::Min(TakeoffPitch + 2.5 * DeltaSeconds, bPiston ? 8.0 : 10.0)
+		: FMath::Clamp(TakeoffPitch + PitchRateCmd * DeltaSeconds, bPiston ? 4.0 : 5.0, bPiston ? 10.0 : 20.0);
 	// Proportional plus integral: a heavy aircraft needs more and more up elevator to keep rotating,
 	// and a proportional loop alone stalled at about 5 degrees with the wheels still on the runway.
 	const double PitchErr = TakeoffPitch - Pitch;
@@ -454,7 +453,11 @@ void AAircraftPawn::FlightVectors()
 	if (!bPiston)
 	{
 		const bool bNear = (P - At(Gate, 0)).Size() < 10.0;
-		AP.SpeedKts = VectorStep >= 3 ? (AP.bGlideslope ? GetType().ApproachKts : 180.0) : (bNear ? 200.0 : 220.0);
+		// The approach speed grows with the square root of the weight over the landing weight, as a
+		// Vref does: an overweight A320 at 140 kt ran out of lift and sank through the glideslope.
+		const double Gross = ReadProperty(TEXT("inertia/weight-lbs")) * 0.45359237;
+		const double Vapp = GetType().ApproachKts * (GetType().MlwKg > 0 ? FMath::Max(1.0, FMath::Sqrt(Gross / GetType().MlwKg)) : 1.0);
+		AP.SpeedKts = VectorStep >= 3 ? (AP.bGlideslope ? FMath::RoundToDouble(Vapp) : FMath::Max(180.0, FMath::RoundToDouble(Vapp + 20.0))) : (bNear ? 200.0 : 220.0);
 		const int32 Want = AP.bGlideslope ? Last : (VectorStep >= 3 ? FMath::Max(Last - 2, 0) : (bNear ? FMath::Min(2, Last) : FMath::Min(1, Last)));
 		// One setting at a time, each only once the speed is 5 kt inside its limit (the FLAP
 		// OVERSPEED warning, and fast time stopping for it, came from putting them all out at once).
@@ -475,6 +478,15 @@ void AAircraftPawn::FlightVectors()
 	if (AP.bGlideslope || (VectorStep >= 3 && Out < Gate - 2.0))
 	{
 		FDM->Commands.GearDown = 1.0;
+	}
+	// Once a second on the intercept and the glideslope: enough to see how the approach went.
+	if (VectorStep >= 3 && GetWorld()->GetTimeSeconds() - ApproachLogClock >= 1.0)
+	{
+		ApproachLogClock = GetWorld()->GetTimeSeconds();
+		double Loc = 0, Gs = 0;
+		GetIlsDeviation(Loc, Gs);
+		UE_LOG(LogTemp, Log, TEXT("Approach: %.1f NM out, %.0f ft, %.0f kt (sel %.0f), vs %+.0f, pitch %+.1f, flaps %d, gear %.0f, thr %.2f, loc %+.2f gs %+.2f dots, GS %d, elev %+.2f trim %+.2f"),
+			Out, S.AltitudeAGLFt, S.CalibratedAirSpeedKts, AP.SpeedKts, S.AltitudeRateFtps * 60.0, S.LocalEulerAngles.Pitch, FlapDetent, FDM->Commands.GearDown, Throttle, Loc, Gs, AP.bGlideslope, Elevator, ReadProperty(TEXT("fcs/pitch-trim-cmd-norm")));
 	}
 
 	// On the intercept heading: tune the ILS once the runway's heights are known, and hand over

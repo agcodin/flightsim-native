@@ -1223,12 +1223,21 @@ void AAircraftPawn::WatchFastTime()
 	{
 		for (const TPair<FString, bool>& M : Systems.Messages)
 		{
-			bFuel |= M.Key.StartsWith(TEXT("FUEL LOW")) || M.Key.StartsWith(TEXT("FUEL IMBALANCE")) || M.Key.StartsWith(TEXT("FUEL IN CENTER"));
+			bFuel |= M.Key.StartsWith(TEXT("FUEL LOW")) || M.Key.StartsWith(TEXT("FUEL IMBALANCE")) || (bCtrPumpAutoDone && M.Key.StartsWith(TEXT("FUEL IN CENTER")));
 		}
 	}
 	// A fuel caution stops fast time when it appears, and again every 2 real minutes while it stays
 	// and the sim is sped back up, so it can't be left behind at 100x.
 	const double RealNow = GetWorld()->GetRealTimeSeconds();
+	if (bFuel && !bWatchFuelWas)
+	{
+		TArray<FString> Keys;
+		for (const TPair<FString, bool>& M : Systems.Messages)
+		{
+			Keys.Add(M.Key);
+		}
+		UE_LOG(LogAircraft, Log, TEXT("Fuel caution: %s"), *FString::Join(Keys, TEXT(", ")));
+	}
 	if (bFuel && bAirborne && SimRate > 4.0 && (!bWatchFuelWas || RealNow - FuelDropReal > 120.0))
 	{
 		FuelDropReal = RealNow;
@@ -1297,7 +1306,32 @@ void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 			SetFuelKg(0.1 * PlanFuelKg);
 			bFuelling = true;
 		}
-		CentrePumpsOnIfFuelled();
+		// -Tanks=L,C,R (kg): each tank set directly, for tests of the feed. -CtrPumpsOff leaves the
+		// centre pumps off, as a crew that forgot them would.
+		FString TanksArg;
+		if (FParse::Value(FCommandLine::Get(), TEXT("Tanks="), TanksArg, false))
+		{
+			TArray<FString> V;
+			TanksArg.ParseIntoArray(V, TEXT(","));
+			const int32 Order[] = { 0, 2, 1 };
+			for (int32 K = 0; K < V.Num() && K < 3; ++K)
+			{
+				const int32 Tk = Order[K];
+				if (FDM->Tanks.IsValidIndex(Tk))
+				{
+					const double Kg = FCString::Atod(*V[K]);
+					FString Out;
+					FDM->CommandConsole(FString::Printf(TEXT("propulsion/tank[%d]/contents-lbs"), Tk), FString::SanitizeFloat(Kg / 0.45359237), Out);
+					const_cast<FTank&>(FDM->Tanks[Tk]).ContentGallons = Kg / 0.45359237 / FMath::Max(FDM->Tanks[Tk].FuelDensityPoundsPerGallon, 0.1);
+				}
+			}
+			PlanFuelKg = GetFuelKg();
+			UE_LOG(LogAircraft, Display, TEXT("Tanks set: L %.0f C %.0f R %.0f kg"), GetTankKg(0), GetTankKg(2), GetTankKg(1));
+		}
+		if (!FParse::Param(FCommandLine::Get(), TEXT("CtrPumpsOff")))
+		{
+			CentrePumpsOnIfFuelled();
+		}
 		UE_LOG(LogAircraft, Display, TEXT("Load: %d passengers, %.0f kg cargo, %.0f kg fuel"), PlanPax, PlanCargoKg, PlanFuelKg);
 	}
 	// Boarding and fuelling, while stopped on the ground.
@@ -1398,6 +1432,20 @@ void AAircraftPawn::UpdateLoad(float DeltaSeconds)
 	if (FDM->Tanks.Num() >= 3)
 	{
 		bool bCentre = GetTankKg(2) > 20.0;
+		bCtrPumpAutoDone &= !IsOnGround();
+		if (bSystems && !bCtrPumpAutoDone && !IsOnGround() && GetTankKg(2) > 500.0
+			&& !Systems.On(FAircraftSystems::CtrPumpL) && !Systems.On(FAircraftSystems::CtrPumpR))
+		{
+			// Airborne with centre fuel and both its pumps off (the JFK to Delhi crash, where the wing
+			// tanks ran dry with the centre full): switch them on, once a flight, so the centre fuel
+			// isn't stranded. Switched off again by hand, they stay off.
+			for (const int32 Sw : { int32(FAircraftSystems::CtrPumpL), int32(FAircraftSystems::CtrPumpR) })
+			{
+				Systems.Step(Sw, 1 - Systems.Get(Sw));
+			}
+			UE_LOG(LogAircraft, Display, TEXT("Centre fuel pumps switched on: main tanks %.0f/%.0f kg, centre %.0f kg"), GetTankKg(0), GetTankKg(1), GetTankKg(2));
+		}
+		bCtrPumpAutoDone |= !IsOnGround();
 		if (bSystems)
 		{
 			bCentre &= Systems.bAc && ((Systems.On(FAircraftSystems::CtrPumpL) && Systems.On(FAircraftSystems::CbCtrPumpL)) ||
@@ -2017,6 +2065,15 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	// The surfaces move on hydraulic pressure: with all three systems flat they trail to neutral.
 	const double Hyd = bSystems ? Systems.ControlPower : 1.0;
 	C.Elevator = Elevator * Hyd;
+	if (GetType().bAutoTrim)
+	{
+		// The Airbus autotrim: in flight the trimmable stabiliser moves to take the load off the
+		// elevator (a full elevator runs it end to end in about 7 s); on the ground it goes back to
+		// neutral. Without it the A320 model ran out of nose-up elevator on the glideslope.
+		const double TrimRate = IsOnGround() ? -FMath::Sign(C.PitchTrim) * FMath::Min(FMath::Abs(C.PitchTrim), 0.3 * DeltaSeconds)
+			: 0.15 * Elevator * Hyd * DeltaSeconds;
+		C.PitchTrim = FMath::Clamp(C.PitchTrim + TrimRate, -1.0, 1.0);
+	}
 	C.Aileron = Aileron * Hyd;
 	C.Rudder = Rudder * Hyd;
 	// One control steers like both the tiller (70 degrees) and the pedals (7 degrees): full

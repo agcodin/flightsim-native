@@ -58,6 +58,18 @@ Tick "Cold and dark (777 at a gate)" in the menu, or pass `-ColdDark` with `-Gat
 - **Circuit breakers:** P11, the overhead circuit breaker panel, sits aft of P5 over the pilots' heads. It has nine labelled groups of 70 breakers.
 - **Exterior lights:** the logo, wing, taxi and runway turnoff lights now light the airframe and ground, each on its own switch. Logo lights start on.
 
+## Done on 2026-12-13 (centre tanks)
+
+- Every airliner burns its centre tank: the A320 got one (JSBSim's had none), the 777 switches its
+  CTR pumps on at lift-off if both are off with centre fuel aboard, the 737 already fed from it.
+- The A320 autolands: real elevator travel, a trimmable stabiliser with Airbus-style autotrim, and
+  a weight-scaled approach speed. It used to dive through the glideslope with full up elevator.
+- Per-type flap placards for the flight logic and the FLAP OVERSPEED warning.
+- The managed take-off's acceleration holds about 1,200 fpm instead of dropping the nose (a 737
+  sank into DON'T SINK at 1,100 ft).
+- `-Tanks=L,C,R` and `-CtrPumpsOff` for feed tests. 777, 737, A320 (normal and 78 t) all flew JFK to
+  Boston at 100x and landed with reverse thrust, no warnings.
+
 ## Done on 2026-12-13 (later)
 
 - The JFK to Delhi crash, found by the user: the wing tanks emptied while the centre tank stayed

@@ -260,6 +260,10 @@ AAircraftPawn::AAircraftPawn()
 		PP.AutoExposureMinBrightness = 12.0f;
 		PP.AutoExposureMaxBrightness = 15.0f;
 	}
+	// The flight deck view keeps the engine's exposure: the world grade's two thirds of a stop darker
+	// (AFlightSimGameMode) would dim the displays, which are already the darkest thing in view.
+	NoseCamera->PostProcessSettings.bOverride_AutoExposureBias = true;
+	NoseCamera->PostProcessSettings.AutoExposureBias = FPostProcessSettings().AutoExposureBias;
 }
 
 void AAircraftPawn::BeginPlay()

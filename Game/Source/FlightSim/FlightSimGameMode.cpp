@@ -22,6 +22,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "CesiumUrlTemplateRasterOverlay.h"
 #include "EngineUtils.h"
@@ -990,6 +991,35 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 		F->SetFogMaxOpacity(1.0f);
 		F->SetStartDistance(0.0f);
 		UE_LOG(LogFlightSimWorld, Log, TEXT("Fog: visibility %.0f m"), Visibility);
+	}
+
+	// A light grade over everything. Cesium's photo terrain already has the sun's light in it and
+	// is lit again here, so it comes out pale and flat, the bay a milky turquoise: a little more
+	// contrast, a little less saturation and two thirds of a stop under the engine's default exposure bring it
+	// nearer what the eye sees from a flight deck. -Grade=contrast,saturation,exposure (EV, added to the engine's +1) to try others.
+	{
+		double Contrast = 1.1, Saturation = 0.95, Bias = -0.7;
+		FString Grade;
+		if (FParse::Value(FCommandLine::Get(), TEXT("Grade="), Grade, false))
+		{
+			TArray<FString> V;
+			Grade.ParseIntoArray(V, TEXT(","));
+			if (V.Num() == 3)
+			{
+				Contrast = FCString::Atod(*V[0]);
+				Saturation = FCString::Atod(*V[1]);
+				Bias = FCString::Atod(*V[2]);
+			}
+		}
+		APostProcessVolume* Pp = World->SpawnActor<APostProcessVolume>();
+		Pp->bUnbound = true;
+		Pp->Priority = -1.0f;
+		FPostProcessSettings& S = Pp->Settings;
+		S.bOverride_ColorContrast = S.bOverride_ColorSaturation = S.bOverride_AutoExposureBias = true;
+		S.ColorContrast = FVector4(1.0, 1.0, 1.0, Contrast);
+		S.ColorSaturation = FVector4(1.0, 1.0, 1.0, Saturation);
+		S.AutoExposureBias = FPostProcessSettings().AutoExposureBias + float(Bias);   // on top of the engine's own compensation (+1 EV)
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Grade: contrast %.2f, saturation %.2f, exposure %+.2f EV"), Contrast, Saturation, Bias);
 	}
 }
 

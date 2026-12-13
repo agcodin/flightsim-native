@@ -384,9 +384,14 @@ namespace
 				}
 			}
 			// Coarse tiles (below level 10, pixels over 150 m) sample heights that smear the sea over
-			// low shores, and Cesium keeps drawing them until the detailed tiles are in: there only
-			// water 20 m deep counts, so a first visit to a low coast doesn't flash water over it.
-			const double Coarse = Z < 10 ? -20.0 : 0.0;
+			// low shores, and Cesium keeps drawing them until the detailed tiles are in. Where land
+			// lies below sea level (see WaterDepth) only water 20 m deep counts on them, so a first
+			// visit to the polders doesn't flash water over them; elsewhere the shore is above the sea
+			// and the smear is a pixel at most, while a stricter rule left the far side of a shallow
+			// bay in tile-shaped patches of bare imagery.
+			const bool bBasin = WaterDepth(South + Size / 2, West + Size / 2) < -1.0 || WaterDepth(South, West) < -1.0
+				|| WaterDepth(South + Size, West + Size) < -1.0 || WaterDepth(South, West + Size) < -1.0 || WaterDepth(South + Size, West) < -1.0;
+			const double Coarse = Z < 10 && bBasin ? -20.0 : 0.0;
 			TArray<uint8> Mask;
 			const double Deepest = FMath::Min(WaterDepth(South, West), FMath::Min(WaterDepth(South + Size, West + Size),
 				FMath::Min(WaterDepth(South, West + Size), WaterDepth(South + Size, West))));

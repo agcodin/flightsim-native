@@ -1390,16 +1390,20 @@ void BuildB777Deck(const FCockpitKit& K)
 	// display, the control stand with the levers, and the aft aisle stand with the radios.
 	const double CduW = 0.146, CduH = 0.20;
 	const double StandZ = -0.74;
-	Stand(K, E, 0.83, 0.62, 0.62, -0.60, -0.80, Floor, Tan777 * 0.8f);
+	// The slope runs on 2 cm under the control stand's front so the display and CDUs can sit 4.5 cm
+	// aft of its middle: the main panel leans back, so its foot is only 0.74 m ahead of the eye, and
+	// with the display centred the panel hid its top third from the seats.
+	Stand(K, E, 0.83, 0.60, 0.62, -0.60, -0.82, Floor, Tan777 * 0.8f);
 	{
-		const FFace Fwd = StandTop(E, 0.83, 0.62, -0.60, -0.80);
-		Fwd.Rect(K.Body, -0.31, -0.14, 0.31, 0.14, 0.001, Tan777);
-		Fwd.Block(K.Body, -0.112, -0.112, 0.112, 0.112, 0.004, Tan777 * 1.1f);
-		K.Display(FFace { Fwd.P(0, 0, 0.004), Fwd.Right, Fwd.Up, Fwd.Normal }, 0, 0, Case, Pic, ECockpitDisplay::Lower);
-		Cdu(K, Fwd, -0.205, 0, CduW, CduH, Mcp777);
-		Cdu(K, Fwd, 0.205, 0, CduW, CduH, Mcp777);
-		K.Control(TEXT("FORWARD AISLE STAND"), TEXT("CDU L"), ECockpitControl::Keyboard, Fwd.P(-0.205, 0, 0.012), CduW / 2, TEXT("captain's control display unit, the FMC keyboard for the route, performance and radios"));
-		K.Control(TEXT("FORWARD AISLE STAND"), TEXT("CDU R"), ECockpitControl::Keyboard, Fwd.P(0.205, 0, 0.012), CduW / 2, TEXT("first officer's control display unit, the FMC keyboard"));
+		const FFace Fwd = StandTop(E, 0.83, 0.60, -0.60, -0.82);
+		const double Dv = -0.045;
+		Fwd.Rect(K.Body, -0.31, -0.155, 0.31, 0.155, 0.001, Tan777);
+		Fwd.Block(K.Body, -0.112, Dv - 0.112, 0.112, Dv + 0.112, 0.004, Tan777 * 1.1f);
+		K.Display(FFace { Fwd.P(0, 0, 0.004), Fwd.Right, Fwd.Up, Fwd.Normal }, 0, Dv, Case, Pic, ECockpitDisplay::Lower);
+		Cdu(K, Fwd, -0.205, Dv, CduW, CduH, Mcp777);
+		Cdu(K, Fwd, 0.205, Dv, CduW, CduH, Mcp777);
+		K.Control(TEXT("FORWARD AISLE STAND"), TEXT("CDU L"), ECockpitControl::Keyboard, Fwd.P(-0.205, Dv, 0.012), CduW / 2, TEXT("captain's control display unit, the FMC keyboard for the route, performance and radios"));
+		K.Control(TEXT("FORWARD AISLE STAND"), TEXT("CDU R"), ECockpitControl::Keyboard, Fwd.P(0.205, Dv, 0.012), CduW / 2, TEXT("first officer's control display unit, the FMC keyboard"));
 	}
 	Stand(K, E, 0.62, 0.22, 0.52, StandZ, StandZ, Floor, Tan777 * 0.75f);
 	Stand(K, E, 0.22, -0.42, 0.52, StandZ - 0.02, StandZ - 0.02, Floor, Tan777 * 0.75f);

@@ -145,6 +145,14 @@ FCockpitSpec FCockpitSpec::B777()
 		const FVector No2[] = { PostAft(6.13), AtXZ(2.46, 6.15), AtXZ(2.46, 6.76), PostAft(6.80) };
 		const FVector No3[] = { AtXZ(2.55, 6.15), AtXZ(3.05, 6.17), AtXZ(2.98, 6.66), AtXZ(2.55, 6.75) };
 		Panes = { MakePane(Front), MakePane(No2), MakePane(No3) };
+		// The wiper: pivoted outside the glass near the pane's lower outboard corner, parked along
+		// its foot pointing inboard, and long enough to reach most of the way across.
+		const FPane& F = Panes[0];
+		const FVector Foot = (Front[0] - Front[1]).GetSafeNormal();
+		S.WiperPark = (Foot - F.N * FVector::DotProduct(Foot, F.N)).GetSafeNormal();
+		S.WiperAxis = F.N;
+		S.WiperPivot = Front[1] + S.WiperPark * 0.06 + F.V * 0.035 + F.N * 0.03;
+		S.WiperLength = 0.78;
 	}
 	S.WindowSdf = [Panes](const FVector& At)
 	{
@@ -478,6 +486,25 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 	TArray<FCockpitLabel> LabelList;
 	FCockpitKit Kit { Spec, Body, Lit, ScreenDecks, [&](int32 P, const FVector& At) { return Pivot(EPart(P), At); }, Section, &LabelList };
 	Kit.Controls = &Controls;
+	// The windshield wipers, on the decks whose spec places them: a hub, the arm and the blade a
+	// little further out from the glass, built parked.
+	if (Spec.WiperLength > 0)
+	{
+		for (int32 W = 0; W < 2; ++W)
+		{
+			const FVector Mirror(1, W == 0 ? 1 : -1, 1);
+			const FVector Pv = Spec.WiperPivot * Mirror, Pk = Spec.WiperPark * Mirror, Ax = Spec.WiperAxis * Mirror;
+			FDeck* D = Pivot(W == 0 ? WiperL : WiperR, Pv);
+			const FLinearColor Arm(0.03f, 0.03f, 0.032f), Rubber(0.012f, 0.012f, 0.012f);
+			D->Rod(Pv - Ax * 0.01, Pv + Ax * 0.02, 0.018, Arm);
+			D->Rod(Pv + Ax * 0.012, Pv + Pk * Spec.WiperLength * 0.92 + Ax * 0.012, 0.0065, Arm);
+			D->Rod(Pv + Pk * Spec.WiperLength * 0.12 + Ax * 0.004, Pv + Pk * Spec.WiperLength + Ax * 0.004, 0.0045, Rubber);
+			// Which way about the normal turns the parked arm up the glass, in Unreal's frame.
+			WiperAxisUe[W] = NormalToUe(Ax);
+			const FVector Up = NormalToUe(FVector(0, 0, 1)), Park = NormalToUe(Pk);
+			WiperSign[W] = FVector::DotProduct(FQuat(WiperAxisUe[W], 0.3).RotateVector(Park), Up) > FVector::DotProduct(Park, Up) ? 1.0 : -1.0;
+		}
+	}
 	switch (Spec.Layout)
 	{
 	case ECockpitLayout::B777: BuildB777Deck(Kit); break;
@@ -564,6 +591,7 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 		const bool bStandby = ECockpitDisplay(K) == ECockpitDisplay::Standby;
 		UTextureRenderTarget2D* Rt = UKismetRenderingLibrary::CreateRenderTarget2D(this, bMcp ? 1280 : bStandby ? 512 : 1024, bMcp ? 128 : bStandby ? 512 : bG1000 ? 768 : 1024, RTF_RGBA8_SRGB, FLinearColor::Black);
 		Screens.Add(Rt);
+		ScreenUsed.Add(!ScreenDecks[K].V.IsEmpty());
 		ScreenDecks[K].To(Shell, 2 + K);
 		if (Display)
 		{
@@ -665,6 +693,29 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		Turn(Gear, FRotator(Plane->FDM->Commands.GearDown > 0.5 ? 25.0 : -25.0, 0, 0));
 	}
 
+	// The wipers: LOW about 50 sweeps a minute, HIGH 70, INT one every 7 s. Turned OFF, a wiper
+	// finishes its sweep and parks.
+	if (Parts[WiperL] && Systems)
+	{
+		const double Dt = FMath::Min(double(Plane->GetWorld()->GetDeltaSeconds()), 0.1);
+		for (int32 W = 0; W < 2; ++W)
+		{
+			const FString Speed = GetPositionName(W == 0 ? TEXT("WIPER L") : TEXT("WIPER R"));
+			const double Hz = Speed == TEXT("HIGH") ? 70.0 / 60.0 : Speed == TEXT("LOW") || Speed == TEXT("INT") ? 50.0 / 60.0 : 0.0;
+			double& Ph = WiperPhase[W];
+			if (Ph > 0 || (Hz > 0 && (WiperWait[W] -= Dt) <= 0 && Systems->bAc))
+			{
+				Ph += Dt * (Hz > 0 ? Hz : 50.0 / 60.0);
+				if (Ph >= 1.0)
+				{
+					Ph = 0;
+					WiperWait[W] = Speed == TEXT("INT") ? 7.0 : 0.0;
+				}
+			}
+			const double Deg = 82.0 * (0.5 - 0.5 * FMath::Cos(UE_TWO_PI * Ph));
+			Parts[W == 0 ? WiperL : WiperR]->SetRelativeRotation(FQuat(WiperAxisUe[W], WiperSign[W] * FMath::DegreesToRadians(Deg)));
+		}
+	}
 	if (Fill)
 	{
 		Fill->SetIntensity(float(FillCandela * (1.0 - Night)));
@@ -790,7 +841,15 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		}
 		if (bOtherDue)
 		{
-			NextScreen = NextScreen % (int32(ECockpitDisplay::Count) - 1) + 1;
+			// Round the other screens, past any this deck doesn't have (only the 777 has NdR).
+			for (int32 Tries = 0; Tries < int32(ECockpitDisplay::Count); ++Tries)
+			{
+				NextScreen = NextScreen % (int32(ECockpitDisplay::Count) - 1) + 1;
+				if (ShowsScreen(NextScreen))
+				{
+					break;
+				}
+			}
 			Draw.Add(NextScreen);
 			LastOtherDraw = Now;
 		}
@@ -1259,7 +1318,7 @@ void UCockpitComponent::BuildGeneric()
 				for (FString& P : Words)
 				{
 					P.TrimStartAndEndInline();
-					bAll &= !P.IsEmpty() && P.Len() <= 10 && P == P.ToUpper() && !P.Contains(TEXT(";"));
+					bAll &= !P.IsEmpty() && P.Len() <= 10 && P.Equals(P.ToUpper(), ESearchCase::CaseSensitive) && !P.Contains(TEXT(";"));
 				}
 				if (bAll)
 				{
@@ -1287,6 +1346,19 @@ void UCockpitComponent::BuildGeneric()
 		{
 			Start = 0;   // its list is ON or OFF
 		}
+		// Knobs that rest in the middle of their range, and the EFIS and audio panels as a crew sets them.
+		static const TPair<const TCHAR*, const TCHAR*> Rest[] = {
+			{ TEXT("MODE"), TEXT("MAP") }, { TEXT("VOR/ADF L"), TEXT("OFF") }, { TEXT("VOR/ADF R"), TEXT("OFF") }, { TEXT("STA"), TEXT("ON") }, { TEXT("ARPT"), TEXT("ON") },
+			{ TEXT("WXR TILT"), TEXT("0") }, { TEXT("WXR GAIN"), TEXT("CAL") }, { TEXT("XPDR MODE"), TEXT("TA/RA") }, { TEXT("OUTFLOW MAN"), TEXT("HOLD") },
+			{ TEXT("VOL VHF L"), TEXT("MED") }, { TEXT("VOL VHF C"), TEXT("LOW") }, { TEXT("VOL VHF R"), TEXT("LOW") }, { TEXT("VOL INT"), TEXT("MED") },
+			{ TEXT("MIC VHF L"), TEXT("ON") } };
+		for (const TPair<const TCHAR*, const TCHAR*>& R : Rest)
+		{
+			if (T.Name == R.Key && Names.IndexOfByKey(FString(R.Value)) >= 0)
+			{
+				Start = Names.IndexOfByKey(FString(R.Value));
+			}
+		}
 		GenericOf[K] = GenericNames.Add(Names);
 		GenericPos.Add(Start);
 	}
@@ -1313,6 +1385,47 @@ void UCockpitComponent::SetPosition(const FString& Name, int32 Pos)
 			GenericPos[GenericOf[K]] = FMath::Clamp(Pos, 0, GenericNames[GenericOf[K]].Num() - 1);
 		}
 	}
+}
+
+int32 UCockpitComponent::GetPositionOn(const FString& Panel, const FString& Name) const
+{
+	const int32 K = Controls.IndexOfByPredicate([&](const FCockpitControlTag& T) { return T.Name == Name && T.Panel.Contains(Panel); });
+	return GenericOf.IsValidIndex(K) && GenericOf[K] >= 0 ? GenericPos[GenericOf[K]] : -1;
+}
+
+FString UCockpitComponent::GetPositionNameOn(const FString& Panel, const FString& Name) const
+{
+	const int32 K = Controls.IndexOfByPredicate([&](const FCockpitControlTag& T) { return T.Name == Name && T.Panel.Contains(Panel); });
+	return GenericOf.IsValidIndex(K) && GenericOf[K] >= 0 ? GenericNames[GenericOf[K]][GenericPos[GenericOf[K]]] : FString();
+}
+
+void UCockpitComponent::SetPositionOn(const FString& Panel, const FString& Name, int32 Pos)
+{
+	for (int32 K = 0; K < Controls.Num(); ++K)
+	{
+		if (Controls[K].Name == Name && Controls[K].Panel.Contains(Panel) && GenericOf.IsValidIndex(K) && GenericOf[K] >= 0)
+		{
+			GenericPos[GenericOf[K]] = FMath::Clamp(Pos, 0, GenericNames[GenericOf[K]].Num() - 1);
+		}
+	}
+}
+
+bool UCockpitComponent::SetPositionNamedOn(const FString& Panel, const FString& Name, const FString& PosName)
+{
+	bool bSet = false;
+	for (int32 K = 0; K < Controls.Num(); ++K)
+	{
+		if (Controls[K].Name == Name && Controls[K].Panel.Contains(Panel) && GenericOf.IsValidIndex(K) && GenericOf[K] >= 0)
+		{
+			const int32 P = GenericNames[GenericOf[K]].IndexOfByKey(PosName);
+			if (P >= 0)
+			{
+				GenericPos[GenericOf[K]] = P;
+				bSet = true;
+			}
+		}
+	}
+	return bSet;
 }
 
 bool UCockpitComponent::LeverOn(const FCockpitControlTag& T, int32 K) const

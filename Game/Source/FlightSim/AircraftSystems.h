@@ -59,6 +59,18 @@ public:
 		double FuelKg[3] = { 0, 0, 0 };   // left, right and centre tanks
 		bool bAirborne = false;
 		bool bRatSwitch = false;   // the RAM AIR TURBINE switch was pushed
+		// The overhead's generic switches that the systems use (AircraftCockpit.cpp reads them).
+		bool bIsln[2] = { true, true };         // ISLN L and R: the centre duct joined to each side's
+		bool bBackupGen[2] = { true, true };    // BACKUP GEN L and R
+		bool bP6In = true;                      // the P6 panel's breakers all in
+		bool bOutflowMan = false;               // an OUTFLOW switch at MAN
+		int32 OutflowCmd = 0;                   // OUTFLOW MAN: -1 close, 0 hold, +1 open
+		double LandingAltFt = -1;               // LANDING ALT by hand, or -1 for AUTO (the destination's)
+		double DestElevationFt = 0;
+		double ZoneSelC[3] = { 22, 22, 18 };    // flight deck, cabin and aft cargo temperature knobs
+		bool bTrimAir[2] = { true, true };
+		double OutsideC = 15;
+		double VsFpm = 0;
 	};
 	void Tick(double Dt, const FInputs& In);
 
@@ -68,6 +80,14 @@ public:
 	bool bApuRunning = false;
 	bool bStarter[2] = { false, false }, bCutoff[2] = { true, true }, bFuelPress[2] = { false, false };
 	bool bDuctPress = false;
+	/** Bleed air in the left, centre (APU) and right ducts, joined through the isolation valves. */
+	bool bDuct[3] = { false, false, false };
+	/** A backup generator is carrying its side's AC because the main generator isn't. */
+	bool bBackupOn[2] = { false, false };
+	/** Flight deck, cabin and aft cargo temperatures, degrees C. */
+	double ZoneC[3] = { 22, 22, 18 };
+	/** The outflow valves' opening, 0 shut to 1 open. */
+	double Outflow = 0.3;
 	/** Hydraulic pressure in the left, centre and right systems, psi. Each needs 1,500 to work. */
 	double HydPsi[3] = { 0, 0, 0 };
 	bool bHyd[3] = { false, false, false };

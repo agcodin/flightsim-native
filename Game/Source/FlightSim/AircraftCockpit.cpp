@@ -27,9 +27,117 @@ void AAircraftPawn::SetUpCockpitWiring()
 	Cockpit->OnDescribe = [this](const FCockpitControlTag& T) { return DescribeCockpitControl(T); };
 }
 
+void AAircraftPawn::DumpCockpitWiring() const
+{
+	// -DumpControls (tests): lists every control once the deck is built, with what drives it:
+	// SYS (a systems switch), LIGHT (a flight deck light), OWN (the aircraft handles it), EFFECT
+	// (a generic switch something reads) or SHOWN (a generic switch nothing reads yet).
+	if (!Cockpit || !FParse::Param(FCommandLine::Get(), TEXT("DumpControls")))
+	{
+		return;
+	}
+	FString Src;
+	for (const TCHAR* File : { TEXT("AircraftCockpit.cpp"), TEXT("AircraftPawn.cpp"), TEXT("Cockpit.cpp"), TEXT("FlightSimHUD.cpp"), TEXT("FlightSimHUDPages.cpp") })
+	{
+		FString One;
+		FFileHelper::LoadFileToString(One, *(FPaths::GameSourceDir() / TEXT("FlightSim") / File));
+		Src += One;
+	}
+	for (const FCockpitControlTag& T : Cockpit->GetControls())
+	{
+		const TCHAR* What = TEXT("SHOWN");
+		if (FAircraftSystems::Find(T.Name) >= 0)
+		{
+			What = TEXT("SYS");
+		}
+		else if (T.Light >= 0)
+		{
+			What = TEXT("LIGHT");
+		}
+		else if (!DescribeCockpitControl(T).IsEmpty())
+		{
+			What = TEXT("OWN");
+		}
+		else if (Src.Contains(FString::Printf(TEXT("TEXT(\"%s\")"), *T.Name)))
+		{
+			What = TEXT("EFFECT");
+		}
+		UE_LOG(LogTemp, Display, TEXT("CTRL %s | %s | %s | %s"), What, *T.Panel, *T.Name, *T.Does);
+	}
+}
+
 int32 AAircraftPawn::GetCockpitPosition(const TCHAR* Name) const
 {
 	return Cockpit ? Cockpit->GetPosition(Name) : -1;
+}
+
+int32 AAircraftPawn::GetCockpitPositionOn(const TCHAR* Panel, const TCHAR* Name) const
+{
+	return Cockpit ? Cockpit->GetPositionOn(Panel, Name) : -1;
+}
+
+FString AAircraftPawn::GetCockpitPositionNameOn(const TCHAR* Panel, const TCHAR* Name) const
+{
+	return Cockpit ? Cockpit->GetPositionNameOn(Panel, Name) : FString();
+}
+
+float AAircraftPawn::GetRadioVolume() const
+{
+	// The louder of the two pilots' VHF L knobs, OFF to MAX in four steps; 1 where there's no audio panel.
+	const int32 L = GetCockpitPositionOn(TEXT("AUDIO CONTROL L"), TEXT("VOL VHF L")), R = GetCockpitPositionOn(TEXT("AUDIO CONTROL R"), TEXT("VOL VHF L"));
+	if (L < 0 && R < 0)
+	{
+		return 1.0f;
+	}
+	return FMath::Max(L, R) / 2.0f;   // MED is the usual level
+}
+
+float AAircraftPawn::GetInterphoneVolume() const
+{
+	const int32 L = GetCockpitPositionOn(TEXT("AUDIO CONTROL L"), TEXT("VOL INT")), R = GetCockpitPositionOn(TEXT("AUDIO CONTROL R"), TEXT("VOL INT"));
+	return L < 0 && R < 0 ? 1.0f : FMath::Max(L, R) / 2.0f;
+}
+
+bool AAircraftPawn::CanTransmitVhfL() const
+{
+	const int32 L = GetCockpitPositionOn(TEXT("AUDIO CONTROL L"), TEXT("MIC VHF L")), R = GetCockpitPositionOn(TEXT("AUDIO CONTROL R"), TEXT("MIC VHF L"));
+	return (L < 0 && R < 0) || L == 1 || R == 1;
+}
+
+void AAircraftPawn::FillCockpitSystemsInputs(FAircraftSystems::FInputs& In) const
+{
+	if (!Cockpit)
+	{
+		return;
+	}
+	auto Pos = [this](const TCHAR* Name) { return Cockpit->GetPosition(Name); };
+	auto Name = [this](const TCHAR* N) { return Cockpit->GetPositionName(N); };
+	// Switches this deck doesn't have (-1) leave the inputs at their defaults.
+	auto Set = [](bool& B, int32 P) { if (P >= 0) { B = P == 1; } };
+	Set(In.bIsln[0], Pos(TEXT("ISLN L")));
+	Set(In.bIsln[1], Pos(TEXT("ISLN R")));
+	Set(In.bBackupGen[0], Pos(TEXT("BACKUP GEN L")));
+	Set(In.bBackupGen[1], Pos(TEXT("BACKUP GEN R")));
+	Set(In.bP6In, Pos(TEXT("P6 BREAKERS")));
+	Set(In.bTrimAir[0], Pos(TEXT("TRIM AIR L")));
+	Set(In.bTrimAir[1], Pos(TEXT("TRIM AIR R")));
+	In.bOutflowMan = Name(TEXT("OUTFLOW FWD")) == TEXT("MAN") || Name(TEXT("OUTFLOW AFT")) == TEXT("MAN");
+	In.OutflowCmd = Name(TEXT("OUTFLOW MAN")) == TEXT("OPEN") ? 1 : Name(TEXT("OUTFLOW MAN")) == TEXT("CLOSE") ? -1 : 0;
+	const FString Ldg = Name(TEXT("LANDING ALT"));
+	In.LandingAltFt = Ldg.IsEmpty() || Ldg == TEXT("AUTO") ? -1.0 : FCString::Atod(*Ldg);
+	In.DestElevationFt = Route.Num() && Route.Last().bAirport ? Route.Last().ElevationFt : 0.0;
+	const TCHAR* Zones[] = { TEXT("TEMP FLT DECK"), TEXT("TEMP CABIN"), TEXT("TEMP CARGO") };
+	for (int32 Z = 0; Z < 3; ++Z)
+	{
+		const FString Sel = Name(Zones[Z]);
+		if (!Sel.IsEmpty())
+		{
+			In.ZoneSelC[Z] = Sel == TEXT("AUTO") ? (Z == 2 ? 18.0 : 22.0) : FCString::Atod(*Sel);
+		}
+	}
+	// The standard atmosphere's outside air, with a JSBSim-free guess from the height.
+	In.OutsideC = FMath::Max(-56.5, 15.0 - 1.98 * In.AltitudeFt / 1000.0);
+	In.VsFpm = FDM->AircraftState.AltitudeRateFtps * 60.0;
 }
 
 bool AAircraftPawn::IsFireTest() const
@@ -199,6 +307,41 @@ bool AAircraftPawn::WorkCockpitControl(const FCockpitControlTag& T, int32 Steps)
 		Cockpit->SetLightLevel(ECockpitLight::Map, Cockpit->GetLightLevel(ECockpitLight::Map) + 0.2f * Steps);
 		return true;
 	}
+	// The tiller: 10 degrees of nosewheel a click, back to the middle from either side through zero.
+	if (N == TEXT("TILLER")) { TillerDeg = FMath::Clamp(TillerDeg + 10.0 * Steps, -70.0, 70.0); return true; }
+	// The yoke's push to talk is the radio call key.
+	if (N == TEXT("MIC") && !T.Panel.Contains(TEXT("AUDIO"))) { CallRadio(); return true; }
+	// An audio panel transmits on one radio at a time: a MIC button picks it.
+	if (Cockpit && T.Panel.Contains(TEXT("AUDIO CONTROL")) && N.StartsWith(TEXT("MIC ")))
+	{
+		const bool bWasOn = Cockpit->GetPositionOn(T.Panel, N) == 1;
+		for (const TCHAR* Mic : { TEXT("MIC VHF L"), TEXT("MIC VHF C"), TEXT("MIC VHF R"), TEXT("MIC INT") })
+		{
+			Cockpit->SetPositionOn(T.Panel, Mic, 0);
+		}
+		Cockpit->SetPositionOn(T.Panel, N, bWasOn ? 0 : 1);
+		return true;
+	}
+	if (N == TEXT("PA") && T.Panel.Contains(TEXT("AUDIO")))
+	{
+		// The announcement the moment calls for.
+		const FAircraftState& St = FDM->AircraftState;
+		const bool bGround = St.AltitudeAGLFt < 50.0;
+		CabinSpeech.Add(bGround && St.GroundSpeedKts < 3.0 && !IsLinedUpForFlight() ? TEXT("Cabin crew, arm the doors and cross check.")
+			: bGround ? TEXT("Cabin crew, please be seated for take-off.")
+			: St.AltitudeRateFtps * 60.0 < -500.0 ? TEXT("Cabin crew, prepare the cabin for landing.")
+			: TEXT("Ladies and gentlemen, this is the flight deck. We are cruising smoothly, so sit back and enjoy the flight."));
+		return true;
+	}
+	if (N == TEXT("CAB") && T.Panel.Contains(TEXT("AUDIO"))) { CabinSpeech.Add(TEXT("Cabin here, go ahead.")); return true; }
+	if (N == TEXT("EVAC HORN")) { bEvacSilenced = true; return true; }
+	if (N == TEXT("EVAC COMMAND") && Cockpit)
+	{
+		bEvacSilenced = false;
+		NextEvacHorn = 0;
+		return false;   // the switch itself steps as usual
+	}
+	if (N == TEXT("PRINTER")) { ++Printed; return true; }
 	return false;
 }
 
@@ -258,6 +401,11 @@ FString AAircraftPawn::DescribeCockpitControl(const FCockpitControlTag& T) const
 	if (N.StartsWith(TEXT("CDU"))) return TEXT("opens the route page");
 	if (N.StartsWith(TEXT("CURSOR CONTROL"))) return TEXT("opens the map");
 	if (N == TEXT("MAP LIGHT") && Cockpit) return FString::Printf(TEXT("%.0f%%"), Cockpit->GetLightLevel(ECockpitLight::Map) * 100.0);
+	if (N == TEXT("TILLER")) return FMath::Abs(TillerDeg) < 0.5 ? FString(TEXT("centred")) : FString::Printf(TEXT("%.0f %s"), FMath::Abs(TillerDeg), TillerDeg < 0 ? TEXT("left") : TEXT("right"));
+	if (N == TEXT("MIC") && !T.Panel.Contains(TEXT("AUDIO"))) return CanTransmitVhfL() ? TEXT("push to call on VHF L") : TEXT("no MIC selected on VHF L");
+	if ((N == TEXT("PA") || N == TEXT("CAB")) && T.Panel.Contains(TEXT("AUDIO"))) return TEXT("push");
+	if (N == TEXT("EVAC HORN")) return bEvacSilenced ? TEXT("silenced") : TEXT("push to silence");
+	if (N == TEXT("PRINTER")) return Printed ? FString::Printf(TEXT("printed %d"), Printed) : FString(TEXT("push to print"));
 	return FString();
 }
 
@@ -266,6 +414,38 @@ void AAircraftPawn::UpdateCockpitEffects(float DeltaSeconds)
 	if (!Cockpit || !Cockpit->IsBuilt())
 	{
 		return;
+	}
+	if (!bDumpedControls)
+	{
+		bDumpedControls = true;
+		DumpCockpitWiring();
+		// -CockpitSet=PANEL:NAME=POSITION,... (tests): sets generic controls, with _ for spaces in
+		// the names; -CockpitWork=NAME*CLICKS,... clicks controls as the mouse would.
+		FString Set, Work;
+		FParse::Value(FCommandLine::Get(), TEXT("CockpitSet="), Set, false);
+		FParse::Value(FCommandLine::Get(), TEXT("CockpitWork="), Work, false);
+		TArray<FString> Items;
+		Set.Replace(TEXT("_"), TEXT(" ")).ParseIntoArray(Items, TEXT(","));
+		for (const FString& It : Items)
+		{
+			FString Where, Pos, Panel, Name;
+			if (It.Split(TEXT("="), &Where, &Pos) && (Where.Split(TEXT(":"), &Panel, &Name) || (Name = Where, true)))
+			{
+				UE_LOG(LogTemp, Log, TEXT("CockpitSet %s / %s = %s: %s"), *Panel, *Name, *Pos, Cockpit->SetPositionNamedOn(Panel, Name, Pos) ? TEXT("set") : TEXT("NOT FOUND"));
+			}
+		}
+		Work.Replace(TEXT("_"), TEXT(" ")).ParseIntoArray(Items, TEXT(","));
+		for (const FString& It : Items)
+		{
+			FString Name = It, Count = TEXT("1");
+			It.Split(TEXT("*"), &Name, &Count);
+			const int32 K = Cockpit->GetControls().IndexOfByPredicate([&](const FCockpitControlTag& T) { return T.Name == Name; });
+			for (int32 C = 0; K != INDEX_NONE && C < FCString::Atoi(*Count); ++C)
+			{
+				Cockpit->WorkControl(K, 1);
+			}
+			UE_LOG(LogTemp, Log, TEXT("CockpitWork %s: %s"), *Name, K == INDEX_NONE ? TEXT("NOT FOUND") : *Cockpit->DescribeControl(K).Replace(TEXT("\n"), TEXT(" | ")));
+		}
 	}
 	auto Pos = [this](const TCHAR* Name) { return Cockpit->GetPosition(Name); };
 	auto Is = [this](const TCHAR* Name, const TCHAR* Want) { return Cockpit->GetPositionName(Name) == Want; };
@@ -311,8 +491,9 @@ void AAircraftPawn::UpdateCockpitEffects(float DeltaSeconds)
 		return;
 	}
 	// EICAS: the switches' cautions (amber) and memos (white), after the systems' own.
-	auto Caution = [this](const TCHAR* S) { Systems.Messages.Add({ S, true }); };
-	auto Memo = [this](const TCHAR* S) { Systems.Messages.Add({ S, false }); };
+	// Nothing shows without DC: the alert list's screen is dark.
+	auto Caution = [this](const TCHAR* S) { if (Systems.bDc) { Systems.Messages.Add({ S, true }); } };
+	auto Memo = [this](const TCHAR* S) { if (Systems.bDc) { Systems.Messages.Add({ S, false }); } };
 	if (IsFireTest())
 	{
 		Caution(TEXT("FIRE ENG L"));
@@ -322,7 +503,32 @@ void AAircraftPawn::UpdateCockpitEffects(float DeltaSeconds)
 	if (Pos(TEXT("FIRE L")) == 2) Memo(TEXT("BOTTLE 1 DISCH L"));
 	if (Pos(TEXT("FIRE R")) == 2) Memo(TEXT("BOTTLE 1 DISCH R"));
 	if (Pos(TEXT("FIRE APU")) == 2) Memo(TEXT("APU BOTTLE DISCH"));
-	if (Pos(TEXT("CARGO DISCH")) == 1) Memo(TEXT("CARGO FIRE DISCH"));
+	// The cargo bottles only go to a compartment whose ARM switch is on.
+	const bool bCargoArmed = Pos(TEXT("CARGO FIRE FWD")) == 1 || Pos(TEXT("CARGO FIRE AFT")) == 1;
+	if (bCargoArmed) Memo(TEXT("CARGO FIRE ARMED"));
+	if (Pos(TEXT("CARGO DISCH")) == 1) bCargoArmed ? Memo(TEXT("CARGO FIRE DISCH")) : Caution(TEXT("CARGO DISCH NOT ARMED"));
+	if (Pos(TEXT("IFE PASS SEATS")) == 0) Memo(TEXT("IFE/PASS SEATS OFF"));
+	if (Pos(TEXT("CABIN UTILITY")) == 0) Memo(TEXT("CABIN/UTILITY OFF"));
+	if (Is(TEXT("FLIGHT DECK DOOR"), TEXT("UNLOCKED"))) Caution(TEXT("FLT DECK DOOR UNLOCKED"));
+	if (Is(TEXT("OXYGEN MASK"), TEXT("ON"))) Memo(TEXT("CREW OXYGEN ON"));
+	if (Is(TEXT("OXYGEN MASK"), TEXT("TEST"))) Memo(TEXT("CREW OXYGEN TEST"));
+	if (Is(TEXT("HDG REF"), TEXT("TRUE"))) Memo(TEXT("HDG REF TRUE"));
+	const FString Xpdr = Cockpit->GetPositionName(TEXT("XPDR MODE"));
+	if (!Xpdr.IsEmpty() && Xpdr != TEXT("TA/RA")) Memo(Xpdr == TEXT("TA ONLY") ? TEXT("TCAS TA ONLY") : TEXT("TCAS OFF"));
+	if (Xpdr == TEXT("STBY") && FDM->AircraftState.AltitudeAGLFt > 100.0) Caution(TEXT("TRANSPONDER STBY"));
+	if (Pos(TEXT("AIR DATA ATT")) == 1) Memo(TEXT("AIR DATA/ATT ALTN"));
+	if (Pos(TEXT("FMC SEL")) == 1) Memo(TEXT("FMC R"));
+	// EVAC COMMAND sounds the horn in the cabin (and here) every few seconds until EVAC HORN silences it.
+	if (Pos(TEXT("EVAC COMMAND")) == 1)
+	{
+		Caution(TEXT("EVAC COMMAND"));
+		const double Now = GetWorld()->GetRealTimeSeconds();
+		if (!bEvacSilenced && Now >= NextEvacHorn)
+		{
+			CabinSpeech.Add(TEXT("Evacuate, evacuate."));
+			NextEvacHorn = Now + 4.0;
+		}
+	}
 	if (Is(TEXT("ENG ANTI-ICE L"), TEXT("ON")) || Is(TEXT("ENG ANTI-ICE R"), TEXT("ON"))) Memo(TEXT("ENG ANTI-ICE"));
 	if (Is(TEXT("WING ANTI-ICE"), TEXT("ON"))) Memo(TEXT("WING ANTI-ICE"));
 	for (const TCHAR* W : { TEXT("WDO HEAT L FWD"), TEXT("WDO HEAT L SIDE"), TEXT("WDO HEAT R FWD"), TEXT("WDO HEAT R SIDE") })

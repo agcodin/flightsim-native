@@ -154,6 +154,19 @@ public:
 	bool IsJettisoning() const { return bJettisoning; }
 	/** A flight deck control's own position by name (see UCockpitComponent::GetPosition), -1 if none. */
 	int32 GetCockpitPosition(const TCHAR* Name) const;
+	/** A generic control's position on a panel whose name contains Panel, by index and by name. */
+	int32 GetCockpitPositionOn(const TCHAR* Panel, const TCHAR* Name) const;
+	FString GetCockpitPositionNameOn(const TCHAR* Panel, const TCHAR* Name) const;
+	/** The VHF L receive volume on the audio panels, 0 to 1 (the ATC radio is VHF L). */
+	float GetRadioVolume() const;
+	/** The same for the interphone (VOL INT), which carries the cabin crew. */
+	float GetInterphoneVolume() const;
+	/** A pilot's audio panel has VHF L selected to transmit on. */
+	bool CanTransmitVhfL() const;
+	/** The cabin's spoken lines the flight deck asks for (PA, cabin call, evacuation); the HUD speaks them. */
+	TArray<FString>& GetCabinSpeech() { return CabinSpeech; }
+	double GetTillerDeg() const { return TillerDeg; }
+	int32 GetPrintCount() const { return Printed; }
 	/** The flight deck screens' brightness, 0 to 1 in fifths (0.6 normal). */
 	float GetDisplayBrightness() const;
 	void SetDisplayBrightness(float Level);
@@ -451,11 +464,20 @@ private:
 	bool WorkCockpitControl(const struct FCockpitControlTag& T, int32 Steps);
 	FString DescribeCockpitControl(const struct FCockpitControlTag& T) const;
 	void UpdateCockpitEffects(float DeltaSeconds);
+	void DumpCockpitWiring() const;
+	/** The overhead's generic switches the systems model reads (bleed isolation, backup generators, P6, air conditioning). */
+	void FillCockpitSystemsInputs(FAircraftSystems::FInputs& In) const;
+	bool bDumpedControls = false;
 	FString LowerPage = TEXT("NAV");
 	bool bCautionsCancelled = false;
 	int32 CautionsWas = 0, MasterResets = 0;
 	double FireTestUntil = -1;
 	double BaroInHg = 29.92, MinsFt = 200, VsSelFpm = 0, FuelToRemainKg = -1;
+	double TillerDeg = 0;
+	TArray<FString> CabinSpeech;
+	double NextEvacHorn = 0;
+	bool bEvacSilenced = false;
+	int32 Printed = 0;
 	bool bBaroStd = false, bJettisoning = false;
 	int32 XpdrCode = 2000, TunedRadio = 0, ChronoState = 0;
 	double VhfActive[4] = { 118.300, 121.500, 131.550, 8.879 }, VhfStandby[4] = { 121.900, 121.500, 129.350, 5.598 };

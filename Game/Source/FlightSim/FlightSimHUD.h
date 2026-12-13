@@ -12,7 +12,8 @@ class AAircraftPawn;
  * right, drawn straight onto the canvas from the player's aircraft.
  */
 /** The cockpit's screens, drawn into textures by AFlightSimHUD::DrawDisplay. */
-enum class ECockpitDisplay : uint8 { Pfd, Nd, Eicas, Lower, Mcp, Standby, Count };
+// NdR is the first officer's inboard screen on the 777, with its own EFIS panel; elsewhere both NDs show Nd.
+enum class ECockpitDisplay : uint8 { Pfd, Nd, Eicas, Lower, Mcp, Standby, NdR, Count };
 
 UCLASS()
 class FLIGHTSIM_API AFlightSimHUD : public AHUD
@@ -48,7 +49,34 @@ private:
 	 * buildings and stands from OpenStreetMap, and the route. It shows 1 km around the aircraft on
 	 * the ground and 15 nm in the air.
 	 */
-	void DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed = nullptr);
+	void DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed = nullptr, int32 Side = -1);
+	/** A navigation display's EFIS settings for a side (0 captain, 1 first officer); -1 or no EFIS panel gives the flat map's. */
+	struct FNdOptions
+	{
+		FString Mode = TEXT("MAP");
+		bool bCtr = false, bWxr = false, bSta = true, bWpt = false, bArpt = true, bData = false, bPos = false, bTerr = false;
+		bool bTcas = true, bTrue = false;
+		FString Pointer[2] = { TEXT("OFF"), TEXT("OFF") };
+	};
+	FNdOptions NdOptions(const AAircraftPawn* Plane, int32 Side) const;
+	static TArray<const struct FNavaid*> NearestNavaids(double Lat, double Lon, bool bVor, int32 Count);
+	/** TERR: the ground within 2,000 ft below the aircraft green, near its height amber, above it red. */
+	void DrawNdTerrain(const AAircraftPawn* Plane, int32 Side, const FBox2D& Box, double RangeM, TFunctionRef<FVector2D(double, double)> ToScreen, double PxPerM);
+	/** WXR: the radar's returns ahead, from the weather's precipitation, with its tilt, gain, mode and test. */
+	void DrawWeatherRadar(const AAircraftPawn* Plane, int32 Side, const FBox2D& Box, const FVector2D& At, double PxPerM, double RangeM, double HdgDeg);
+	/** The ND's compass (and the APP and VOR modes' course and deviation), bearing pointers and status words. */
+	void DrawNdOverlay(const AAircraftPawn* Plane, const FNdOptions& O, int32 Side, const FBox2D& Box, const FVector2D& At, double TopPx, double HdgDeg);
+	/** The PFD's magenta flight director bars with F/D on, from the autopilot's modes and targets. */
+	void DrawFlightDirector(const AAircraftPawn* Plane, const FBox2D& Att);
+	/** The engine display's body: the engines, the fuel and the alert list. */
+	void DrawEicasBody(const AAircraftPawn* Plane);
+	/** The lower display (or an inboard one on MFD): the page the display select panel picked. */
+	void DrawLowerPage(const AAircraftPawn* Plane, const FVector2D& Size);
+	/** The cabin's spoken lines and the printer's printouts the flight deck asked for. */
+	void ServeCabinAndPrinter(AAircraftPawn* Plane);
+	int32 PrintSeen = 0;
+	struct FTerrainCache { double At = -100; double Lat = 0, Lon = 0, RangeM = 0; TArray<FVector> Samples; };
+	FTerrainCache TerrainCache[2];
 	/**
 	 * Cockpit warnings in red at the top (pull up, stall, sink rate, too low gear, overspeed, bank
 	 * angle) and the radio altitude callouts on the way down, spoken with macOS's text to speech

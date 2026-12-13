@@ -188,10 +188,22 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 	const bool bExt = bExtAvailable && (On(ExtPwrPri) || On(ExtPwrSec));
 	const bool bApuGen = bApuRunning && On(ApuGen);
 	const bool bEngGen[2] = { In.bRunning[0] && In.N2[0] > 50.0 && On(GenL) && On(CbGenCtrlL), In.bRunning[1] && In.N2[1] > 50.0 && On(GenR) && On(CbGenCtrlR) };
-	bAc = bDc && (bExt || bApuGen || bEngGen[0] || bEngGen[1]);
+	// Each engine also turns a backup generator, which takes over its side when the main one drops
+	// off (an IDG disconnected or its switch off) and nothing else powers the buses.
+	for (int32 E = 0; E < 2; ++E)
+	{
+		bBackupOn[E] = In.bBackupGen[E] && In.bRunning[E] && In.N2[E] > 50.0 && !bEngGen[E] && !bExt && !bApuGen;
+	}
+	// The P6 panel carries the AC buses' feeders: with its breakers out nothing reaches them.
+	bAc = bDc && In.bP6In && (bExt || bApuGen || bEngGen[0] || bEngGen[1] || bBackupOn[0] || bBackupOn[1]);
 
-	// Bleed air for the starters: the APU's or a running engine's.
-	bDuctPress = (bApuRunning && On(ApuBleed)) || (In.bRunning[0] && On(EngBleedL)) || (In.bRunning[1] && On(EngBleedR));
+	// Bleed air: each engine feeds its own side's duct and the APU the centre, and the isolation
+	// valves join the centre to either side. Each engine's starter and pack take the air in its side's duct.
+	const bool bSrc[3] = { In.bRunning[0] && On(EngBleedL), bApuRunning && On(ApuBleed), In.bRunning[1] && On(EngBleedR) };
+	bDuct[1] = bSrc[1] || (In.bIsln[0] && bSrc[0]) || (In.bIsln[1] && bSrc[2]);
+	bDuct[0] = bSrc[0] || (In.bIsln[0] && bDuct[1]);
+	bDuct[2] = bSrc[2] || (In.bIsln[1] && bDuct[1]);
+	bDuctPress = bDuct[0] || bDuct[1] || bDuct[2];
 
 	// Fuel: an engine has pump pressure from its own side's pumps, the centre pumps, or the other
 	// side's through an open crossfeed. The pumps need AC.
@@ -225,7 +237,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		{
 			Pos[StartSw[E]] = 0;
 		}
-		bStarter[E] = bStarting[E] && bDuctPress && bDc;
+		bStarter[E] = bStarting[E] && bDuct[E == 0 ? 0 : 2] && bDc;
 		// With AUTOSTART on, FUEL CONTROL goes to RUN with the starter and the engine control holds
 		// the fuel back until N2 is high enough to light it.
 		bCutoff[E] = !On(FuelSw[E]) || !bDc || (On(Autostart) && bStarting[E] && !In.bRunning[E] && In.N2[E] < 22.0);
@@ -253,7 +265,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 	const bool bElecC[2] = { Pump(ElecPumpC1, CbElecPumpC1), Pump(ElecPumpC2, CbElecPumpC2) };
 	bFault[ElecPumpC1] = On(ElecPumpC1) && !bElecC[0];
 	bFault[ElecPumpC2] = On(ElecPumpC2) && !bElecC[1];
-	auto AirDem = [&](int32 Sw) { return bDuctPress && (Pos[Sw] == 2 || (Pos[Sw] == 1 && !bElecC[0] && !bElecC[1])); };
+	auto AirDem = [&](int32 Sw) { return bDuct[1] && (Pos[Sw] == 2 || (Pos[Sw] == 1 && !bElecC[0] && !bElecC[1])); };
 	if (In.bAirborne && ((In.IasKts > 120.0 && !In.bRunning[0] && !In.bRunning[1]) || In.bRatSwitch))
 	{
 		bRat = true;   // it stays out until it is stowed on the ground
@@ -281,17 +293,49 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 	for (int32 E = 0; E < 2; ++E)
 	{
 		const int32 Sw = E == 0 ? PackL : PackR;
-		bPack[E] = On(Sw) && On(E == 0 ? CbPackL : CbPackR) && bAc && bDuctPress && !bAnyStarter;
+		bPack[E] = On(Sw) && On(E == 0 ? CbPackL : CbPackR) && bAc && bDuct[E == 0 ? 0 : 2] && !bAnyStarter;
 		bFault[Sw] = On(Sw) && !bPack[E] && bDc && !bAnyStarter;
 	}
 	if (CabinAltFt < -1e8)
 	{
 		CabinAltFt = In.AltitudeFt;
 	}
-	const double Target = In.AltitudeFt <= 6000.0 ? In.AltitudeFt : FMath::Min(8000.0, 6000.0 + (In.AltitudeFt - 6000.0) * 2000.0 / 37000.0);
-	CabinRateFpm = bPack[0] || bPack[1] ? FMath::Clamp((Target - CabinAltFt) * 2.0, -1500.0, 1500.0)
-	                                    : FMath::Clamp((In.AltitudeFt - CabinAltFt) * 0.5, -3000.0, 3000.0);
-	CabinAltFt += CabinRateFpm * Dt / 60.0;
+	double Target = In.AltitudeFt <= 6000.0 ? In.AltitudeFt : FMath::Min(8000.0, 6000.0 + (In.AltitudeFt - 6000.0) * 2000.0 / 37000.0);
+	// Coming down, the cabin heads for the landing altitude (the destination's elevation unless
+	// LANDING ALT is set by hand), so it arrives unpressurized at the field.
+	const double LandAlt = In.LandingAltFt >= 0 ? In.LandingAltFt : In.DestElevationFt;
+	if (In.bAirborne && In.VsFpm < -300.0 && In.AltitudeFt > LandAlt)
+	{
+		Target = FMath::Clamp(Target, LandAlt - 200.0, FMath::Max(LandAlt - 200.0, 8000.0));
+	}
+	const bool bPressAir = bPack[0] || bPack[1];
+	if (In.bOutflowMan)
+	{
+		// By hand: the valves move about 10% a second while OUTFLOW MAN is held open or closed. With
+		// air coming in the cabin climbs as they open and comes down as they shut, round the
+		// opening that would hold it level.
+		Outflow = FMath::Clamp(Outflow + In.OutflowCmd * Dt * 0.1, 0.0, 1.0);
+		CabinRateFpm = bPressAir ? FMath::Clamp((Outflow - 0.3) * 6000.0, -2000.0, 4000.0) : FMath::Clamp((In.AltitudeFt - CabinAltFt) * 0.5, -3000.0, 3000.0);
+		CabinAltFt = FMath::Min(CabinAltFt + CabinRateFpm * Dt / 60.0, FMath::Max(In.AltitudeFt, CabinAltFt));
+	}
+	else
+	{
+		CabinRateFpm = bPressAir ? FMath::Clamp((Target - CabinAltFt) * 2.0, -1500.0, 1500.0)
+		                         : FMath::Clamp((In.AltitudeFt - CabinAltFt) * 0.5, -3000.0, 3000.0);
+		CabinAltFt += CabinRateFpm * Dt / 60.0;
+		Outflow = FMath::Clamp(0.3 + CabinRateFpm / 6000.0, 0.0, 1.0);
+	}
+	// Zone temperatures: with a pack running each zone heads for its knob (trim air mixes in hot air
+	// zone by zone; without it every zone gets the packs' one temperature, the knobs' average, and
+	// more slowly). With no pack they drift towards the outside air.
+	const bool bTrim = In.bTrimAir[0] || In.bTrimAir[1];
+	const double Mean = (In.ZoneSelC[0] + In.ZoneSelC[1]) / 2.0;
+	for (int32 Z = 0; Z < 3; ++Z)
+	{
+		const double Want = bPressAir ? (bTrim || Z == 2 ? In.ZoneSelC[Z] : Mean) : In.OutsideC + 5.0;
+		const double Tau = bPressAir ? (bTrim ? 90.0 : 240.0) : 900.0;
+		ZoneC[Z] += (Want - ZoneC[Z]) * FMath::Min(1.0, Dt / Tau);
+	}
 
 	// The engine display's alert list.
 	const TCHAR* Side[2] = { TEXT("L"), TEXT("R") };
@@ -318,7 +362,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		{
 			Caution(FString::Printf(TEXT("ENG FAIL %s"), Side[E]));
 		}
-		if (On(StartSw[E]) && !bDuctPress)
+		if (On(StartSw[E]) && !bDuct[E == 0 ? 0 : 2])
 		{
 			Caution(FString::Printf(TEXT("ENG %s START: NO BLEED AIR"), Side[E]));
 		}
@@ -367,6 +411,29 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 	if (bRat)
 	{
 		Memo(TEXT("RAM AIR TURBINE"));
+	}
+	for (int32 E = 0; E < 2; ++E)
+	{
+		if (In.bRunning[E] && !In.bBackupGen[E])
+		{
+			Caution(FString::Printf(TEXT("ELEC BACKUP GEN %s"), Side[E]));
+		}
+		if (bBackupOn[E])
+		{
+			Memo(FString::Printf(TEXT("BACKUP GEN %s ON LINE"), Side[E]));
+		}
+		if (!In.bIsln[E])
+		{
+			Memo(FString::Printf(TEXT("BLEED ISLN %s CLOSED"), Side[E]));
+		}
+	}
+	if (!In.bTrimAir[0] && !In.bTrimAir[1] && (bPack[0] || bPack[1]))
+	{
+		Caution(TEXT("TRIM AIR"));
+	}
+	if (In.bOutflowMan && CabinAltFt > 8500.0)
+	{
+		Caution(TEXT("CABIN ALT AUTO"));
 	}
 	if (On(Apu) && ApuN > 0 && !bApuRunning)
 	{

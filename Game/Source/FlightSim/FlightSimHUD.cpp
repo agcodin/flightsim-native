@@ -30,6 +30,10 @@ void AFlightSimHUD::DrawHUD()
 {
 	Super::DrawHUD();
 	const AAircraftPawn* Plane = Cast<AAircraftPawn>(GetOwningPawn());
+	if (AAircraftPawn* Crew = Cast<AAircraftPawn>(GetOwningPawn()); Crew && Crew->FDM)
+	{
+		ServeCabinAndPrinter(Crew);   // with or without the HUD drawn
+	}
 	// -NoHud: nothing drawn, for screenshots of the world.
 	static const bool bNoHud = FParse::Param(FCommandLine::Get(), TEXT("NoHud"));
 	if (!Canvas || !Plane || !Plane->FDM || bNoHud)
@@ -251,6 +255,10 @@ void AFlightSimHUD::DrawPfd(const AAircraftPawn* Plane, const FBox2D& Att)
 		FBox2D(FVector2D(Att.Min.X, Att.Max.Y + 42 * S), FVector2D(Att.Max.X, Att.Max.Y + 88 * S)));
 	DrawIls(Plane, Att);
 	DrawAutopilot(Plane, Att);
+	if (bDrawingDisplay)
+	{
+		DrawFlightDirector(Plane, Att);
+	}
 }
 
 void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FVector2D& Size)
@@ -311,11 +319,33 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 		break;
 	}
 	case ECockpitDisplay::Nd:
+	case ECockpitDisplay::NdR:
 	{
 		if (!bWide)
 		{
-			const FBox2D Whole(FVector2D(0, 0), Size);
-			DrawMap(Plane, &Whole);
+			// The INBOARD DSPL knob beside each pilot's screens: the ND, the PFD (NAV), the lower
+			// display's page (MFD) or the engine display.
+			const int32 Side = Which == ECockpitDisplay::NdR ? 1 : 0;
+			const FString Inboard = Plane->GetCockpitPositionNameOn(Side ? TEXT("FIRST OFFICER PANEL") : TEXT("CAPTAIN PANEL"), TEXT("INBOARD DSPL"));
+			if (Inboard == TEXT("MFD"))
+			{
+				DrawLowerPage(Plane, Size);
+			}
+			else if (Inboard == TEXT("EICAS"))
+			{
+				DrawEicasBody(Plane);
+			}
+			else if (Inboard == TEXT("NAV"))
+			{
+				const TGuardValue<double> PfdScale(S, Size.Y / 560.0);
+				const double Dx = (Size.X - Size.Y) / 2;
+				DrawPfd(Plane, FBox2D(FVector2D(107 * S + Dx, 118 * S), FVector2D(447 * S + Dx, 418 * S)));
+			}
+			else
+			{
+				const FBox2D Whole(FVector2D(0, 0), Size);
+				DrawMap(Plane, &Whole, Side);
+			}
 			break;
 		}
 		const double Strip = Size.X * 0.2;
@@ -359,57 +389,11 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 		break;
 	}
 	case ECockpitDisplay::Eicas:
-	{
-		DrawEnginePanel(Plane, FVector2D(150, 40) * S);
-		DrawFuelBlock(Plane, FVector2D(462, 200) * S, 128 * S);
-		// The warning or caution of the moment, as the engine display's alert list, then the
-		// systems' cautions (amber) and memos (white).
-		double Ay = 410 * S;
-		if (!LastWarning.IsEmpty())
-		{
-			Text(LastWarning, FLinearColor(1.0f, 0.25f, 0.2f), 300 * S, Ay, Medium, true);
-			Ay += 24 * S;
-		}
-		if (const FAircraftSystems* Sys = Plane->GetSystems())
-		{
-			for (const TPair<FString, bool>& M : Sys->Messages)
-			{
-				if (M.Value && Plane->AreCautionsCancelled())
-				{
-					continue;
-				}
-				Text(M.Key, M.Value ? Amber : White, 300 * S, Ay, Small, true);
-				Ay += 20 * S;
-			}
-		}
+		DrawEicasBody(Plane);
 		break;
-	}
 	case ECockpitDisplay::Lower:
-	{
-		// The route, as the flight management page, and the radio, as the datalink page.
-		double Y = 30 * S;
-		Text(TEXT("ROUTE"), Amber, 30 * S, Y, Small);
-		Y += 26 * S;
-		const TArray<FWaypoint>& Wps = Plane->GetRoute();
-		for (int32 K = FMath::Max(0, Plane->GetActiveWaypoint()); K < Wps.Num() && Y < 300 * S; ++K)
-		{
-			Text(Wps[K].Name, K == Plane->GetActiveWaypoint() ? Magenta : White, 40 * S, Y, Small);
-			Y += 22 * S;
-		}
-		if (Wps.IsEmpty())
-		{
-			Text(TEXT("NO ROUTE"), White, 40 * S, Y, Small);
-		}
-		Y = 320 * S;
-		Text(TEXT("RADIO"), Amber, 30 * S, Y, Small);
-		Y += 26 * S;
-		for (const FString& Line : GetRadioLog(10))
-		{
-			Text(Line.Left(52), FLinearColor(0.75f, 0.9f, 1.0f), 30 * S, Y, Small);
-			Y += 22 * S;
-		}
+		DrawLowerPage(Plane, Size);
 		break;
-	}
 	case ECockpitDisplay::Standby:
 	{
 		// The standby display: attitude in the middle, speed and altitude down the sides, 600 units square.
@@ -786,6 +770,12 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		TakeoffClearance();
 	}
 
+	if (Plane->GetRadioCalls() != RadioSeen && !Plane->CanTransmitVhfL())
+	{
+		// No audio panel transmitting on VHF L: the call goes nowhere.
+		RadioSeen = Plane->GetRadioCalls();
+		AtcMessages.Add_GetRef({ TEXT("AUDIO"), TEXT("Not transmitting: select MIC VHF L on an audio control panel."), FString(), Now, true }).SpokenAt = Now;
+	}
 	if (Plane->GetRadioCalls() != RadioSeen)
 	{
 		RadioSeen = Plane->GetRadioCalls();
@@ -1066,8 +1056,9 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	// One transmission at a time: the next message waits until the last one has been spoken, and
 	// shows when it starts. The last three show for 25 s each, newest at the bottom.
 	bool bTalking = SpeechProc.IsValid() && FPlatformProcess::IsProcRunning(SpeechProc);
-	const float Volume = Plane->GetVolume();
-	GSpeechVolume = Volume;
+	// The radio is heard at the audio panels' VHF L volume; the callouts and warnings at the slider's.
+	const float Volume = Plane->GetVolume() * Plane->GetRadioVolume();
+	GSpeechVolume = Plane->GetVolume();
 	if (bTalking && (Volume <= 0.01f || bAtcMuted))
 	{
 		FPlatformProcess::TerminateProc(SpeechProc, true);   // the slider at zero cuts the radio at once
@@ -1312,9 +1303,12 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	LastWarning = Warning;
 }
 
-void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
+void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int32 Side)
 {
 	const FAircraftState& St = Plane->FDM->AircraftState;
+	// The EFIS panel's settings on the cockpit's NDs; the flat screen's map keeps the defaults.
+	const FNdOptions O = NdOptions(Plane, Side);
+	const bool bPlan = O.Mode == TEXT("PLN"), bRose = O.Mode == TEXT("APP") || O.Mode == TEXT("VOR");
 	// The range from the aircraft to the top edge: automatic, or picked with O. Airport detail
 	// (aprons, buildings, stands, taxiway names) only shows at the short ranges.
 	static const double Ranges[] = { 0.0, 1000.0, 3000.0, 15.0 * 1852.0, 40.0 * 1852.0 };
@@ -1331,12 +1325,17 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 	Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.82f));
 	// The map's thousand-odd lines go to the canvas as one batch (see ClippedLine).
 	bBatchLines = true;
-	// The aircraft sits a quarter of the way up, so most of the map is ahead of it.
-	const FVector2D Me = bBig ? Box.GetCenter() : FVector2D(Box.GetCenter().X, Box.Max.Y - Size * 0.25);
+	// The aircraft sits a quarter of the way up, so most of the map is ahead of it. CTR, PLN and the
+	// big map put the middle of the picture at the centre. PLN is north up round the active waypoint
+	// (or the aircraft without a route); the others are heading up round the aircraft.
+	const FVector2D Me = bBig || O.bCtr || bPlan ? Box.GetCenter() : FVector2D(Box.GetCenter().X, Box.Max.Y - Size * 0.25);
 	const double PxPerM = (Me.Y - Box.Min.Y) / RangeM;
-	const double Lat0 = St.Latitude, Lon0 = St.Longitude;
+	const bool bPlanWp = bPlan && Plane->GetRoute().IsValidIndex(Plane->GetActiveWaypoint());
+	const double Lat0 = bPlanWp ? Plane->GetRoute()[Plane->GetActiveWaypoint()].Lat : St.Latitude;
+	const double Lon0 = bPlanWp ? Plane->GetRoute()[Plane->GetActiveWaypoint()].Lon : St.Longitude;
 	const double CosLat = FMath::Cos(FMath::DegreesToRadians(Lat0));
-	const double Hdg = FMath::DegreesToRadians(St.LocalEulerAngles.Yaw);
+	const double HdgDeg = bPlan ? 0.0 : St.LocalEulerAngles.Yaw;
+	const double Hdg = FMath::DegreesToRadians(HdgDeg);
 	const double Ch = FMath::Cos(Hdg), Sh = FMath::Sin(Hdg);
 	auto ToScreen = [&](double Lat, double Lon)
 	{
@@ -1348,9 +1347,30 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 	UFont* Small = GEngine->GetSmallFont();
 	UFont* Tiny = GEngine->GetTinyFont();
 	const FLinearColor Taxi(0.85f, 0.72f, 0.2f), Area(0.35f, 0.38f, 0.42f), Bldg(0.3f, 0.4f, 0.65f), Rwy(0.85f, 0.85f, 0.88f);
+	const FVector2D AcAt = ToScreen(St.Latitude, St.Longitude);
 
-	for (const FAirport* A : FAirportDatabase::Get().Near(Lat0, Lon0, RangeM * 1.6 + 5000.0))
+	// Terrain or the weather radar's returns, under everything else.
+	if (O.bTerr && !bGround)
 	{
+		DrawNdTerrain(Plane, Side, Box, RangeM, ToScreen, PxPerM);
+	}
+	else if (O.bWxr && !bPlan)
+	{
+		DrawWeatherRadar(Plane, Side, Box, AcAt, PxPerM, RangeM, HdgDeg);
+	}
+
+	// APP and VOR are compass roses: the airports, navaids and route stay off them.
+	TArray<FAirport*> Airports;
+	if (!bRose)
+	{
+		Airports = FAirportDatabase::Get().Near(Lat0, Lon0, RangeM * 1.6 + 5000.0);
+	}
+	for (const FAirport* A : Airports)
+	{
+		if (!bGround && !O.bArpt)
+		{
+			break;   // ARPT off: no airports in the air
+		}
 		// Pavement only at the ground ranges: in the air, like a real ND, airports show as their
 		// runways and names. (Every taxiway within 25 nm of SFO is thousands of sub-pixel lines a
 		// frame, which took the cockpit view down to 7 fps.)
@@ -1387,12 +1407,13 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 			ClippedLine(P0, P1, Box.ExpandBy(-RwyPx / 2), Rwy, float(RwyPx));
 			for (int32 E = 0; E < 2; ++E)
 			{
-				// The runway number just beyond its threshold, outside the pavement.
+				// The runway number just beyond its threshold, outside the pavement. WPT adds the
+				// runway ends' waypoints (RW28R) in the air, the terminal fixes the FMC knows here.
 				const FVector2D At = E == 0 ? P0 : P1, Away = ((E == 0 ? P0 : P1) - (E == 0 ? P1 : P0)).GetSafeNormal();
 				const FVector2D L = At + Away * 12 * S;
-				if (Inside(L))
+				if (Inside(L) && (bGround || O.bWpt))
 				{
-					Text(R.Ends[E].Ident, White, L.X, L.Y - 7 * S, Small, true);
+					Text(bGround ? R.Ends[E].Ident : TEXT("RW") + R.Ends[E].Ident, bGround ? White : FLinearColor(0.3f, 0.85f, 1.0f), L.X, L.Y - 7 * S, bGround ? Small : Tiny, true);
 				}
 			}
 		}
@@ -1424,17 +1445,17 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 
 	// The taxi route in green, with where it leads along the bottom.
 	const TArray<FVector2D>& TaxiPath = Plane->GetTaxiPath();
-	for (int32 K = 1; bGround && K < TaxiPath.Num(); ++K)
+	for (int32 K = 1; bGround && !bRose && K < TaxiPath.Num(); ++K)
 	{
 		ClippedLine(ToScreen(TaxiPath[K - 1].Y, TaxiPath[K - 1].X), ToScreen(TaxiPath[K].Y, TaxiPath[K].X), Box.ExpandBy(-2 * S), FLinearColor(0.2f, 1.0f, 0.45f), float(FMath::Max(4.0, 6.0 * S)));   // as wide as a taxiway on the cockpit screen too
 	}
-	if (!Plane->GetTaxiText().IsEmpty())
+	if (!Plane->GetTaxiText().IsEmpty() && !bRose)
 	{
 		Text(TEXT("TAXI ") + Plane->GetTaxiText(), FLinearColor(0.2f, 1.0f, 0.45f), Box.GetCenter().X, Box.Max.Y - 20 * S, Small, true);
 	}
 
-	// Navaids at the longer ranges: VORs as hexagons, NDBs as small circles of dots, with their idents.
-	if (!bGround)
+	// Navaids at the longer ranges with STA: VORs as hexagons, NDBs as small circles of dots, with their idents.
+	if (!bGround && !bRose && O.bSta)
 	{
 		const FLinearColor NavCol(0.45f, 0.85f, 0.7f);
 		for (const FNavaid* N : FNavaidDatabase::Get().Near(Lat0, Lon0, RangeM * 1.5))
@@ -1470,10 +1491,10 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 	const TArray<FWaypoint>& Route = Plane->GetRoute();
 	const FAutopilot& AP = Plane->GetAutopilot();
 	// VNAV's top of descent, along the route.
-	if (AP.bVnav && Plane->GetTopOfDescentM() > 0 && Route.IsValidIndex(Plane->GetActiveWaypoint()))
+	if (!bRose && AP.bVnav && Plane->GetTopOfDescentM() > 0 && Route.IsValidIndex(Plane->GetActiveWaypoint()))
 	{
 		double Left = Plane->GetTopOfDescentM();
-		double FromLat = Lat0, FromLon = Lon0, Brg;
+		double FromLat = St.Latitude, FromLon = St.Longitude, Brg;
 		for (int32 K = Plane->GetActiveWaypoint(); K < Route.Num(); ++K)
 		{
 			const double Leg = AAircraftPawn::GreatCircle(FromLat, FromLon, Route[K].Lat, Route[K].Lon, Brg);
@@ -1495,12 +1516,22 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 		}
 	}
 	const FLinearColor RouteCol(1.0f, 0.35f, 1.0f);
-	for (int32 K = 0; K < Route.Num(); ++K)
+	// DATA adds each waypoint's altitude and its time over the waypoint at the present ground speed.
+	double AlongM = 0, PrevLat = St.Latitude, PrevLon = St.Longitude;
+	const FDateTime Utc = FDateTime::UtcNow();
+	for (int32 K = 0; K < Route.Num() && !bRose; ++K)
 	{
 		const FVector2D P = ToScreen(Route[K].Lat, Route[K].Lon);
 		if (K + 1 < Route.Num())
 		{
 			ClippedLine(P, ToScreen(Route[K + 1].Lat, Route[K + 1].Lon), Box, K + 1 == Plane->GetActiveWaypoint() && AP.bLnav ? RouteCol : RouteCol * 0.6f, 2.0f);
+		}
+		if (K >= Plane->GetActiveWaypoint())
+		{
+			double Brg;
+			AlongM += AAircraftPawn::GreatCircle(PrevLat, PrevLon, Route[K].Lat, Route[K].Lon, Brg);
+			PrevLat = Route[K].Lat;
+			PrevLon = Route[K].Lon;
 		}
 		if (Inside(P))
 		{
@@ -1509,11 +1540,39 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 			ClippedLine(P + FVector2D(0, 6) * S, P + FVector2D(-6, 0) * S, Box, RouteCol, 2.0f);
 			ClippedLine(P + FVector2D(-6, 0) * S, P + FVector2D(0, -6) * S, Box, RouteCol, 2.0f);
 			Text(Route[K].Name, RouteCol, P.X + 9 * S, P.Y - 7 * S, Tiny);
+			if (O.bData && K >= Plane->GetActiveWaypoint())
+			{
+				FString Data = Route[K].AltitudeFt > 0 ? FString::Printf(TEXT("%.0f"), Route[K].AltitudeFt) : FString(TEXT("-----"));
+				if (St.GroundSpeedKts > 30.0)
+				{
+					const FDateTime Over = Utc + FTimespan::FromSeconds(AlongM / (St.GroundSpeedKts * 0.514444));
+					Data += FString::Printf(TEXT(" %02d%02dZ"), Over.GetHour(), Over.GetMinute());
+				}
+				Text(Data, White, P.X + 9 * S, P.Y + 4 * S, Tiny);
+			}
 		}
 	}
 
-	// AI traffic: cyan arrows, with the callsign and the height in hundreds of feet when airborne.
-	if (Traffic.IsValid())
+	// POS: the radials from the two nearest VORs to the aircraft, in green.
+	const TArray<const FNavaid*> Vors = NearestNavaids(St.Latitude, St.Longitude, true, 2);
+	if (O.bPos && !bRose)
+	{
+		for (const FNavaid* V : Vors)
+		{
+			double Brg;
+			AAircraftPawn::GreatCircle(V->Lat, V->Lon, St.Latitude, St.Longitude, Brg);
+			ClippedLine(ToScreen(V->Lat, V->Lon), AcAt, Box, FLinearColor(0.2f, 0.95f, 0.35f, 0.7f), 1.0f);
+			const FVector2D L = ToScreen(V->Lat, V->Lon);
+			if (Inside(L))
+			{
+				Text(FString::Printf(TEXT("%s R-%03.0f"), *V->Ident, FMath::Fmod(Brg + 360.0, 360.0)), Green, L.X + 8 * S, L.Y + 10 * S, Tiny);
+			}
+		}
+	}
+
+	// TCAS traffic (with the transponder at TA ONLY or TA/RA): cyan arrows, with the callsign and
+	// the height in hundreds of feet when airborne.
+	if (Traffic.IsValid() && O.bTcas)
 	{
 		const FLinearColor Cyan(0.3f, 0.9f, 1.0f);
 		for (const FTrafficInfo& T : Traffic->GetTraffic())
@@ -1523,7 +1582,7 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 			{
 				continue;
 			}
-			const double A = FMath::DegreesToRadians(T.HeadingDeg - St.LocalEulerAngles.Yaw);
+			const double A = FMath::DegreesToRadians(T.HeadingDeg - HdgDeg);
 			const FVector2D F(FMath::Sin(A), -FMath::Cos(A)), R(-F.Y, F.X);
 			ClippedLine(P + F * 8 * S, P - F * 6 * S + R * 5 * S, Box, Cyan, 2.0f);
 			ClippedLine(P + F * 8 * S, P - F * 6 * S - R * 5 * S, Box, Cyan, 2.0f);
@@ -1531,13 +1590,18 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 			Text(Label, Cyan, P.X + 9 * S, P.Y - 6 * S, Tiny);
 		}
 	}
-	// The aircraft, pointing up.
-	const FLinearColor Me1(1, 1, 1);
-	ClippedLine(Me + FVector2D(0, -12) * S, Me + FVector2D(0, 12) * S, Box, Me1, 2.0f);
-	ClippedLine(Me + FVector2D(-10, 0) * S, Me + FVector2D(10, 0) * S, Box, Me1, 2.0f);
-	ClippedLine(Me + FVector2D(-5, 10) * S, Me + FVector2D(5, 10) * S, Box, Me1, 2.0f);
-	// Heading and range along the top.
-	Text(FString::Printf(TEXT("%03.0f"), FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0)), White, Box.GetCenter().X, Box.Min.Y + 4 * S, Small, true);
+	// The aircraft: pointing up, or along its heading on the north-up plan.
+	{
+		const double A = FMath::DegreesToRadians(St.LocalEulerAngles.Yaw - HdgDeg);
+		const FVector2D F(FMath::Sin(A), -FMath::Cos(A)), R(-F.Y, F.X);
+		const FLinearColor Me1(1, 1, 1);
+		ClippedLine(AcAt + F * 12 * S, AcAt - F * 12 * S, Box, Me1, 2.0f);
+		ClippedLine(AcAt - R * 10 * S, AcAt + R * 10 * S, Box, Me1, 2.0f);
+		ClippedLine(AcAt - F * 10 * S - R * 5 * S, AcAt - F * 10 * S + R * 5 * S, Box, Me1, 2.0f);
+	}
+	// Heading (or N on the plan) and range along the top.
+	const FString HdgText = bPlan ? FString(TEXT("N")) : FString::Printf(TEXT("%03.0f"), FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0));
+	Text(HdgText + (O.bTrue ? TEXT(" TRU") : TEXT("")), White, Box.GetCenter().X, Box.Min.Y + 4 * S, Small, true);
 	Text(FString(RangeNames[RangeIx]) + (Plane->GetMapRange() == 0 ? TEXT(" AUTO") : TEXT("")), FLinearColor(1, 1, 1, 0.7f), Box.Min.X + 8 * S, Box.Min.Y + 4 * S, Tiny);
 	// A range ring at half the distance to the top.
 	const double Ring = (Me.Y - Box.Min.Y) / 2;
@@ -1548,6 +1612,10 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed)
 		{
 			ClippedLine(Me + FVector2D(FMath::Sin(A0), -FMath::Cos(A0)) * Ring, Me + FVector2D(FMath::Sin(A1), -FMath::Cos(A1)) * Ring, Box, FLinearColor(1, 1, 1, 0.3f), 1.0f);
 		}
+	}
+	if (Side >= 0)
+	{
+		DrawNdOverlay(Plane, O, Side, Box, AcAt, Ring * 2.0, HdgDeg);
 	}
 	FlushLines();
 	bBatchLines = false;

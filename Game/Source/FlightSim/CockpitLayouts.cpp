@@ -797,7 +797,7 @@ void Efis777(const FCockpitKit& K, const FFace& G, double U, double W, double H,
 	const FKnob Knobs[] = {
 		{ TEXT("MINS"), TEXT("sets the decision height or altitude; outer ring picks RADIO or BARO, push resets") },
 		{ TEXT("BARO"), TEXT("sets the altimeter setting; outer ring picks IN or HPA, push selects STD") },
-		{ TEXT("MODE"), TEXT("navigation display mode, APP, VOR, MAP or PLN; push for the centred view") },
+		{ TEXT("MODE"), TEXT("navigation display mode, APP, VOR, MAP, PLN, APP CTR, VOR CTR or MAP CTR") },
 		{ TEXT("RANGE"), TEXT("navigation display range, 10 to 640 nm; push for TFC") } };
 	for (int32 I = 0; I < 4; ++I)
 	{
@@ -812,10 +812,10 @@ void Efis777(const FCockpitKit& K, const FFace& G, double U, double W, double H,
 		Front.Block(K.Body, Su - 0.002, 0.0, Su + 0.002, 0.008, 0.012, Knob * 0.6f);
 		K.Label(Front, Su, -0.006, S < 0 ? TEXT("VOR L") : TEXT("VOR R"), 0.0028);
 		K.Control(Panel, S < 0 ? TEXT("VOR/ADF L") : TEXT("VOR/ADF R"), ECockpitControl::Toggle, Front.P(Su, 0.004, 0.01), 0.008,
-			TEXT("shows the VOR or ADF pointer on the navigation display, or turns it off"));
+			TEXT("bearing pointer on the navigation display, VOR, OFF or ADF"));
 	}
 	ButtonGrid(K, Front, Panel, U - W / 2 + 0.006, -H / 2 + 0.017, 7, (W - 0.012) / 7,
-		TEXT("P WXR: weather radar on the ND;P STA: stations;P WPT: waypoints;P ARPT: airports;P DATA: route data;P POS: position data;P TERR: terrain on the ND"));
+		TEXT("P WXR: weather radar on the ND;P STA: VORs and NDBs;P WPT: waypoints off the route;P ARPT: airports;P DATA: the route's altitudes and times;P POS: radials from the nearest VORs;P TERR: terrain on the ND"));
 }
 
 /** A clock: a flat round case with a dark dial and white hour marks. */
@@ -906,7 +906,7 @@ static void AftWall777(const FCockpitKit& K, const FEye& E, double X, double Flo
 	const FFace DoorFace = FFace::Axes(E(Xf + 0.017, C, Floor + 1.3), Right, Up, E(0, C, 0));
 	K.Label(DoorFace, 0, 0.34, TEXT("FLIGHT DECK DOOR"), 0.014);
 	K.Control(TEXT("AFT BULKHEAD"), TEXT("FLIGHT DECK DOOR"), ECockpitControl::Button, E(Xf + 0.03, C, Floor + 1.2), 0.12,
-		TEXT("the reinforced door; the green light shows it locked, the panel on the aisle stand lets the crew in"));
+		TEXT("the reinforced door (the green light shows it locked and the panel on the aisle stand lets the crew in), LOCKED, AUTO or UNLOCKED"));
 	// The first observer's seat, folded up against the wall right of the door: back cushion,
 	// headrest, the folded pan and the shoulder harness.
 	const double Os = 0.72;
@@ -994,7 +994,7 @@ void BuildB777Deck(const FCockpitKit& K)
 	const double Case = 0.203, Pic = 0.17;
 	struct FDu { double U; ECockpitDisplay Which; };
 	const FDu Dus[] = { { -0.585, ECockpitDisplay::Pfd }, { -0.355, ECockpitDisplay::Nd }, { 0, ECockpitDisplay::Eicas },
-		{ 0.355, ECockpitDisplay::Nd }, { 0.585, ECockpitDisplay::Pfd } };
+		{ 0.355, ECockpitDisplay::NdR }, { 0.585, ECockpitDisplay::Pfd } };
 	for (const FDu& D : Dus)
 	{
 		// Each display sits in a raised tan frame, a little deeper at the bottom.
@@ -1026,7 +1026,7 @@ void BuildB777Deck(const FCockpitKit& K)
 	// First-officer-side centre column: ground proximity buttons, the gear lever and the autobrake.
 	{
 		ButtonGrid(K, Face, TEXT("GND PROX"), 0.123, 0.098, 3, 0.037,
-			TEXT("P FLAP OVRD: silences the too low flaps alert;P GEAR OVRD: silences the too low gear alert;P TERR OVRD: turns off the look-ahead terrain alerts;P ALTN GEAR: lowers the gear by the alternate system;P HDG REF: heading reference NORM or TRUE;P G/S INHB: silences the below glideslope alert"));
+			TEXT("P FLAP OVRD: silences the too low flaps alert;P GEAR OVRD: silences the too low gear alert;P TERR OVRD: turns off the look-ahead terrain alerts;P ALTN GEAR: lowers the gear by the alternate system;P HDG REF: heading reference, NORM or TRUE;P G/S INHB: silences the below glideslope alert"));
 	}
 	const double GearU = 0.20, GearV = -0.02;
 	Face.Rect(K.Body, GearU - 0.012, GearV - 0.06, GearU + 0.012, GearV + 0.06, 0.001, Bezel);
@@ -1301,10 +1301,10 @@ void BuildB777Deck(const FCockpitKit& K)
 					 "P APU GEN: APU generator;P GEN CTRL L: left engine generator;P GEN CTRL R: right engine generator;P EXT PWR SEC: connects secondary ground power|"
 					 "P BACKUP GEN L: left backup generator;G DRIVE DISC L: disconnects the left generator drive;G DRIVE DISC R: disconnects the right generator drive;P BACKUP GEN R: right backup generator") },
 			{ 1, 0.0, 1.0, C1, Cr, TEXT("AIR CONDITIONING   PRESSURIZATION"),
-				TEXT("K TEMP FLT DECK: flight deck temperature;K TEMP CABIN: cabin temperature;K TEMP CARGO: aft cargo temperature|"
+				TEXT("K TEMP FLT DECK: flight deck temperature in degrees C, 18, 20, AUTO, 24, 26 or 28;K TEMP CABIN: cabin temperature in degrees C, 18, 20, AUTO, 24, 26 or 28;K TEMP CARGO: aft cargo temperature in degrees C, 7, 12, AUTO, 22 or 27|"
 					 "P PACK L: left air conditioning pack;P TRIM AIR L: left trim air;P TRIM AIR R: right trim air;P PACK R: right air conditioning pack|"
 					 "P RECIRC UPPER: upper recirculation fans;P RECIRC LOWER: lower recirculation fans;P OUTFLOW FWD: forward outflow valve, AUTO or MAN;P OUTFLOW AFT: aft outflow valve, AUTO or MAN|"
-					 "K OUTFLOW MAN: drives the outflow valves open or closed in manual;K LANDING ALT: sets the landing altitude by hand, push for AUTO;D LDG ALT: shows the selected landing altitude") },
+					 "K OUTFLOW MAN: drives the outflow valves while an OUTFLOW switch is at MAN, CLOSE, HOLD or OPEN;K LANDING ALT: the landing altitude the cabin is brought down to, AUTO, 0, 1000, 2000, 3000, 4000, 5000, 6000 or 8000;D LDG ALT: shows the selected landing altitude") },
 		};
 		const FVector Eye = E(0, 0, 0);
 		// P11, the overhead circuit breaker panel, aft of the system panels over the pilots' heads:
@@ -1419,7 +1419,7 @@ void BuildB777Deck(const FCockpitKit& K)
 		const double L = 0.32;
 		const TCHAR* Rtp = TEXT("D FREQ: active and standby frequencies|P VHF L: tunes the left VHF;P VHF C: tunes the centre VHF;P VHF R: tunes the right VHF;P HF: tunes the HF radio|K TUNE: sets the standby frequency;P TRANSFER: swaps active and standby");
 		const TCHAR* Acp = TEXT("P MIC VHF L: transmits on the left VHF;P MIC VHF C: transmits on the centre VHF;P MIC VHF R: transmits on the right VHF;P MIC INT: transmits on the interphone|"
-			"K VOL VHF L: receive volume, left VHF;K VOL VHF C: receive volume, centre VHF;K VOL VHF R: receive volume, right VHF;K VOL INT: interphone volume|P PA: cabin address;P CAB: calls the cabin crew");
+			"K VOL VHF L: left VHF receive volume, OFF, LOW, MED, HIGH or MAX;K VOL VHF C: centre VHF receive volume, OFF, LOW, MED, HIGH or MAX;K VOL VHF R: right VHF receive volume, OFF, LOW, MED, HIGH or MAX;K VOL INT: interphone volume, OFF, LOW, MED, HIGH or MAX|P PA: cabin address;P CAB: calls the cabin crew");
 		SubPanel(K, Aft, -0.25, L - 0.15, -0.085, L, TEXT("RADIO TUNING L"), Rtp);
 		SubPanel(K, Aft, -0.08, L - 0.15, 0.08, L, TEXT("ENGINE   APU FIRE"),
 			TEXT("H FIRE L: left engine fire switch, pull to shut off, turn to discharge a bottle;H FIRE APU: APU fire switch, pull to shut off, turn to discharge;H FIRE R: right engine fire switch, pull to shut off, turn to discharge a bottle|"
@@ -1430,7 +1430,7 @@ void BuildB777Deck(const FCockpitKit& K)
 		K.Control(TEXT("AFT AISLE STAND"), TEXT("CDU C"), ECockpitControl::Keyboard, Aft.P(0, L - 0.26, 0.012), CduW / 2, TEXT("centre control display unit, the backup FMC keyboard and datalink"));
 		SubPanel(K, Aft, 0.085, L - 0.36, 0.25, L - 0.16, TEXT("AUDIO CONTROL R"), Acp);
 		SubPanel(K, Aft, -0.25, -L, -0.085, L - 0.37, TEXT("WEATHER RADAR"),
-			TEXT("K WXR TILT: radar antenna tilt;K WXR GAIN: radar gain;K WXR MODE: WX, WX+T or MAP|P WXR TEST: tests the radar;P WXR SYS: picks the left or right radar"));
+			TEXT("K WXR TILT: radar antenna tilt in degrees, DN 15, DN 10, DN 5, DN 2, 0, UP 2, UP 5, UP 10 or UP 15;K WXR GAIN: radar gain, MIN, -2, -1, CAL, +1, +2 or MAX;K WXR MODE: radar mode, WX, WX+T or MAP|P WXR TEST: tests the radar;P WXR SYS: picks the left or right radar, L or R"));
 		SubPanel(K, Aft, -0.08, -L, 0.08, L - 0.37, TEXT("TRANSPONDER   TRIM"),
 			TEXT("D CODE: the squawk code|K XPDR CODE: sets the squawk code;K XPDR MODE: STBY, ALT OFF, XPDR, TA ONLY or TA/RA|T AILERON TRIM: aileron trim, both switches together;K RUDDER TRIM: rudder trim, turn left or right, centre button cancels"));
 		SubPanel(K, Aft, 0.085, -L, 0.25, L - 0.37, TEXT("FLIGHT DECK LIGHTS   PRINTER"),
@@ -1585,7 +1585,7 @@ void BuildB777Deck(const FCockpitKit& K)
 		}
 		K.Label(FFace::Flat(E(0.455, Y + Out * 0.64, -0.4255)), 0, 0, TEXT("OXYGEN"), 0.009);
 		K.Control(S == 0 ? TEXT("CAPTAIN") : TEXT("FIRST OFFICER"), TEXT("OXYGEN MASK"), ECockpitControl::Button, E(0.47, Y + Out * 0.64, -0.43), 0.05,
-			TEXT("squeeze the red levers to pull out the quick-donning mask; TEST/RESET checks the flow"));
+			TEXT("the quick-donning mask (squeeze the red levers to pull it out), STOWED, ON or TEST"));
 		{
 			// The chart holder aft, a rounded bin.
 			const FMatScope M(K.Body, ECockpitMat::Paint);

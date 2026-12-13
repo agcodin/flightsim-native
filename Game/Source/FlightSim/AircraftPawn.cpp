@@ -1023,6 +1023,7 @@ void AAircraftPawn::UpdateSystems(float DeltaSeconds)
 		}
 	}
 	In.bRatSwitch = Cockpit && Cockpit->GetPosition(TEXT("RAM AIR TURBINE")) == 1;
+	FillCockpitSystemsInputs(In);
 	Systems.Tick(DeltaSeconds, In);
 	if (bFlightTest)
 	{
@@ -2255,7 +2256,9 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	const double Speed = FDM->AircraftState.GroundSpeedKts * 0.514444;
 	const double MaxSteerDeg = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(GetType().Wheelbase * 0.08 * 9.81, Speed * Speed)), 7.0, 70.0);
 	// Nosewheel steering runs on the centre system (the tug steers on a push).
-	C.Steer = bSystems && !Systems.bHyd[1] && !bPushback ? 0.0 : Rudder * MaxSteerDeg / 70.0;
+	// The tiller turns the nosewheel its full 70 degrees at any speed; the pedals add their few.
+	const double SteerDeg = FMath::Clamp(TillerDeg + Rudder * MaxSteerDeg, -70.0, 70.0);
+	C.Steer = bSystems && !Systems.bHyd[1] && !bPushback ? 0.0 : SteerDeg / 70.0;
 	// Without the centre system or the flap control breaker the flaps stay where they are, whatever
 	// the lever says.
 	const double FlapCmd = FlapDetentsDeg[FlapDetent] / FlapDetentsDeg.Last();

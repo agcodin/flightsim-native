@@ -67,6 +67,10 @@ struct FCockpitSpec
 	 * set it replaces Windows.
 	 */
 	TFunction<double(const FVector& At)> WindowSdf;
+	/** The captain's windshield wiper (the first officer's is its mirror): its pivot outside the glass,
+	 *  the arm's parked direction along the pane, the pane's outward normal it sweeps about, and its length. */
+	FVector WiperPivot = FVector::ZeroVector, WiperPark = FVector::ZeroVector, WiperAxis = FVector::ZeroVector;
+	double WiperLength = 0;
 
 	static FCockpitSpec B777();
 	/** An airliner's deck from its eye point and fuselage table (x, crown, keel, half width rows). */
@@ -116,6 +120,14 @@ public:
 	int32 GetPosition(const FString& Name) const;
 	FString GetPositionName(const FString& Name) const;
 	void SetPosition(const FString& Name, int32 Pos);
+	/** The same for the control of that name on a panel whose name contains Panel (the EFIS and audio panels come in pairs). */
+	int32 GetPositionOn(const FString& Panel, const FString& Name) const;
+	FString GetPositionNameOn(const FString& Panel, const FString& Name) const;
+	void SetPositionOn(const FString& Panel, const FString& Name, int32 Pos);
+	/** Sets it by position name ("PLN", "ON"); false if there is no such control or position. */
+	bool SetPositionNamedOn(const FString& Panel, const FString& Name, const FString& PosName);
+	/** A screen that some display on this deck shows. */
+	bool ShowsScreen(int32 Which) const { return ScreenUsed.IsValidIndex(Which) && ScreenUsed[Which]; }
 	/** The aircraft's own handler, tried before the generic position: true if it worked the control. */
 	TFunction<bool(const FCockpitControlTag&, int32 Steps)> OnWork;
 	/** The aircraft's word on a control's state for the hover tag ("ON", "240 KT"), empty for none. */
@@ -124,7 +136,7 @@ public:
 	const TArray<FCockpitControlTag>& GetControls() const { return Controls; }
 
 	/** The moving parts. The wheels (or side-stick grips) hang off the yokes (or stick bases). */
-	enum EPart { YokeL, WheelL, YokeR, WheelR, Throttle1, Throttle2, Speedbrake, Flaps, Gear, PedalLL, PedalLR, PedalRL, PedalRR, NumParts };
+	enum EPart { YokeL, WheelL, YokeR, WheelR, Throttle1, Throttle2, Speedbrake, Flaps, Gear, PedalLL, PedalLR, PedalRL, PedalRR, WiperL, WiperR, NumParts };
 
 private:
 	void BuildLights(const FCockpitSpec& Spec);
@@ -177,7 +189,12 @@ private:
 	TArray<FVector> PartPivot;
 	TArray<FCockpitControlTag> Controls;
 	int32 NextScreen = 0;
+	TArray<bool> ScreenUsed;
 	double LastPfdDraw = 0, LastOtherDraw = 0;   // when the PFD, and the screen in turn, were last redrawn
 	bool bSidesticks = false;
 	bool bLight = false;
+	/** The wipers' sweep about each pane's normal (in Unreal's frame), the sign that sweeps the arm
+	 *  up the glass, and where each is in its cycle (0 parked, 0.5 at the far end). */
+	FVector WiperAxisUe[2];
+	double WiperSign[2] = { 1, 1 }, WiperPhase[2] = { 0, 0 }, WiperWait[2] = { 0, 0 };
 };

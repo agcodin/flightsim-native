@@ -16,6 +16,12 @@ sc = bpy.context.scene
 sc.render.engine = 'BLENDER_EEVEE' if 'BLENDER_EEVEE' in [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items] else 'BLENDER_EEVEE_NEXT'
 sc.render.film_transparent = False
 sc.view_settings.view_transform = 'AgX' if 'AgX' in [v.identifier for v in sc.view_settings.bl_rna.properties['view_transform'].enum_items] else 'Filmic'
+sc.view_settings.exposure = -0.8
+try:
+    sc.view_settings.look = 'AgX - Medium High Contrast'
+except TypeError:
+    pass
+sc.eevee.use_shadows = True if hasattr(sc.eevee, 'use_shadows') else None
 
 # Bounds of everything rendered (Blender frame: x forward, y left, z up).
 meshes = [o for o in sc.objects if o.type == 'MESH']

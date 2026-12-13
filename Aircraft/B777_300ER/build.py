@@ -13,6 +13,7 @@ fan and wheels), with the bone head on the hinge and the bone along the hinge ax
 import math, pathlib, sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
 import bpy, bmesh
 import numpy as np
 from mathutils import Vector, Matrix
@@ -316,7 +317,7 @@ def build_wings(K):
             nm = 'SlatIn' if i == 0 else f'Slat{i}'
             a = wing_point(y0, 0.05, 0, side); bb = wing_point(y1, 0.05, 0, side)
             s = K.part(f'{nm}_{sname}', K.bone(f'{nm}_{sname}', 'Root', a, bb - a))
-            wing_panel(s, span_stations(y0, y1), 0.0, lambda y: slat_chord(y) - 0.004, 'BareMetal', n=12)
+            wing_panel(s, span_stations(y0, y1), 0.0, lambda y: slat_chord(y) - 0.004, 'WingPaint', n=12)
         # Trailing edge surfaces, hinged just behind the rear spar.
         for nm, (y0, y1) in SURFACES():
             b = hinge_bone(K, f'{nm}_{sname}', y0, y1, lambda y: rear_spar(y) + 0.01, side)
@@ -383,6 +384,24 @@ def build_wings(K):
 
 
 # ====================================================================== engine
+def fine(profile, n=40):
+    """A revolve profile [(s, r)] resampled smoothly (monotone cubic in s) to about n points, packed
+    towards the ends, so the nacelle's silhouette is a curve rather than a few facets."""
+    ss = [q[0] for q in profile]; rr = [q[1] for q in profile]
+    f = pchip(ss, rr)
+    return [(s_, f(s_)) for s_ in cosine_space(ss[0], ss[-1], n)]
+
+
+def nacelle_outer():
+    """The fan cowl's outer profile [(s from the inlet lip, r)]: lip, fan cowl (widest at x
+    27.5-28), thrust reverser, fan nozzle exit. Shared with the nacelle texture's UV mapping."""
+    hl, mx, rex = P['nac_hl_r'], P['nac_max_r'], P['fan_exit_r']
+    s_fan_exit = P['fan_exit_x'] - P['eng_lip_x']
+    lip = [(0.0, hl), (0.01, hl + 0.045), (0.03, hl + 0.08), (0.07, hl + 0.12), (0.12, hl + 0.15)]
+    body = fine([(0.12, hl + 0.15), (0.45, mx - 0.07), (1.2, mx - 0.01), (2.2, mx), (3.1, mx - 0.06), (4.0, mx - 0.2), (s_fan_exit, rex + 0.03)], 44)
+    return lip + body[1:]
+
+
 def build_engines(K):
     lip = P['eng_lip_x']
     s_fan_exit, s_core, s_plug = P['fan_exit_x'] - lip, P['core_exit_x'] - lip, P['plug_tip_x'] - lip
@@ -397,9 +416,8 @@ def build_engines(K):
         hl, mx = P['nac_hl_r'], P['nac_max_r']
         rfan, rex = P['fan_d'] / 2, P['fan_exit_r']
         # Outer cowl: inlet lip, fan cowl (widest at x 27.5-28), thrust reverser, fan nozzle exit.
-        outer = [(0.0, hl), (0.03, hl + 0.08), (0.12, hl + 0.15), (0.45, mx - 0.07), (1.2, mx - 0.01), (2.2, mx),
-                 (3.1, mx - 0.06), (4.0, mx - 0.2), (s_fan_exit, rex + 0.03)]
-        orings, _ = nac.revolve(o, ax, outer, 'Paint', n=n, ref=(0, 0, 1), mat_fn=lambda i, k: 'BareMetal' if i < 2 else 'EnginePaint')
+        outer = nacelle_outer()
+        orings, _ = nac.revolve(o, ax, outer, 'Nacelle', n=n, ref=(0, 0, 1))
         # Accessory bulge under the fan case: the nacelle is about 4.0 m deep and 3.85 m wide.
         for i, ring in enumerate(orings):
             w = math.sin(math.pi * min(1.0, max(0.0, (outer[i][0] - 0.3) / 4.2)))
@@ -407,7 +425,7 @@ def build_engines(K):
                 d = (P['eng_axis_z'] - v.co.z) / outer[i][1]
                 if d > 0: v.co.z -= 0.1 * w * d ** 3
         # Inlet: lip back in to the fan face.
-        inlet = [(0.0, hl), (0.06, hl - 0.07), (0.25, rfan + 0.04), (P['fan_depth'], rfan + 0.01)]
+        inlet = [(0.0, hl), (0.02, hl - 0.04), (0.06, hl - 0.07)] + fine([(0.06, hl - 0.07), (0.25, rfan + 0.04), (P['fan_depth'], rfan + 0.01)], 16)[1:]
         _, fs = nac.revolve(o, ax, inlet, 'Inlet', n=n, ref=(0, 0, 1))
         for fc in fs: fc.normal_flip()
         # Fan frame: a dark disc just behind the blades (the outlet guide vanes and the frame), so
@@ -420,10 +438,10 @@ def build_engines(K):
         _, fs = nac.revolve(o, ax, duct, 'DarkMetal', n=n, ref=(0, 0, 1))
         for fc in fs: fc.normal_flip()
         # Core cowl out to the core nozzle, the nozzle lip and the exhaust plug.
-        core = [(P['fan_depth'] + 0.35, 0.92), (3.0, 1.2), (s_fan_exit - 0.3, 1.18), (s_fan_exit + 0.4, 1.06), (s_core, P['core_exit_r'] + 0.03)]
+        core = fine([(P['fan_depth'] + 0.35, 0.92), (3.0, 1.2), (s_fan_exit - 0.3, 1.18), (s_fan_exit + 0.4, 1.06), (s_core, P['core_exit_r'] + 0.03)], 24)
         nac.revolve(o, ax, core, 'EnginePaint', n=n, ref=(0, 0, 1))
         nac.revolve(o, ax, [(s_core, P['core_exit_r'] + 0.03), (s_core + 0.04, P['core_exit_r'] - 0.03)], 'DarkMetal', n=n, ref=(0, 0, 1))
-        plug = [(s_core - 0.3, 0.6), (s_core + 0.25, 0.52), (s_plug - 0.4, 0.2), (s_plug, 0.02)]
+        plug = fine([(s_core - 0.3, 0.6), (s_core + 0.25, 0.52), (s_plug - 0.4, 0.2), (s_plug, 0.02)], 16)
         nac.revolve(o, ax, plug, 'Exhaust', n=n, ref=(0, 0, 1))
         # The inlet is scarfed: the bottom lip sits about 0.15 m aft of the top lip.
         for v in nac.bm.verts:
@@ -766,92 +784,49 @@ def build_gear(K):
 
 
 # ====================================================================== textures
-def paint_textures():
-    """Fuselage livery (base colour and an ORM map: occlusion, roughness, metal) painted in the
-    fuselage's UV space: u along the length, v round from the keel."""
-    W, H = 8192, 2048
-    col = np.ones((H, W, 3), np.float32) * np.array([0.93, 0.94, 0.95], np.float32)
-    orm = np.zeros((H, W, 3), np.float32); orm[..., 0] = 1.0; orm[..., 1] = 0.32; orm[..., 2] = 0.0
-    u = (np.arange(W) + 0.5) / W
-    v = (np.arange(H) + 0.5) / H
-    xs = u * L
-    th = (v * 2 - 1) * math.pi        # -pi .. pi, 0 = crown
-    X, TH = np.meshgrid(xs, th)
-    # Heights of each pixel's surface point (z) so features are placed by height, not angle.
-    secs = [section(x) for x in xs]
-    zt = np.array([q[1] for q in secs]); zb = np.array([q[2] for q in secs]); zm = np.array([q[3] for q in secs])
-    hw = np.array([q[0] for q in secs]); ex = np.array([2 / squareness(x) for x in xs])
-    C = np.cos(TH)
-    Z = np.where(C >= 0, zm + (zt - zm) * np.abs(C) ** ex, zm - (zm - zb) * np.abs(C) ** ex)
-    Y = np.sign(np.sin(TH)) * np.abs(np.sin(TH)) ** ex * hw
-    side = np.sign(np.sin(TH))
-    # Belly: light grey below the wing-root line.
-    belly = Z < ZC - 1.55
-    col[belly] = (0.79, 0.80, 0.81)
-    # Generic livery: a deep blue cheatline under the windows and a lighter one above it.
-    blue = (0.06, 0.14, 0.34)
-    cl = (Z > ZC - 0.25) & (Z < ZC + 0.02) & (X > 8.6) & (X < 66)
-    col[cl] = blue
-    cl2 = (Z > ZC + 0.04) & (Z < ZC + 0.11) & (X > 10.0) & (X < 64)
-    col[cl2] = (0.25, 0.48, 0.80)
-    # Cabin windows: rounded rectangles at the window pitch, 0.6 m clear of each door.
-    wz = P['window_z']
-    doors_x = [(x, w) for _, x, w, _ in P['doors']]
-    win = np.zeros((H, W), bool)
-    x = P['window_x'][0]
-    while x < P['window_x'][1]:
-        if not any(abs(x - dx) < dw / 2 + 0.6 for dx, dw in doors_x):
-            dx = (X - x) / (P['window_w'] / 2); dz = (Z - wz) / (P['window_h'] / 2)
-            win |= (np.abs(dx) ** 3 + np.abs(dz) ** 3 < 1)
-        x += P['window_pitch']
-    col[win] = (0.05, 0.06, 0.08); orm[win, 1] = 0.08; orm[win, 2] = 0.6
-    # Doors: outlines and a small window each.
-    def outline(x0, x1, z0, z1, wpx=0.018):
-        inside = (X > x0) & (X < x1) & (Z > z0) & (Z < z1)
-        inner = (X > x0 + wpx) & (X < x1 - wpx) & (Z > z0 + wpx) & (Z < z1 - wpx)
-        return inside & ~inner
-    for _, dx, dw, dh in P['doors']:
-        z0 = P['door_sill']
-        m = outline(dx - dw / 2, dx + dw / 2, z0, z0 + dh)
-        col[m] = col[m] * 0.45
-        dwm = ((X - dx) / 0.11) ** 2 + ((Z - (wz + 0.15)) / 0.16) ** 2 < 1
-        col[dwm] = (0.05, 0.06, 0.08); orm[dwm, 1] = 0.08
-    for _, dx, dw, dh, sill in P['cargo_doors']:
-        m = outline(dx - dw / 2, dx + dw / 2, sill, sill + dh) & (side > 0)
-        col[m] = col[m] * 0.5
-    # Flight-deck windows. The two front panes face forward, so they are drawn as seen from ahead
-    # (y, z): each from a 0.14 m centre post out to an outer edge that leans in towards the top,
-    # sill at z 6.12, top at 6.74. Painted from a side view they came out as thin slanted slivers.
-    # The side windows face sideways and stay in side view (x, z); the first one starts 0.10 m
-    # (measured across, in y) past the front pane's outer edge, which leaves the post between them.
-    def quad(pts):
-        """Pixels inside a convex polygon in (x, z)."""
-        inside = np.ones_like(X, bool)
-        n = len(pts)
-        for i in range(n):
-            (x0, z0), (x1, z1) = pts[i], pts[(i + 1) % n]
-            inside &= ((x1 - x0) * (Z - z0) - (z1 - z0) * (X - x0)) >= 0
-        return inside
-    AY = np.abs(Y)
-    edge = 0.98 - 0.30 * np.clip((Z - 6.12) / 0.62, 0, 1)      # front pane's outer edge, |y|
-    front = (X < 2.3) & (AY > 0.07) & (AY < edge) & (Z > 6.12) & (Z < 6.74 - 0.03 * AY)
-    side1 = quad([(1.0, 6.13), (2.46, 6.15), (2.46, 6.76), (1.0, 6.80)]) & (AY > edge + 0.10)
-    side2 = quad([(2.55, 6.15), (3.05, 6.17), (2.98, 6.66), (2.55, 6.75)])
-    for m in (front, side1, side2):
-        col[m] = (0.04, 0.05, 0.07); orm[m, 1] = 0.05; orm[m, 2] = 0.75
-    # Nose radome a touch greyer.
-    rad = X < 1.6
-    col[rad & ~belly] = col[rad & ~belly] * 0.97
-    # Registration-style tail stripe of the generic livery on the tail cone.
-    def save(arr, name):
-        img = bpy.data.images.new(name, W, H, alpha=False, float_buffer=False)
-        rgba = np.concatenate([np.flipud(arr), np.ones((H, W, 1), np.float32)], axis=2)
-        img.pixels.foreach_set(rgba.ravel())
-        img.filepath_raw = str(OUT / f'{name}.png'); img.file_format = 'PNG'
-        if name.endswith('ORM'): img.colorspace_settings.name = 'Non-Color'
-        img.save()
-        return OUT / f'{name}.png'
-    return save(col, 'T_777_Fuselage_BC'), save(orm, 'T_777_Fuselage_ORM')
+def assign_uvs(K):
+    """Planar UVs and texture materials for the parts that use the painted textures (see skin.py):
+    the wings, slats and trailing edge surfaces by plan view, upper and lower faces apart; the
+    stabiliser by plan view; the fin, rudder and dorsal by side view; and the fairing and doors in
+    the fuselage's own (station, angle round) mapping."""
+    import skin
+    wx0, wx1, wy1 = skin.WING_WIN
+    sx0, sx1, sy1 = skin.STAB_WIN
+    fx0, fx1, fz0, fz1 = skin.FIN_WIN
+    def fus(co):
+        x = min(max(co.x, 0.0), L)
+        w, zt, zb, zm = section(x)
+        h = (zt - zm) if co.z >= zm else (zm - zb)
+        th = math.atan2(co.y / max(w, 1e-3), (co.z - zm) / max(h, 1e-3))
+        return x / L, (th + math.pi) / (2 * math.pi)
+    def project(part, mat_from, fn, mat_to=None, wrap_v=False):
+        if mat_from not in part.slots:
+            return
+        idx = part.slots.index(mat_from)
+        part.bm.normal_update()
+        for f in part.bm.faces:
+            if f.material_index != idx:
+                continue
+            if mat_to:
+                f.material_index = part.slot(mat_to(f.normal) if callable(mat_to) else mat_to)
+            uvs = [list(fn(l.vert.co)) for l in f.loops]
+            if wrap_v and max(q[1] for q in uvs) - min(q[1] for q in uvs) > 0.5:
+                for q in uvs:
+                    if q[1] < 0.5:
+                        q[1] += 1.0
+            for l, q in zip(f.loops, uvs):
+                l[part.uv].uv = q
+    wing_parts = ('Wing_', 'Slat', 'FlapIn_', 'Flaperon_', 'FlapOut_', 'Aileron_', 'Spoiler')
+    for p in K.parts:
+        if p.name.startswith(wing_parts):
+            project(p, 'WingPaint', lambda co: ((co.x - wx0) / (wx1 - wx0), abs(co.y) / wy1),
+                    lambda n: 'WingUpper' if n.z >= 0 else 'WingLower')
+        elif p.name.startswith(('Stab_', 'Elevator_')):
+            project(p, 'WingPaint', lambda co: ((co.x - sx0) / (sx1 - sx0), abs(co.y) / sy1), 'Stab')
+        elif p.name in ('Fin', 'Rudder', 'Dorsal'):
+            project(p, 'TailPaint', lambda co: ((co.x - fx0) / (fx1 - fx0), (co.z - fz0) / (fz1 - fz0)))
+        elif p.name == 'Fairing' or p.name.startswith(('NoseDoor_', 'MainDoor_', 'MainGear_')):
+            project(p, 'Paint', fus, wrap_v=True)
 
 
 # ====================================================================== animation clips
@@ -937,24 +912,25 @@ def build_animations(K):
 
 # ====================================================================== build
 def main():
-    bc, orm = paint_textures()
+    import skin
+    tex = skin.paint_all(globals(), OUT)
     K = kit.Kit('B777_300ER')
-    K.material('Paint', base=(1, 1, 1), rough=0.32, metal=0.0, tex=bc, orm=orm)
-    K.material('WingPaint', base=(0.72, 0.74, 0.77), rough=0.4, metal=0.15)
-    K.material('TailPaint', base=(0.06, 0.14, 0.34), rough=0.3, metal=0.0)
-    K.material('EnginePaint', base=(0.9, 0.91, 0.92), rough=0.3)
-    K.material('BareMetal', base=(0.78, 0.79, 0.81), rough=0.38, metal=0.85)
-    K.material('Inlet', base=(0.7, 0.72, 0.74), rough=0.35, metal=0.6)
-    K.material('DarkMetal', base=(0.12, 0.12, 0.13), rough=0.5, metal=0.6)
-    K.material('Exhaust', base=(0.35, 0.3, 0.27), rough=0.6, metal=0.8)
-    K.material('Spinner', base=(0.1, 0.1, 0.11), rough=0.35, metal=0.3)
-    K.material('FanBlade', base=(0.16, 0.17, 0.19), rough=0.3, metal=0.5)
-    K.material('GearPaint', base=(0.78, 0.8, 0.82), rough=0.45, metal=0.1)
-    K.material('Chrome', base=(0.95, 0.95, 0.96), rough=0.08, metal=1.0)
-    K.material('Tyre', base=(0.03, 0.03, 0.03), rough=0.85)
-    K.material('Hub', base=(0.6, 0.62, 0.64), rough=0.35, metal=0.9)
-    K.material('LensRed', base=(0.75, 0.04, 0.03), rough=0.08, metal=0.0)
-    K.material('LensClear', base=(0.85, 0.88, 0.9), rough=0.05, metal=0.2)
+    for name, maps in tex.items():
+        K.material(name, base=(1, 1, 1), rough=1.0, metal=1.0, tex=maps['BC'], orm=maps['ORM'], normal=maps['N'])
+    K.material('WingPaint', base=(0.42, 0.45, 0.48), rough=0.42, metal=0.05)
+    K.material('EnginePaint', base=(0.82, 0.83, 0.85), rough=0.3)
+    K.material('BareMetal', base=(0.62, 0.63, 0.66), rough=0.3, metal=0.9)
+    K.material('Inlet', base=(0.5, 0.52, 0.55), rough=0.35, metal=0.7)
+    K.material('DarkMetal', base=(0.03, 0.03, 0.035), rough=0.5, metal=0.6)
+    K.material('Exhaust', base=(0.2, 0.17, 0.15), rough=0.55, metal=0.85)
+    K.material('Spinner', base=(0.02, 0.02, 0.022), rough=0.3, metal=0.3)
+    K.material('FanBlade', base=(0.05, 0.055, 0.06), rough=0.28, metal=0.6)
+    K.material('GearPaint', base=(0.6, 0.62, 0.65), rough=0.42, metal=0.1)
+    K.material('Chrome', base=(0.9, 0.9, 0.92), rough=0.06, metal=1.0)
+    K.material('Tyre', base=(0.012, 0.012, 0.012), rough=0.82)
+    K.material('Hub', base=(0.35, 0.36, 0.38), rough=0.32, metal=0.9)
+    K.material('LensRed', base=(0.55, 0.01, 0.01), rough=0.06, metal=0.0)
+    K.material('LensClear', base=(0.7, 0.74, 0.78), rough=0.04, metal=0.2)
     build_fuselage(K)
     build_fairing(K)
     build_wings(K)
@@ -964,6 +940,7 @@ def main():
     build_details(K)
     # Frame (x aft, y right, z up) -> Blender (x forward, y left, z up), origin at the nose tip.
     to_blender = lambda p: Vector((-p.x, -p.y, p.z))
+    assign_uvs(K)
     K.build(to_blender)
     build_animations(K)
     K.export(OUT)

@@ -340,6 +340,27 @@ class Kit:
 
     def export(self, out_dir):
         out_dir = pathlib.Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
+        # The materials for Unreal's importer (Game/Scripts/import_aircraft.py), which builds a
+        # material instance per slot from them: the FBX importer alone brings in only base colour.
+        import json
+        mats = {}
+        for n, kw in self.materials.items():
+            m = {'base': list(kw.get('base', (0.8, 0.8, 0.8))), 'rough': kw.get('rough', 0.5), 'metal': kw.get('metal', 0.0)}
+            for key, tag in (('tex', 'BC'), ('orm', 'ORM'), ('normal', 'N')):
+                if kw.get(key):
+                    m[tag] = pathlib.Path(kw[key]).name
+            if kw.get('emit'):
+                m['emit'] = list(kw['emit'])
+            mats[n] = m
+        (out_dir / 'materials.json').write_text(json.dumps(mats, indent=1))
+        # Flat defaults for the master material's texture slots (white, ORM 1/1/1, a flat normal).
+        for nm, rgb, linear in (('T_Default_White', (1, 1, 1), False), ('T_Default_ORM', (1, 1, 1), True), ('T_Default_N', (0.5, 0.5, 1.0), True)):
+            img = bpy.data.images.new(nm, 4, 4, alpha=False)
+            if linear:
+                img.colorspace_settings.name = 'Non-Color'
+            img.pixels.foreach_set([c for _ in range(16) for c in (*rgb, 1.0)])
+            img.filepath_raw = str(out_dir / f'{nm}.png'); img.file_format = 'PNG'
+            img.save()
         bpy.ops.object.select_all(action='DESELECT')
         self.arm.select_set(True)
         for o in self.objs: o.select_set(True)

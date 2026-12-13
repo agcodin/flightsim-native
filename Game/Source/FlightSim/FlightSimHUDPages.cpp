@@ -249,7 +249,8 @@ void AFlightSimHUD::DrawNdOverlay(const AAircraftPawn* Plane, const FNdOptions& 
 			if (D % 30 == 0)
 			{
 				const FVector2D L = At + U * (TopPx - 26 * S);
-				if (Box.ExpandBy(-10 * S).IsInside(L))
+				// Not straight ahead, where the heading readout sits over the arc.
+				if (Box.ExpandBy(-10 * S).IsInside(L) && U.Y > -0.985)
 				{
 					Text(FString::FromInt(D / 10), White, L.X, L.Y - 8 * S, Small, true);
 				}

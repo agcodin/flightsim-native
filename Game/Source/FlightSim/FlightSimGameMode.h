@@ -112,6 +112,12 @@ private:
 	double DayLastReal = -1, DayLogClock = 0;
 	double SunDayIntensity = -1, CloudSunFactor = 1, CloudEv = 0;
 	double PushedBrightness = -1, PushedExposure = -100;
+	/** How much of the sky the cloud layer leaves clear, for the stars: 1 with no clouds, 0 overcast. */
+	double SkyClear = 1;
+	/** The night sky (M_NightSky on a sphere 1,000 km across round the camera), hidden by day. */
+	UPROPERTY() TObjectPtr<class AStaticMeshActor> NightSky;
+	UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> NightSkyMaterial;
+	void UpdateNightSky(const FVector& Up, double Night);
 public:
 	/** Local solar time (hours) at a longitude, from the game's clock. -1 before the sun is set. */
 	double LocalSolarHours(double Lon) const;

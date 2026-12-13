@@ -143,3 +143,6 @@ if not lib.connect_material_property(zero, '', unreal.MaterialProperty.MP_OPACIT
 lib.recompile_material(mat)
 unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
 unreal.log(f'MATERIAL {PATH}/{NAME} saved')
+
+# /Game/Materials/M_NightSky: see make_nightsky_material.py.
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'make_nightsky_material.py')).read())

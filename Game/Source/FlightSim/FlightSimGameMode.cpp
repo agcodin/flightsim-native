@@ -1,4 +1,6 @@
 #include "FlightSimGameMode.h"
+#include "Engine/StaticMeshActor.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Metar.h"
 
 #include "AircraftPawn.h"
@@ -873,6 +875,48 @@ void AFlightSimGameMode::UpdateDayCycle()
 	}
 }
 
+void AFlightSimGameMode::UpdateNightSky(const FVector& Up, double Night)
+{
+	UWorld* World = GetWorld();
+	if (!NightSky)
+	{
+		UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+		UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_NightSky.M_NightSky"));
+		if (!Sphere || !M)
+		{
+			return;
+		}
+		NightSky = World->SpawnActor<AStaticMeshActor>();
+		NightSky->SetMobility(EComponentMobility::Movable);
+		UStaticMeshComponent* C = NightSky->GetStaticMeshComponent();
+		C->SetStaticMesh(Sphere);
+		NightSkyMaterial = UMaterialInstanceDynamic::Create(M, this);
+		C->SetMaterial(0, NightSkyMaterial);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetCastShadow(false);
+		C->SetTranslucentSortPriority(-1000);   // behind every other see-through thing
+		C->bNeverDistanceCull = true;
+		NightSky->SetActorScale3D(FVector(2.0e6));   // the engine sphere is 1 m across: 1,000 km of radius
+	}
+	// Only once the dusk sky has faded enough for it to show; the stars come out last.
+	const bool bShow = Night > 0.3;
+	NightSky->SetActorHiddenInGame(!bShow);
+	if (!bShow)
+	{
+		return;
+	}
+	const APlayerController* PC = World->GetFirstPlayerController();
+	if (PC && PC->PlayerCameraManager)
+	{
+		NightSky->SetActorLocation(PC->PlayerCameraManager->GetCameraLocation());
+	}
+	const double Dark = FMath::SmoothStep(0.3, 1.0, Night);
+	NightSkyMaterial->SetVectorParameterValue(TEXT("Up"), FLinearColor(Up));
+	NightSkyMaterial->SetVectorParameterValue(TEXT("Zenith"), FLinearColor(0.0011f, 0.0021f, 0.0058f) * float(Dark));
+	NightSkyMaterial->SetVectorParameterValue(TEXT("Glow"), FLinearColor(0.018f, 0.011f, 0.006f) * float(Dark));
+	NightSkyMaterial->SetScalarParameterValue(TEXT("Stars"), float(FMath::Pow(Dark, 3.0) * SkyClear));
+}
+
 void AFlightSimGameMode::ApplySun(bool bPush)
 {
 	UWorld* World = GetWorld();
@@ -918,6 +962,7 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 	LightBrightness = FMath::Lerp(400.0, 2.5, Night);
 	ExposureMin = FMath::Lerp(12.0, -1.0, Night) - CloudEv * (1.0 - Night);
 	ExposureMax = FMath::Lerp(15.0, 1.0, Night);
+	UpdateNightSky(Up, Night);
 	if (!bPush || (FMath::Abs(LightBrightness - PushedBrightness) < 0.01 * FMath::Max(PushedBrightness, 1.0) && FMath::Abs(ExposureMin - PushedExposure) < 0.05))
 	{
 		if (!bPush)
@@ -1004,6 +1049,7 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 		}
 		// Under a thick deck the day is a few stops darker, so let the cameras expose for it.
 		CloudSunFactor = Cover->Sun;
+		SkyClear = FMath::Clamp(0.5 - Cover->Coverage / 0.6, 0.0, 1.0);
 		CloudEv = FMath::Log2(1.0 / FMath::Max(Cover->Sun, 0.25));
 		ApplySun(false);
 		UE_LOG(LogFlightSimWorld, Log, TEXT("Clouds %s: base %.0f m above the runway, coverage %.2f, sun %.0f%%"), *Clouds, BaseM, Cover->Coverage, Cover->Sun * 100.0);

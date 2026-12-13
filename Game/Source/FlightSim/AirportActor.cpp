@@ -2442,6 +2442,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	{
 		BuildingMaterial = UMaterialInstanceDynamic::Create(BuildingMat, this);
 		Buildings->SetMaterial(0, BuildingMaterial);
+		for (const FBridge& Br : JetBridges)
+		{
+			Bridges->SetMaterial(Br.Section, BuildingMaterial);
+		}
 	}
 	if (SignMaterial)
 	{
@@ -2511,7 +2515,7 @@ void AAirportActor::BuildBridgeSection(FBridge& Br)
 	const FVector2D Back = Cab - CabDir * 1.7;
 	const double Len = FVector2D::Distance(Back, Br.Gate);
 	const FVector2D Dir = (Back - Br.Gate).GetSafeNormal();
-	const FLinearColor Steel(0.30f, 0.31f, 0.32f), Tunnel(0.42f, 0.43f, 0.44f), Dark(0.04f, 0.04f, 0.045f), Glass(0.05f, 0.07f, 0.09f);
+	const FLinearColor Steel(0.28f, 0.29f, 0.30f), Tunnel(0.36f, 0.37f, 0.38f), Dark(0.04f, 0.04f, 0.045f), Glass(0.05f, 0.07f, 0.09f);
 	auto FloorAt = [&](double S) { return FMath::Lerp(Floor0, Floor1, FMath::Clamp((S - 2.3) / FMath::Max(Len - 2.3, 1.0), 0.0, 1.0)); };
 	// Rotunda on a column.
 	AddBox(B, Br.Gate, Dir, 1.4, 1.4, -1.0, Floor0, Steel);
@@ -2536,8 +2540,14 @@ void AAirportActor::BuildBridgeSection(FBridge& Br)
 		AddBox(B, LegPos + Across * Side * 1.3, Dir, 1.0, 0.5, -0.1, 0.9, Dark);
 	}
 	AddBox(B, LegPos, Dir, 1.4, 3.4, 0.25, 0.9, Steel * 0.7f);
+	// The steel in M_Building's ribbed cladding (alpha 0.72), as real tunnels are corrugated; the
+	// glass and the dark parts (rubber, wheels) plain.
+	for (FLinearColor& C : Out.C)
+	{
+		C.A = C.R < 0.1f ? 1.0f : 0.72f;
+	}
 	Bridges->CreateMeshSection_LinearColor(Br.Section, Out.V, Out.I, Out.N, {}, Out.C, {}, /*bCreateCollision=*/false);
-	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VertexColor.M_VertexColor")))
+	if (UMaterialInterface* Mat = BuildingMaterial ? BuildingMaterial.Get() : LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Building.M_Building")))
 	{
 		Bridges->SetMaterial(Br.Section, Mat);
 	}

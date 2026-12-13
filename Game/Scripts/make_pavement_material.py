@@ -66,8 +66,8 @@ if (lum > 0.09)
     float slab = N.Hash(floor(g));
     shade *= 0.93 + 0.14 * slab;
     shade *= lerp(1.0, 0.62, joint * sharp);
-    float stain = smoothstep(0.78, 0.92, N.Noise(p / 1.2 + 17.0)) * smoothstep(0.55, 0.8, N.Noise(p / 19.0 + 5.0));
-    shade *= 1.0 - 0.22 * stain;
+    float stain = smoothstep(0.84, 0.95, N.Noise(p / 1.2 + 17.0)) * smoothstep(0.65, 0.85, N.Noise(p / 19.0 + 5.0));
+    shade *= 1.0 - 0.18 * stain;
 }
 else
 {

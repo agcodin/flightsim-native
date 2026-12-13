@@ -42,6 +42,7 @@ namespace
 		FVector Pos;   // tile-local mesh space, centimetres
 		float Size;    // metres
 		bool bConifer;
+		bool bGarden = false;   // a garden tree, not on the map: drawn only within 4 km
 	};
 
 	/** Even-odd test of a point against a closed outline. */
@@ -530,7 +531,7 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 		// placed the same way each time the tile loads.
 		FRandomStream Rand(int32(TileKey ^ (TileKey >> 32)));
 		TArray<FCityTree> Trees;
-		auto Plant = [&](double Lat, double Lon, double Size, bool bConifer)
+		auto Plant = [&](double Lat, double Lon, double Size, bool bConifer, bool bGarden = false)
 		{
 			if (Lat < S || Lat >= N || Lon < W || Lon >= E || Trees.Num() >= 15000)
 			{
@@ -544,7 +545,7 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 			}
 			const double Drop = L.SizeSquared() / (2.0 * Geo::EarthRadiusM);
 			const double Z = T->GroundHeightNow(Lat, Lon) - H0 - Drop;
-			Trees.Add({ FVector(L.X * 100.0, -L.Y * 100.0, Z * 100.0), float(Size), bConifer });
+			Trees.Add({ FVector(L.X * 100.0, -L.Y * 100.0, Z * 100.0), float(Size), bConifer, bGarden });
 		};
 		auto Scatter = [&](const TArray<TArray<FVector2D>>& Areas, double PerTree, double ConiferShare)
 		{
@@ -575,6 +576,60 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 		for (const FVector2D& LL : P->Trees)
 		{
 			Plant(LL.Y, LL.X, Rand.FRandRange(5.0f, 9.0f), Rand.FRand() < 0.1f);
+		}
+		// Garden trees, which the map almost never has: none, one or two beside each house, in
+		// the yard 3 to 8 m out from its walls, never within 2.5 m of another building's bounding
+		// box. Placed from the building's own id, so the same each time and whatever loads first.
+		{
+			constexpr double Cell = 16.0, Clear = 2.5;
+			TMap<FIntPoint, TArray<FBox2D>> Grid;
+			TArray<FBox2D> Boxes;
+			Boxes.Reserve(Buildings.Num());
+			for (const FCityBuilding& B : Buildings)
+			{
+				const FBox2D Box = FBox2D(B.P).ExpandBy(Clear);
+				Boxes.Add(Box);
+				for (int32 Y = FMath::FloorToInt32(Box.Min.Y / Cell); Y <= FMath::FloorToInt32(Box.Max.Y / Cell); ++Y)
+				{
+					for (int32 X = FMath::FloorToInt32(Box.Min.X / Cell); X <= FMath::FloorToInt32(Box.Max.X / Cell); ++X)
+					{
+						Grid.FindOrAdd(FIntPoint(X, Y)).Add(Box);
+					}
+				}
+			}
+			auto IsOpen = [&](const FVector2D& Q)
+			{
+				const TArray<FBox2D>* In = Grid.Find(FIntPoint(FMath::FloorToInt32(Q.X / Cell), FMath::FloorToInt32(Q.Y / Cell)));
+				return !In || !In->ContainsByPredicate([&](const FBox2D& Box) { return Box.IsInside(Q); });
+			};
+			for (int32 I = 0; I < Buildings.Num(); ++I)
+			{
+				const FCityBuilding& B = Buildings[I];
+				const bool bHouse = B.B.bHouse || (Area(B.P) < 350.0 && B.B.HeightM <= 12.0 && B.B.MinHeightM <= 0.5);
+				if (!bHouse)
+				{
+					continue;
+				}
+				FRandomStream R{ int32(GetTypeHash(B.B.OsmId) * 2654435761u) };
+				const float Roll = R.FRand();
+				const int32 Count = Roll < 0.25f ? 0 : Roll < 0.75f ? 1 : 2;
+				const FVector2D C = Boxes[I].GetCenter(), Half = Boxes[I].GetExtent() - FVector2D(Clear, Clear);
+				for (int32 K = 0, Tries = 0; K < Count && Tries < 6; ++Tries)
+				{
+					const double A = R.FRandRange(0.0f, 2.0f * UE_PI);
+					const FVector2D Dir(FMath::Cos(A), FMath::Sin(A));
+					// Out to the box's edge along Dir, then into the yard.
+					const double ToEdge = FMath::Min(Half.X / FMath::Max(FMath::Abs(Dir.X), 1e-3), Half.Y / FMath::Max(FMath::Abs(Dir.Y), 1e-3));
+					const FVector2D Q = C + Dir * (ToEdge + R.FRandRange(3.0f, 8.0f));
+					if (!IsOpen(Q))
+					{
+						continue;
+					}
+					const FVector2D LonLat = Geo::FromLocal(Lat0, Lon0, Q);
+					Plant(LonLat.Y, LonLat.X, R.FRandRange(4.5f, 8.5f), R.FRand() < 0.12f, true);
+					++K;
+				}
+			}
 		}
 		if (KeptOff > 0)
 		{
@@ -632,12 +687,13 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 					Mesh->SetMaterial(0, Self->BuildingMaterial);
 					Keep(Mesh);
 				}
-				for (const bool bConifer : { false, true })
+				for (const int32 Group : { 0, 1, 2, 3 })
 				{
+					const bool bConifer = Group & 1, bGarden = Group >= 2;
 					TArray<FTransform> Xf;
 					for (const FCityTree& Tr : Trees)
 					{
-						if (Tr.bConifer == bConifer)
+						if (Tr.bConifer == bConifer && Tr.bGarden == bGarden)
 						{
 							// The engine's sphere and cone are 1 m across with the pivot in the middle.
 							const FVector Scale = bConifer ? FVector(Tr.Size * 0.55, Tr.Size * 0.55, Tr.Size * 1.4) : FVector(Tr.Size, Tr.Size, Tr.Size * 0.9);
@@ -663,7 +719,7 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 					Ism->SetMaterial(0, bConifer ? Self->NeedleMaterial : Self->LeafMaterial);
 					Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 					Ism->SetCastShadow(false);
-					Ism->SetCullDistances(0, 700000);
+					Ism->SetCullDistances(0, bGarden ? 400000 : 700000);
 					Ism->RegisterComponent();
 					Ism->AddInstances(Xf, false, false);
 					Keep(Ism);

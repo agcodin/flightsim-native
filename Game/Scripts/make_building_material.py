@@ -70,7 +70,7 @@ else if (A < 0.75)
         H = frac(sin(dot(floor(g), float2(12.9898, 78.233))) * 43758.5453);
         float3 alu = float3(0.30, 0.31, 0.32);
         Solid = lerp(alu, Col * 1.6 + 0.04, (1.0 - band) * (1.0 - fade));
-        Density = 0.55;
+        Density = 2.0;   // a terminal's glass glows all over from the hall behind it
     }
     else if (A < 0.68)
     {
@@ -112,8 +112,9 @@ OUTPUTS = {
              'return lerp(0.5, 1.0, Glass);'),
     'Glow': (unreal.CustomMaterialOutputType.CMOT_FLOAT3, """
 if (Night <= 0.001) return float3(0, 0, 0);
-float lit = step(1.0 - 0.55 * Density, H);
+float lit = Density > 1.5 ? 0.55 + 0.25 * H : step(1.0 - 0.55 * Density, H);
 float3 warm = lerp(float3(1.0, 0.68, 0.38), float3(0.8, 0.88, 1.0), step(0.75, frac(H * 7.13)));
+if (Density > 1.5) warm = float3(0.95, 0.74, 0.48) * 0.28;
 float3 sodium = float3(1.0, 0.62, 0.25);
 return (warm * Glass + sodium * Open * 0.5) * lit * Night * (0.25 + 0.35 * frac(H * 3.7));
 """),

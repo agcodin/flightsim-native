@@ -225,9 +225,12 @@ void AAirportActor::SetLightBrightness(double Brightness)
 	LightBrightness = Brightness;
 	// 0 by day, 1 at night, on the scale the game mode uses (400 by day, 2.5 at night).
 	const double Night = FMath::Clamp((400.0 - Brightness) / (400.0 - 2.5), 0.0, 1.0);
-	for (UMaterialInstanceDynamic* Pool : PoolMaterials)
+	// White approach and edge lights throw the most light; the taxiway centreline and edge lights,
+	// small and low, hardly any, or the taxiways turn into rows of green and blue coins.
+	static const float PoolScale[] = { 1.0f, 0.3f, 0.6f, 0.5f, 0.35f };
+	for (int32 K = 0; K < PoolMaterials.Num(); ++K)
 	{
-		Pool->SetScalarParameterValue(TEXT("Brightness"), float(0.18 * Night));
+		PoolMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(0.18 * Night * PoolScale[FMath::Min(K, 4)]));
 	}
 	for (UInstancedStaticMeshComponent* P : Pools)
 	{
@@ -1012,7 +1015,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				});
 				const ELight Colour = bNearRunway && (LeadCount++ % 2) ? Amber : Green;
 				Light(Colour, World(X, 0.0), 0.2);
-				Pool(Colour, World(X, 0.02), Up, 5.0);
+				Pool(Colour, World(X, 0.02), Up, 3.0);
 			}
 			Carry -= Len;
 		}

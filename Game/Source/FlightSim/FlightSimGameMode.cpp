@@ -458,12 +458,11 @@ void AFlightSimGameMode::SetUpWorld()
 			{
 				float Default = 0;
 				Water->GetScalarParameterDefaultValue(Info, Default);
-				const double* F = Factor.Find(Info.Name.ToString());
-				if (F)
+				if (const double* F = Factor.Find(Info.Name.ToString()))
 				{
 					Water->SetScalarParameterValueByInfo(Info, float(Default * *F));
+					UE_LOG(LogFlightSimWorld, Log, TEXT("Water: %s %.4g x %.3g"), *Info.Name.ToString(), Default, *F);
 				}
-				UE_LOG(LogFlightSimWorld, Log, TEXT("Water: %s (layer %d) %.4g%s"), *Info.Name.ToString(), Info.Index, Default, F ? *FString::Printf(TEXT(" x %.3g"), *F) : TEXT(""));
 			}
 			Globe->SetWaterMaterial(Water);
 		}

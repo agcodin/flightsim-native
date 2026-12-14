@@ -1567,8 +1567,10 @@ void FOpenTerrainServer::PrepareBlocking(FAirport& A, double TimeoutS)
 	}
 	TSharedRef<bool> bDone = MakeShared<bool>(false);
 	RequestOsm(A, [bDone] { *bDone = true; });
-	const double End = FPlatformTime::Seconds() + TimeoutS;
-	while (!*bDone && FPlatformTime::Seconds() < End)
+	const double Begin = FPlatformTime::Seconds(), End = Begin + TimeoutS;
+	// Once the vector tiles' stand-in has stands (12 s in without an Overpass answer), a gate start
+	// waits only 30 s in all for the full data rather than the whole timeout.
+	while (!*bDone && FPlatformTime::Seconds() < End && !(A.bVectorPavements && !A.Stands.IsEmpty() && FPlatformTime::Seconds() > Begin + 30.0))
 	{
 		FHttpModule::Get().GetHttpManager().Tick(0.01f);
 		FTSTicker::GetCoreTicker().Tick(0.01f);
@@ -1577,7 +1579,14 @@ void FOpenTerrainServer::PrepareBlocking(FAirport& A, double TimeoutS)
 	}
 	if (!*bDone)
 	{
-		UE_LOG(LogOpenTerrain, Warning, TEXT("%s's taxiways are still loading; they will appear on the next pass"), *A.Icao);
+		if (A.bVectorPavements)
+		{
+			UE_LOG(LogOpenTerrain, Warning, TEXT("%s: starting on the vector tiles' stand-in; OpenStreetMap's data will replace it when Overpass answers"), *A.Icao);
+		}
+		else
+		{
+			UE_LOG(LogOpenTerrain, Warning, TEXT("%s's taxiways are still loading; they will appear on the next pass"), *A.Icao);
+		}
 	}
 }
 

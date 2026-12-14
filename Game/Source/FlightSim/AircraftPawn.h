@@ -5,6 +5,7 @@
 #include "Components/PoseableMeshComponent.h"
 #include "InputActionValue.h"
 #include "AircraftSystems.h"
+#include "GeoData.h"
 #include "AircraftPawn.generated.h"
 
 class UAnimSequence;
@@ -160,6 +161,12 @@ public:
 	/** The VHF L receive volume on the audio panels, 0 to 1 (the ATC radio is VHF L). */
 	float GetRadioVolume() const;
 	/** A VHF radio's active frequency in MHz (0 left, 1 centre, 2 right). The HUD's ATC tunes VHF L and follows what is dialled on it. */
+	/** Magnetic variation where the aircraft is, east positive (refreshed every 2 s). */
+	double GetMagVar() const { return MagVarDeg; }
+	/** A true heading as the magnetic one the displays, the heading select and ATC use. */
+	double ToMag(double TrueDeg) const { return Geo::ToMagnetic(TrueDeg, MagVarDeg); }
+	/** A true heading as the flight deck shows it: magnetic, or true with the HDG REF switch at TRUE. */
+	double ToRef(double TrueDeg) const { return GetCockpitPositionNameOn(TEXT("GND PROX"), TEXT("HDG REF")) == TEXT("TRUE") ? FMath::Fmod(TrueDeg + 720.0, 360.0) : ToMag(TrueDeg); }
 	double GetVhfActive(int32 R) const { return VhfActive[FMath::Clamp(R, 0, 2)]; }
 	void SetVhfActive(int32 R, double Mhz) { VhfActive[FMath::Clamp(R, 0, 2)] = Mhz; }
 	/** The same for the interphone (VOL INT), which carries the cabin crew. */
@@ -483,6 +490,7 @@ private:
 	int32 Printed = 0;
 	bool bBaroStd = false, bJettisoning = false;
 	int32 XpdrCode = 2000, TunedRadio = 0, ChronoState = 0;
+	double MagVarDeg = 0, MagVarClock = -1;
 	double VhfActive[4] = { 118.300, 121.500, 131.550, 8.879 }, VhfStandby[4] = { 121.900, 121.500, 129.350, 5.598 };
 	double ChronoStart = 0, ChronoHeld = 0;
 	double LoadClock = 0, StateClock = 0;

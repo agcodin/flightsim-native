@@ -1932,6 +1932,17 @@ double AAircraftPawn::ReadProperty(const TCHAR* Name)
 void AAircraftPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (FDM && (MagVarClock -= DeltaSeconds) < 0)
+	{
+		MagVarClock = 2.0;
+		const bool bFirst = MagVarDeg == 0;
+		MagVarDeg = Geo::MagneticVariationDeg(FDM->AircraftState.Latitude, FDM->AircraftState.Longitude, FDM->AircraftState.AltitudeASLFt * 0.3048);
+		if (bFirst)
+		{
+			UE_LOG(LogAircraft, Log, TEXT("Magnetic variation %.1f %s at %.4f, %.4f"), FMath::Abs(MagVarDeg), MagVarDeg >= 0 ? TEXT("E") : TEXT("W"),
+				FDM->AircraftState.Latitude, FDM->AircraftState.Longitude);
+		}
+	}
 	// Every 5 s of real time: the frame rate, the slowest frame, and how much game time passed per
 	// real second (below 1 means the world is running slow), for chasing stutter and lag.
 	{

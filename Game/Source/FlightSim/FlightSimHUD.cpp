@@ -99,7 +99,7 @@ void AFlightSimHUD::DrawHUD()
 	if (bFlat && WindKts >= 0.5)
 	{
 		// The wind at the aircraft, below the speed tape: from (degrees true) and knots.
-		Text(FString::Printf(TEXT("WIND %03.0f/%.0f"), FMath::Fmod(WindFrom + 360.0, 360.0), WindKts), White,
+		Text(FString::Printf(TEXT("WIND %03.0f/%.0f"), Plane->ToRef(WindFrom), WindKts), White,
 			Att.Min.X - 100 * S, Att.Max.Y + 50 * S, GEngine->GetSmallFont());
 	}
 	if (Plane->IsMapShown() && (bFlat || Plane->IsBigMap()))
@@ -253,7 +253,7 @@ void AFlightSimHUD::DrawPfd(const AAircraftPawn* Plane, const FBox2D& Att)
 	// JSBSim's altitude is above the WGS84 ellipsoid; the geoid turns it into height above sea level.
 	DrawAltitudeTape(St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.AltitudeRateFtps * 60.0,
 		FBox2D(FVector2D(Att.Max.X + 12 * S, Att.Min.Y), FVector2D(Att.Max.X + 112 * S, Att.Max.Y)));
-	DrawHeadingTape(FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0),
+	DrawHeadingTape(Plane->ToRef(St.LocalEulerAngles.Yaw),
 		FBox2D(FVector2D(Att.Min.X, Att.Max.Y + 42 * S), FVector2D(Att.Max.X, Att.Max.Y + 88 * S)));
 	DrawIls(Plane, Att);
 	DrawAutopilot(Plane, Att);
@@ -404,7 +404,7 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 		DrawAttitude(Plane, Att);
 		DrawSpeedTape(St.CalibratedAirSpeedKts, FBox2D(FVector2D(15, 50) * S, FVector2D(125, 520) * S));
 		DrawAltitudeTape(St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.AltitudeRateFtps * 60.0, FBox2D(FVector2D(475, 50) * S, FVector2D(585, 520) * S));
-		Text(FString::Printf(TEXT("%03.0f"), FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0)), White, 300 * S, 540 * S, Medium, true);
+		Text(FString::Printf(TEXT("%03.0f"), Plane->ToRef(St.LocalEulerAngles.Yaw)), White, 300 * S, 540 * S, Medium, true);
 		break;
 	}
 	case ECockpitDisplay::Mcp:
@@ -455,7 +455,7 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 			Btn(295, TEXT("VNAV"), AP.bOn && AP.bVnav);
 			Btn(350, TEXT("FLCH"), AP.bOn && !AP.bVnav && AP.bAutoThrottle);
 			Btn(410, TEXT("A/P"), AP.bOn);
-			Win(470, TEXT("HDG/TRK"), FString::Printf(TEXT("%03.0f"), FMath::Fmod(AP.HeadingDeg + 360.0, 360.0)));
+			Win(470, TEXT("HDG/TRK"), FString::Printf(TEXT("%03.0f"), Plane->ToRef(AP.HeadingDeg)));
 			Btn(588, TEXT("HOLD"), false);
 			Win(645, TEXT("V/S"), Plane->GetVsSelFpm() != 0.0 ? FString::Printf(TEXT("%+.0f"), Plane->GetVsSelFpm()) : FString());
 			Win(760, TEXT("ALTITUDE"), FString::Printf(TEXT("%.0f"), AP.AltitudeFt));
@@ -467,7 +467,7 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 		Window(90, TEXT("IAS"), FString::Printf(TEXT("%.0f"), AP.SpeedKts));
 		Button(220, TEXT("LNAV"), AP.bOn && AP.bLnav);
 		Button(295, TEXT("VNAV"), AP.bOn && AP.bVnav);
-		Window(375, TEXT("HEADING"), FString::Printf(TEXT("%03.0f"), FMath::Fmod(AP.HeadingDeg + 360.0, 360.0)));
+		Window(375, TEXT("HEADING"), FString::Printf(TEXT("%03.0f"), Plane->ToRef(AP.HeadingDeg)));
 		Window(505, TEXT("ALTITUDE"), FString::Printf(TEXT("%.0f"), AP.AltitudeFt));
 		Button(635, TEXT("APP"), AP.bOn && AP.bApproach);
 		Button(710, TEXT("A/P"), AP.bOn);
@@ -503,7 +503,7 @@ void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
 		AP.bAutoThrottle ? FString::Printf(TEXT("%.0f KT"), AP.SpeedKts) : FString());
 	const bool bLoc = AP.bOn && AP.bApproach;
 	const bool bLnav = AP.bOn && AP.bLnav && !bLoc && Plane->GetRoute().IsValidIndex(Plane->GetActiveWaypoint());
-	FString LateralTarget = AP.bOn && !bLoc ? FString::Printf(TEXT("%03.0f"), AP.HeadingDeg) : FString();
+	FString LateralTarget = AP.bOn && !bLoc ? FString::Printf(TEXT("%03.0f"), Plane->ToRef(AP.HeadingDeg)) : FString();
 	if (bLnav)
 	{
 		// The waypoint LNAV is flying to and how far it is.
@@ -594,7 +594,9 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	const double Radio = St.AltitudeAGLFt - 17.0;
 	double WindFrom, WindKts, GustTo;
 	Plane->GetSurfaceWind(WindFrom, WindKts, GustTo);
-	const FString WindDir = FString::Printf(TEXT("%03.0f"), FMath::Fmod(FMath::RoundToDouble(WindFrom / 10.0) * 10.0 + 360.0, 360.0));
+	// Towers and the ATIS give the wind magnetic, to the nearest ten (north as 360).
+	const double WindMag = FMath::RoundToDouble(Plane->ToMag(WindFrom) / 10.0) * 10.0;
+	const FString WindDir = FString::Printf(TEXT("%03.0f"), WindMag <= 0.0 ? 360.0 : WindMag);
 	const FString WindText = WindKts < 3.0 ? FString(TEXT("wind calm"))
 		: FString::Printf(TEXT("wind %s at %.0f"), *WindDir, WindKts) + (GustTo > 0 ? FString::Printf(TEXT(" gusting %.0f"), GustTo) : FString());
 	const FString WindSpoken = WindKts < 3.0 ? FString(TEXT("wind calm"))
@@ -1728,7 +1730,7 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 		ClippedLine(AcAt - F * 10 * S - R * 5 * S, AcAt - F * 10 * S + R * 5 * S, Box, Me1, 2.0f);
 	}
 	// Heading (or N on the plan) and range along the top.
-	const FString HdgText = bPlan ? FString(TEXT("N")) : FString::Printf(TEXT("%03.0f"), FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0));
+	const FString HdgText = bPlan ? FString(TEXT("N")) : FString::Printf(TEXT("%03.0f"), Plane->ToRef(St.LocalEulerAngles.Yaw));
 	Text(HdgText + (O.bTrue ? TEXT(" TRU") : TEXT("")), White, Box.GetCenter().X, Box.Min.Y + 4 * S, Small, true);
 	Text(FString(RangeNames[RangeIx]) + (Plane->GetMapRange() == 0 ? TEXT(" AUTO") : TEXT("")), FLinearColor(1, 1, 1, 0.7f), Box.Min.X + 8 * S, Box.Min.Y + 4 * S, Tiny);
 	// A range ring at half the distance to the top.

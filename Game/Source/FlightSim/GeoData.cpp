@@ -970,6 +970,108 @@ namespace Geo
 		return FVector2D(Lon0 + M.X / (Mpd * FMath::Cos(FMath::DegreesToRadians(Lat0))), Lat0 + M.Y / Mpd);
 	}
 
+	double MagneticVariationDeg(double Lat, double Lon, double AltM)
+	{
+		constexpr int32 N = 12;
+		struct FWmm { double Epoch = 0; double G[N + 1][N + 1] = {}, H[N + 1][N + 1] = {}, Gd[N + 1][N + 1] = {}, Hd[N + 1][N + 1] = {}; bool bOk = false; };
+		static const FWmm Wmm = []
+		{
+			FWmm W;
+			TArray<FString> Lines;
+			if (!FFileHelper::LoadFileToStringArray(Lines, *(FPaths::ProjectDir() / TEXT("Data/WMM2025.COF"))) || Lines.IsEmpty())
+			{
+				UE_LOG(LogGeoData, Error, TEXT("Could not read Data/WMM2025.COF; magnetic variation is 0"));
+				return W;
+			}
+			TArray<FString> F;
+			Lines[0].ParseIntoArrayWS(F);
+			W.Epoch = F.IsEmpty() ? 2025.0 : FCString::Atod(*F[0]);
+			// Schmidt semi-normalisation folded into the coefficients once.
+			double S[N + 1][N + 1] = {};
+			S[0][0] = 1;
+			for (int32 n = 1; n <= N; ++n)
+			{
+				S[n][0] = S[n - 1][0] * (2 * n - 1) / n;
+				for (int32 m = 1; m <= n; ++m)
+				{
+					S[n][m] = S[n][m - 1] * FMath::Sqrt(double(n - m + 1) * (m == 1 ? 2 : 1) / (n + m));
+				}
+			}
+			for (int32 L = 1; L < Lines.Num(); ++L)
+			{
+				Lines[L].ParseIntoArrayWS(F);
+				if (F.Num() < 6 || F[0].StartsWith(TEXT("9999")))
+				{
+					continue;
+				}
+				const int32 n = FCString::Atoi(*F[0]), m = FCString::Atoi(*F[1]);
+				if (n >= 1 && n <= N && m >= 0 && m <= n)
+				{
+					W.G[n][m] = FCString::Atod(*F[2]) * S[n][m];
+					W.H[n][m] = FCString::Atod(*F[3]) * S[n][m];
+					W.Gd[n][m] = FCString::Atod(*F[4]) * S[n][m];
+					W.Hd[n][m] = FCString::Atod(*F[5]) * S[n][m];
+				}
+			}
+			W.bOk = true;
+			return W;
+		}();
+		if (!Wmm.bOk)
+		{
+			return 0.0;
+		}
+		// Today as a decimal year, held to the model's five years.
+		const FDateTime Now = FDateTime::UtcNow();
+		const double Year = FMath::Clamp(Now.GetYear() + (Now.GetDayOfYear() - 1) / 365.25, Wmm.Epoch, Wmm.Epoch + 5.0), Dt = Year - Wmm.Epoch;
+		// Geodetic (WGS84) to geocentric spherical.
+		const double A = 6378.137, Fl = 1.0 / 298.257223563, E2 = Fl * (2.0 - Fl), Ref = 6371.2, Hkm = AltM / 1000.0;
+		const double Ph = FMath::DegreesToRadians(Lat), Rc = A / FMath::Sqrt(1.0 - E2 * FMath::Square(FMath::Sin(Ph)));
+		const double Px = (Rc + Hkm) * FMath::Cos(Ph), Pz = (Rc * (1.0 - E2) + Hkm) * FMath::Sin(Ph);
+		const double R = FMath::Sqrt(Px * Px + Pz * Pz), Phc = FMath::Asin(Pz / R);
+		const double Ct = FMath::Sin(Phc), St = FMath::Max(FMath::Cos(Phc), 1e-9), Lam = FMath::DegreesToRadians(Lon);
+		double P[N + 1][N + 1] = {}, DP[N + 1][N + 1] = {};
+		P[0][0] = 1;
+		for (int32 n = 1; n <= N; ++n)
+		{
+			for (int32 m = 0; m <= n; ++m)
+			{
+				if (n == m)
+				{
+					P[n][m] = St * P[n - 1][m - 1];
+					DP[n][m] = St * DP[n - 1][m - 1] + Ct * P[n - 1][m - 1];
+				}
+				else if (n == 1 || m == n - 1)
+				{
+					P[n][m] = Ct * P[n - 1][m];
+					DP[n][m] = Ct * DP[n - 1][m] - St * P[n - 1][m];
+				}
+				else
+				{
+					const double K = (double((n - 1) * (n - 1)) - m * m) / ((2.0 * n - 1) * (2.0 * n - 3));
+					P[n][m] = Ct * P[n - 1][m] - K * P[n - 2][m];
+					DP[n][m] = Ct * DP[n - 1][m] - St * P[n - 1][m] - K * DP[n - 2][m];
+				}
+			}
+		}
+		double Br = 0, Bt = 0, Bp = 0;
+		for (int32 n = 1; n <= N; ++n)
+		{
+			const double Ar = FMath::Pow(Ref / R, n + 2);
+			for (int32 m = 0; m <= n; ++m)
+			{
+				const double G = Wmm.G[n][m] + Dt * Wmm.Gd[n][m], H = Wmm.H[n][m] + Dt * Wmm.Hd[n][m];
+				const double Cm = FMath::Cos(m * Lam), Sm = FMath::Sin(m * Lam);
+				Br += (n + 1) * Ar * (G * Cm + H * Sm) * P[n][m];
+				Bt -= Ar * (G * Cm + H * Sm) * DP[n][m];
+				Bp += Ar * m * (G * Sm - H * Cm) * P[n][m] / St;
+			}
+		}
+		// North and east in the geocentric frame, north turned to the geodetic one.
+		const double Psi = Phc - Ph;
+		const double X = -Bt * FMath::Cos(Psi) + Br * FMath::Sin(Psi), Y = Bp;
+		return FMath::RadiansToDegrees(FMath::Atan2(Y, X));
+	}
+
 	void Offset(double Lat, double Lon, double HeadingDeg, double DistM, double& OutLat, double& OutLon)
 	{
 		const double D = DistM / EarthRadiusM, H = FMath::DegreesToRadians(HeadingDeg);

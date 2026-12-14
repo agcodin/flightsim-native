@@ -399,7 +399,9 @@ void AAircraftPawn::FlightVectors()
 	}
 
 	// The calls: a new heading when it changes by 10 degrees or more, as controllers give them.
-	const double Rounded = FMath::RoundToDouble(WantHdg / 10.0) * 10.0;
+	// Given in magnetic tens (north as 360); Rounded is the same heading true, for the autopilot.
+	const double RoundedMag = FMath::RoundToDouble(ToMag(WantHdg) / 10.0) * 10.0;
+	const double Rounded = FMath::Fmod(RoundedMag + MagVarDeg + 360.0, 360.0);
 	const double Now = FMath::Fmod(S.LocalEulerAngles.Yaw + 360.0, 360.0);
 	// A new heading only once the wanted one is 12 degrees off the last, so a heading on the
 	// boundary between two tens isn't called back and forth.
@@ -410,8 +412,8 @@ void AAircraftPawn::FlightVectors()
 		const TCHAR* Turn = FMath::FindDeltaAngleDegrees(Now, Rounded) >= 0 ? TEXT("right") : TEXT("left");
 		const bool bDescend = AP.AltitudeFt > Pattern + 50.0;
 		const FString Alt = bDescend ? FString::Printf(TEXT(", descend and maintain %.0f"), Pattern) : FString();
-		AtcCalls.Add({ Station, FString::Printf(TEXT("{CS}, turn %s heading %s%s."), Turn, *Hdg(Rounded), *Alt),
-			FString::Printf(TEXT("%s heading %s%s, {CS}."), Turn, *Hdg(Rounded), *Alt) });
+		AtcCalls.Add({ Station, FString::Printf(TEXT("{CS}, turn %s heading %s%s."), Turn, *Hdg(RoundedMag <= 0.0 ? 360.0 : RoundedMag), *Alt),
+			FString::Printf(TEXT("%s heading %s%s, {CS}."), Turn, *Hdg(RoundedMag <= 0.0 ? 360.0 : RoundedMag), *Alt) });
 		if (bDescend)
 		{
 			AP.AltitudeFt = Pattern;
@@ -423,8 +425,8 @@ void AAircraftPawn::FlightVectors()
 		LastVectorHdg = Rounded;
 		const double ToGate = FMath::Max(1.0, Out - (bPiston ? 4.0 : 8.0));
 		AtcCalls.Add({ Station, FString::Printf(TEXT("{CS}, %.0f miles from the final fix, turn %s heading %s, maintain %.0f until established, cleared ILS runway %s approach."),
-				ToGate, FMath::FindDeltaAngleDegrees(Now, Rounded) >= 0 ? TEXT("right") : TEXT("left"), *Hdg(Rounded), Pattern, *Plan->ArrIdent),
-			FString::Printf(TEXT("Heading %s, %.0f until established, cleared ILS %s, {CS}."), *Hdg(Rounded), Pattern, *Plan->ArrIdent) });
+				ToGate, FMath::FindDeltaAngleDegrees(Now, Rounded) >= 0 ? TEXT("right") : TEXT("left"), *Hdg(RoundedMag <= 0.0 ? 360.0 : RoundedMag), Pattern, *Plan->ArrIdent),
+			FString::Printf(TEXT("Heading %s, %.0f until established, cleared ILS %s, {CS}."), *Hdg(RoundedMag <= 0.0 ? 360.0 : RoundedMag), Pattern, *Plan->ArrIdent) });
 		AP.AltitudeFt = FMath::Min(AP.AltitudeFt, Pattern);
 	}
 	static double NextVecLog = 0;

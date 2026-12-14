@@ -291,7 +291,7 @@ int32 SWorldMap::OnPaint(const FPaintArgs& Args, const FGeometry& Geometry, cons
 		}
 		const FString Pos = FString::Printf(TEXT("%.2f%s %.2f%s    %.0f ft    %.0f kt ground    heading %03.0f"),
 			FMath::Abs(St.Latitude), St.Latitude < 0 ? TEXT("S") : TEXT("N"), FMath::Abs(St.Longitude), St.Longitude < 0 ? TEXT("W") : TEXT("E"),
-			St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.GroundSpeedKts, FMath::Fmod(St.LocalEulerAngles.Yaw + 360.0, 360.0));
+			St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.GroundSpeedKts, Pl->ToMag(St.LocalEulerAngles.Yaw));
 		FString RouteLine = TEXT("No flight plan: make one in the Flight panel.");
 		if (Route.Num() >= 2)
 		{

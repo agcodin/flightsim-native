@@ -241,9 +241,11 @@ void AFlightSimHUD::DrawNdOverlay(const AAircraftPawn* Plane, const FNdOptions& 
 	// The compass round the aircraft: ticks every 5 degrees, numbers every 30, the selected heading's magenta bug.
 	if (!bPlan)
 	{
+		// The numbers are magnetic (true with HDG REF at TRUE): magnetic D lies along true D + variation.
+		const double Off = FMath::FindDeltaAngleDegrees(Plane->ToRef(St.LocalEulerAngles.Yaw), St.LocalEulerAngles.Yaw);
 		for (int32 D = 0; D < 360; D += 5)
 		{
-			const FVector2D U = Dir(D);
+			const FVector2D U = Dir(D + Off);
 			const double Len = (D % 10 == 0 ? 12.0 : 6.0) * S;
 			ClippedLine(At + U * TopPx, At + U * (TopPx - Len), Box, White, 1.5f);
 			if (D % 30 == 0)
@@ -317,7 +319,7 @@ void AFlightSimHUD::DrawNdOverlay(const AAircraftPawn* Plane, const FNdOptions& 
 			ClippedLine(D + FVector2D(6, 0) * S, D + FVector2D(0, 6) * S, Box, Magenta, 2.0f);
 			ClippedLine(D + FVector2D(0, 6) * S, D + FVector2D(-6, 0) * S, Box, Magenta, 2.0f);
 		}
-		Text(FString::Printf(TEXT("%s  CRS %03.0f"), bApp ? TEXT("ILS") : TEXT("VOR"), FMath::Fmod(Course + 360.0, 360.0)), Green, Box.Max.X - 8 * S, Box.Min.Y + 4 * S, Small, false, true);
+		Text(FString::Printf(TEXT("%s  CRS %03.0f"), bApp ? TEXT("ILS") : TEXT("VOR"), Plane->ToRef(Course)), Green, Box.Max.X - 8 * S, Box.Min.Y + 4 * S, Small, false, true);
 		Text(bValid ? Source : FString(bApp ? TEXT("NO ILS") : TEXT("NO VOR")), bValid ? Green : Amber, Box.Max.X - 8 * S, Box.Min.Y + 22 * S, Small, false, true);
 	}
 	// The VOR/ADF switches' bearing pointers: the left one to the nearest station, the right (a

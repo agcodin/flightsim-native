@@ -211,4 +211,11 @@ namespace Geo
 	FVector2D FromLocal(double Lat0, double Lon0, const FVector2D& Metres);  // returns (lon, lat)
 	/** The point DistM along a true heading, on a sphere (good to centimetres over a few km). */
 	void Offset(double Lat, double Lon, double HeadingDeg, double DistM, double& OutLat, double& OutLon);
+	/**
+	 * Magnetic variation (declination) in degrees, east positive, from NOAA's World Magnetic Model
+	 * 2025 (Game/Data/WMM2025.COF, public domain) for today's date: magnetic = true - variation.
+	 */
+	double MagneticVariationDeg(double Lat, double Lon, double AltM = 0.0);
+	/** A true heading as a magnetic one, 0 to 360. */
+	inline double ToMagnetic(double TrueDeg, double VariationDeg) { return FMath::Fmod(TrueDeg - VariationDeg + 720.0, 360.0); }
 }

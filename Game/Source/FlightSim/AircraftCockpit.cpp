@@ -355,7 +355,7 @@ FString AAircraftPawn::DescribeCockpitControl(const FCockpitControlTag& T) const
 	if (N == TEXT("VNAV")) return OnOff(AP.bVnav);
 	if (N == TEXT("APP") || N == TEXT("LOC")) return OnOff(AP.bApproach);
 	if (N == TEXT("FLCH")) return OnOff(AP.bOn && !AP.bVnav && AP.bAutoThrottle);
-	if (N == TEXT("HDG/TRK") || N == TEXT("HOLD")) return FString::Printf(TEXT("%03.0f%s"), FMath::Fmod(AP.HeadingDeg + 360.0, 360.0), AP.bLnav ? TEXT(" (LNAV)") : TEXT(""));
+	if (N == TEXT("HDG/TRK") || N == TEXT("HOLD")) return FString::Printf(TEXT("%03.0f%s"), ToRef(AP.HeadingDeg), AP.bLnav ? TEXT(" (LNAV)") : TEXT(""));
 	if (N == TEXT("IAS/MACH")) return FString::Printf(TEXT("%.0f KT"), AP.SpeedKts);
 	if (N == TEXT("ALTITUDE")) return FString::Printf(TEXT("%.0f FT"), AP.AltitudeFt);
 	if (N == TEXT("V/S WHEEL")) return FString::Printf(TEXT("%+.0f FPM"), VsSelFpm);

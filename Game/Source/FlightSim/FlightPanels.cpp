@@ -372,7 +372,7 @@ TSharedRef<SWidget> SFlightPanels::MakeAutopilot()
 					return FText::GetEmpty();
 				}
 				const FAutopilot& A = P->GetAutopilot();
-				return Txt(T.Which == 0 ? FString::Printf(TEXT("HDG %03.0f"), A.HeadingDeg) : T.Which == 1 ? FString::Printf(TEXT("ALT %.0f"), A.AltitudeFt)
+				return Txt(T.Which == 0 ? FString::Printf(TEXT("HDG %03.0f"), P->ToMag(A.HeadingDeg)) : T.Which == 1 ? FString::Printf(TEXT("ALT %.0f"), A.AltitudeFt)
 					: FString::Printf(TEXT("SPD %.0f"), A.SpeedKts));
 			}), 13, FLinearColor(1.0f, 0.4f, 1.0f))],
 			Btn(Txt(FString::Printf(TEXT("-%g"), T.Big)), Nudge(-T.Big), 62.0f),
@@ -565,11 +565,11 @@ TSharedRef<SWidget> SFlightPanels::MakeLocation()
 			if (D < Best)
 			{
 				Best = D;
-				Near = FString::Printf(TEXT("%s %s, %.1f NM bearing %03.0f"), *A->Icao, *A->Name, D / 1852.0, FMath::Fmod(Brg + 360.0, 360.0));
+				Near = FString::Printf(TEXT("%s %s, %.1f NM bearing %03.0f"), *A->Icao, *A->Name, D / 1852.0, Plane() ? Plane()->ToMag(Brg) : FMath::Fmod(Brg + 360.0, 360.0));
 			}
 		}
 		return Txt(FString::Printf(TEXT("%.5f, %.5f\nAltitude %.0f ft, %.0f ft above the ground\nHeading %03.0f, ground speed %.0f kt\nNearest airport: %s"),
-			S.Latitude, S.Longitude, AltitudeFt(S), S.AltitudeAGLFt, FMath::Fmod(S.LocalEulerAngles.Yaw + 360.0, 360.0), S.GroundSpeedKts, *Near));
+			S.Latitude, S.Longitude, AltitudeFt(S), S.AltitudeAGLFt, Plane() ? Plane()->ToMag(S.LocalEulerAngles.Yaw) : S.LocalEulerAngles.Yaw, S.GroundSpeedKts, *Near));
 	}), 11), 12);
 	Add(B, Label(LOCTEXT("GoTitle", "Start again somewhere else"), 12, Accent));
 	Add(B, Row({ Field(LOCTEXT("Airport", "Airport"), GoAirport, LOCTEXT("AirportHint", "KSFO"), 80.0f),

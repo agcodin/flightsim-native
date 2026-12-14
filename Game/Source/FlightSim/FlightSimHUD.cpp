@@ -182,7 +182,9 @@ void AFlightSimHUD::DrawHUD()
 		{
 			if (A->bOsmFailed && A->Osm != FAirport::EOsm::Loaded)
 			{
-				Text(FString::Printf(TEXT("The map servers didn't answer for %s, so its taxiways and buildings are missing. Trying again in the background."), *A->Icao),
+				Text(A->bVectorPavements
+					? FString::Printf(TEXT("The map servers didn't answer for %s, so its taxiways, buildings and stands come from simpler map tiles for now. Trying again in the background."), *A->Icao)
+					: FString::Printf(TEXT("The map servers didn't answer for %s, so its taxiways and buildings are missing. Trying again in the background."), *A->Icao),
 					FLinearColor(1.0f, 0.75f, 0.2f), Canvas->ClipX / 2, Canvas->ClipY - 66 * S, GEngine->GetSmallFont(), true);
 				break;
 			}

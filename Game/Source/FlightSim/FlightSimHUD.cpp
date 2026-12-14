@@ -684,6 +684,12 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			return;
 		}
 		AutoTune(Station);
+		// Tuned by hand, a controller is heard only on VHF L's frequency.
+		if (const double Mhz = StationMhz(Station); !bAutoTune && RadioPlane && Mhz > 0 && FMath::Abs(RadioPlane->GetVhfActive(0) - Mhz) > 0.003)
+		{
+			UE_LOG(LogTemp, Log, TEXT("ATC on %.3f, not heard on VHF L %.3f: %s: %s"), Mhz, RadioPlane->GetVhfActive(0), *Station, *Msg);
+			return;
+		}
 		AtcMessages.Add({ Station, Msg, Spoken, Now + Delay });
 		UE_LOG(LogTemp, Log, TEXT("ATC %s: %s"), *Station, *Msg);
 	};
@@ -825,6 +831,30 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		// No audio panel transmitting on VHF L: the call goes nowhere.
 		RadioSeen = Plane->GetRadioCalls();
 		AtcMessages.Add_GetRef({ TEXT("AUDIO"), TEXT("Not transmitting: select MIC VHF L on an audio control panel."), FString(), Now, true }).SpokenAt = Now;
+	}
+	// The station each request goes to. On auto the radio is tuned to it for the call; tuned by
+	// hand, VHF L has to be on its frequency or nobody answers.
+	const FString ReqStation = Req == EReq::Push || Req == EReq::Taxi ? GroundStn
+		: Req == EReq::Departure ? TowerStn
+		: Req == EReq::CheckIn ? Icao + TEXT(" DEPARTURE")
+		: Req == EReq::Approach ? AppIcao + TEXT(" APPROACH")
+		: Req == EReq::Tower ? AppIcao + TEXT(" TOWER")
+		: Req == EReq::Gate ? (AppIcao.IsEmpty() ? Icao : AppIcao) + TEXT(" GROUND") : FString();
+	const double ReqMhz = ReqStation.IsEmpty() ? 0.0 : StationMhz(ReqStation);
+	if (Plane->GetRadioCalls() != RadioSeen && ReqMhz > 0 && RadioPlane)
+	{
+		if (bAutoTune)
+		{
+			ReqStation.Split(TEXT(" "), &TunedIcao, &TunedChannel);
+			PushVhf(RadioPlane);
+		}
+		else if (FMath::Abs(RadioPlane->GetVhfActive(0) - ReqMhz) > 0.003)
+		{
+			RadioSeen = Plane->GetRadioCalls();
+			AtcMessages.Add_GetRef({ TEXT("RADIO"), FString::Printf(TEXT("No answer on %s. %s is on %s."), *FrequencyText(RadioPlane->GetVhfActive(0)),
+				*ReqStation, *FrequencyText(ReqMhz)), FString(), Now, true }).SpokenAt = Now;
+			UE_LOG(LogTemp, Log, TEXT("ATC call on %.3f, not heard by %s (%.3f)"), RadioPlane->GetVhfActive(0), *ReqStation, ReqMhz);
+		}
 	}
 	if (Plane->GetRadioCalls() != RadioSeen)
 	{

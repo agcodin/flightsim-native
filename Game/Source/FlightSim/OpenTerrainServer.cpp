@@ -1391,6 +1391,7 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 			}
 			const FVector2D Gl = Geo::ToLocal(Ap->Lat, Ap->Lon, G.LonLat.Y, G.LonLat.X);
 			double BestD = 50.0;
+			int32 BestI = -1;
 			FVector2D Wall, Away;
 			for (int32 I = Paved; I < P.Num(); ++I)
 			{
@@ -1410,6 +1411,7 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 					if (D < BestD)
 					{
 						BestD = D;
+						BestI = I;
 						Wall = F;
 						// Out of the wall: towards the gate, or away from the building's middle when the gate sits on the wall.
 						FVector2D N(-E.Y, E.X);
@@ -1459,6 +1461,7 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 			S.GateLat = G.LonLat.Y;
 			S.GateLon = G.LonLat.X;
 			St.Add(MoveTemp(S));
+			P[BestI].Use = FPavement::EUse::Terminal;   // a building with gates on it: glass and steel
 		}
 		FAirport::AssignStandCodes(St);
 		if (!P.IsEmpty() && !Ap->bVectorPavements && Ap->Osm != FAirport::EOsm::Loaded)

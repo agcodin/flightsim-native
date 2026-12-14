@@ -102,6 +102,8 @@ public:
 	FString Icao;
 	/** False if OpenStreetMap hadn't answered yet, so the game mode builds it again once it has. */
 	bool bBuiltWithOsm = false;
+	/** The airport's PavementsVersion when it was built. */
+	int32 BuiltPavementsVersion = 0;
 
 private:
 	enum ELight : int32 { White, Green, Red, Amber, Blue, NumColours };

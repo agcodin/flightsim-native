@@ -13,6 +13,10 @@ struct FVectorCity
 {
 	TArray<FPavement> Buildings;
 	TArray<TArray<FVector2D>> Woods, Parks;
+	/** Taxiway centrelines (no width yet) and aprons, cut to their tiles: an airport's stand-in when Overpass fails. */
+	TArray<FPavement> Aeroways;
+	/** Aerodrome outlines (not cut to their tiles), for the buildings inside them. */
+	TArray<TArray<FVector2D>> Aerodromes;
 	bool bOk = false;
 };
 

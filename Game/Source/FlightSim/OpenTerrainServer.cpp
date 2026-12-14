@@ -1,6 +1,7 @@
 #include "OpenTerrainServer.h"
 
 #include "GeoData.h"
+#include "VectorTiles.h"
 #include "Async/Async.h"
 #include "Containers/Ticker.h"
 #include "HAL/FileManager.h"
@@ -1052,6 +1053,72 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 			}
 			const double Width = Ap->DefaultTaxiwayWidthM();
 			const bool bFailed = Parts->Json[0].IsEmpty();   // a real answer, even for an empty area, is JSON
+			if (bFailed && !Ap->bVectorPavements)
+			{
+				// No Overpass server answered. OpenFreeMap's vector tiles (a CDN, rarely down) carry the
+				// taxiway centrelines and aprons, without widths, names of buildings or stands: draw
+				// those meanwhile, and keep trying Overpass for the full data.
+				const double MLat = 1500 / 111000.0, MLon = 1500 / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(Ap->Lat))));
+				VectorTiles::Request(Ap->Bounds.Min.Y - MLat, Ap->Bounds.Min.X - MLon, Ap->Bounds.Max.Y + MLat, Ap->Bounds.Max.X + MLon,
+					[Weak, Ap, Width](TSharedRef<FVectorCity> V)
+				{
+					const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
+					if (!Self)
+					{
+						return;
+					}
+					TArray<FPavement> P = MoveTemp(V->Aeroways);
+					for (FPavement& T : P)
+					{
+						T.WidthM = T.IsArea() ? 0.0 : Width;
+					}
+					// The buildings inside the aerodrome's outline (concourses and terminals, which the
+					// city's Overture tiles often lack), or on the aprons where no outline came, once
+					// each: an outline crossing a tile edge comes in both tiles.
+					auto Inside = [](const TArray<FVector2D>& Poly, const FVector2D& Q)
+					{
+						bool bIn = false;
+						for (int32 I = 0, J = Poly.Num() - 1; I < Poly.Num(); J = I++)
+						{
+							if ((Poly[I].Y > Q.Y) != (Poly[J].Y > Q.Y) && Q.X < (Poly[J].X - Poly[I].X) * (Q.Y - Poly[I].Y) / (Poly[J].Y - Poly[I].Y) + Poly[I].X)
+							{
+								bIn = !bIn;
+							}
+						}
+						return bIn;
+					};
+					const int32 Paved = P.Num();
+					TArray<FVector2D> Mids;
+					for (FPavement& B : V->Buildings)
+					{
+						FVector2D Mid(0, 0);
+						for (const FVector2D& LL : B.LonLat)
+						{
+							Mid += LL / B.LonLat.Num();
+						}
+						bool bOnApron = false;
+						for (const TArray<FVector2D>& Field : V->Aerodromes)
+						{
+							bOnApron |= Inside(Field, Mid);
+						}
+						for (int32 I = 0; I < Paved && !bOnApron && V->Aerodromes.IsEmpty(); ++I)
+						{
+							bOnApron = P[I].IsArea() && Inside(P[I].LonLat, Mid);
+						}
+						if (bOnApron && !Mids.ContainsByPredicate([&](const FVector2D& M) { return M.Equals(Mid, 2e-5); }))
+						{
+							Mids.Add(Mid);
+							if (B.HeightM <= 0)
+							{
+								B.HeightM = 15.0;
+							}
+							P.Add(MoveTemp(B));
+						}
+					}
+					Self->FinishOsm(Ap, MoveTemp(P), {}, true);
+				});
+				return;
+			}
 			Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, bFailed, Parts]
 			{
 				TArray<FPavement> P = FAirport::ParseOverpass(Parts->Json[0], Width);
@@ -1287,8 +1354,16 @@ void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, T
 {
 	if (bFailed)
 	{
-		// No server answered: build without the map data for now and try again after 1, 2, 4 and
-		// then every 10 minutes. The game mode rebuilds the airport when a retry succeeds.
+		// No server answered: build without the map data for now (or with the vector tiles' taxiways
+		// and aprons, if those came) and try again after 1, 2, 4 and then every 10 minutes. The game
+		// mode rebuilds the airport when a retry succeeds.
+		if (!Pavements.IsEmpty() && !A->bVectorPavements)
+		{
+			A->Pavements = MoveTemp(Pavements);
+			A->bVectorPavements = true;
+			++A->PavementsVersion;
+			UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways, aprons and buildings from the vector tiles while Overpass is unreachable"), *A->Icao, A->Pavements.Num());
+		}
 		A->bOsmFailed = true;
 		++A->OsmFailures;
 		A->OsmRetryAt = FPlatformTime::Seconds() + FMath::Min(60.0 * FMath::Pow(2.0, A->OsmFailures - 1.0), 600.0);
@@ -1304,6 +1379,7 @@ void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, T
 	}
 	A->bOsmFailed = false;
 	A->OsmFailures = 0;
+	A->bVectorPavements = false;
 	A->Pavements = MoveTemp(Pavements);
 	A->Stands = MoveTemp(Stands);
 	// A concrete pad under each stand, 70 m wide from 5 m ahead of the nose to 85 m behind it.

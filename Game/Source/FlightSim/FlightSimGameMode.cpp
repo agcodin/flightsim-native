@@ -1258,7 +1258,7 @@ void AFlightSimGameMode::UpdateAirports()
 	for (const auto& Pair : Airports)
 	{
 		const FAirport* A = FAirportDatabase::Get().Find(Pair.Key);
-		if (Pair.Value && !Pair.Value->bBuiltWithOsm && A && A->Osm == FAirport::EOsm::Loaded)
+		if (Pair.Value && A && ((!Pair.Value->bBuiltWithOsm && A->Osm == FAirport::EOsm::Loaded) || Pair.Value->BuiltPavementsVersion != A->PavementsVersion))
 		{
 			Pair.Value->Build(*A, Geo);
 		}

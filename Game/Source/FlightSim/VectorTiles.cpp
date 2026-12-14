@@ -237,8 +237,8 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 		// Woods and city parks both come from landcover (wood, and grass of subclass park or garden).
 		// The park layer is left alone: it holds nature reserves, protected areas and marine parks,
 		// which cover salt ponds, marsh and sea that should carry no trees.
-		const bool bBuilding = Name == TEXT("building"), bLandcover = Name == TEXT("landcover");
-		if (!bBuilding && !bLandcover)
+		const bool bBuilding = Name == TEXT("building"), bLandcover = Name == TEXT("landcover"), bAeroway = Name == TEXT("aeroway");
+		if (!bBuilding && !bLandcover && !bAeroway)
 		{
 			continue;
 		}
@@ -260,12 +260,13 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 				else if (FF == 3 && FT == 0) { GeomType = uint32(Feat.Varint()); }
 				else { Feat.Skip(FT); }
 			}
-			if (GeomType != 3)   // polygons only
+			// Polygons, and the aeroway layer's taxiway centrelines.
+			if (GeomType != 3 && !(bAeroway && GeomType == 2))
 			{
 				continue;
 			}
 			double Height = 0, MinHeight = 0;
-			FString Class, Subclass;
+			FString Class, Subclass, Ref;
 			bool bHide = false;
 			for (int32 K = 0; K + 1 < Tags.Num(); K += 2)
 			{
@@ -279,7 +280,13 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 				else if (Key == TEXT("render_min_height")) { MinHeight = V.Num; }
 				else if (Key == TEXT("class")) { Class = V.Str; }
 				else if (Key == TEXT("subclass")) { Subclass = V.Str; }
+				else if (Key == TEXT("ref")) { Ref = V.Str; }
 				else if (Key == TEXT("hide_3d")) { bHide = V.Num != 0 || V.Str == TEXT("true"); }
+			}
+			const bool bAerodrome = bAeroway && GeomType == 3 && Class == TEXT("aerodrome");
+			if (bAeroway && !bAerodrome && !(GeomType == 2 ? Class == TEXT("taxiway") : Class == TEXT("apron")))
+			{
+				continue;
 			}
 			const bool bPark = bLandcover && (Subclass == TEXT("park") || Subclass == TEXT("garden"));
 			if (bLandcover && !bPark && Class != TEXT("wood") && Class != TEXT("forest"))
@@ -289,6 +296,92 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 			if (bBuilding && bHide)
 			{
 				continue;   // a building part drawn by another feature (OpenMapTiles' 3D parts)
+			}
+			auto ToLonLat = [&](const FVector2D& P)
+			{
+				const double Px = (X + P.X / Extent) / N, Py = (Y + P.Y / Extent) / N;
+				return FVector2D(Px * 360.0 - 180.0, FMath::RadiansToDegrees(FMath::Atan(FMath::Sinh(UE_DOUBLE_PI * (1.0 - 2.0 * Py)))));
+			};
+			if (bAeroway && GeomType == 2)
+			{
+				// Taxiway centrelines, each MoveTo starting a line. A line runs on into the next
+				// tile's buffer, so it is cut at the tile's edge (Liang-Barsky) or the two tiles'
+				// copies would overlap there.
+				TArray<TArray<FVector2D>> Lines;
+				int64 Lx = 0, Ly = 0;
+				for (int32 I = 0; I < Geometry.Num();)
+				{
+					const uint32 Cmd = Geometry[I] & 7, Count = Geometry[I] >> 3;
+					++I;
+					for (uint32 C = 0; C < Count && I + 1 < Geometry.Num() && Cmd != 7; ++C)
+					{
+						const uint32 Dx = Geometry[I], Dy = Geometry[I + 1];
+						I += 2;
+						Lx += int64(Dx >> 1) ^ -int64(Dx & 1);
+						Ly += int64(Dy >> 1) ^ -int64(Dy & 1);
+						if (Cmd == 1 || Lines.IsEmpty())
+						{
+							Lines.AddDefaulted();
+						}
+						Lines.Last().Add(FVector2D(double(Lx), double(Ly)));
+					}
+				}
+				for (const TArray<FVector2D>& L : Lines)
+				{
+					TArray<FVector2D> Piece;
+					auto Emit = [&]
+					{
+						if (Piece.Num() >= 2)
+						{
+							FPavement T;
+							T.Kind = FPavement::EKind::Taxiway;
+							T.Ref = Ref;
+							for (const FVector2D& P : Piece)
+							{
+								T.LonLat.Add(ToLonLat(P));
+							}
+							Out.Aeroways.Add(MoveTemp(T));
+						}
+						Piece.Reset();
+					};
+					for (int32 K = 0; K + 1 < L.Num(); ++K)
+					{
+						const FVector2D A = L[K], D = L[K + 1] - L[K];
+						double T0 = 0, T1 = 1;
+						const double Pq[4][2] = { { -D.X, A.X }, { D.X, Extent - A.X }, { -D.Y, A.Y }, { D.Y, Extent - A.Y } };
+						bool bIn = true;
+						for (const auto& E : Pq)
+						{
+							if (E[0] == 0)
+							{
+								bIn &= E[1] >= 0;
+							}
+							else
+							{
+								const double R = E[1] / E[0];
+								if (E[0] < 0) { T0 = FMath::Max(T0, R); } else { T1 = FMath::Min(T1, R); }
+							}
+						}
+						if (!bIn || T0 > T1)
+						{
+							Emit();
+							continue;
+						}
+						const FVector2D P0 = A + D * T0, P1 = A + D * T1;
+						if (Piece.IsEmpty() || !Piece.Last().Equals(P0, 1e-6))
+						{
+							Emit();
+							Piece.Add(P0);
+						}
+						Piece.Add(P1);
+						if (T1 < 1)
+						{
+							Emit();
+						}
+					}
+					Emit();
+				}
+				continue;
 			}
 			// Rings from the command stream: MoveTo, LineTo, ClosePath with zigzag deltas.
 			TArray<TArray<FVector2D>> Rings;
@@ -336,18 +429,67 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 				{
 					continue;
 				}
-				TArray<FVector2D> LonLat;
-				LonLat.Reserve(Rings[R].Num() + 1);
-				for (const FVector2D& P : Rings[R])
+				TArray<FVector2D> Outline = Rings[R];
+				if (bAerodrome)
 				{
-					const double Px = (X + P.X / Extent) / N, Py = (Y + P.Y / Extent) / N;
-					const double Lon = Px * 360.0 - 180.0;
-					const double Lat = FMath::RadiansToDegrees(FMath::Atan(FMath::Sinh(UE_DOUBLE_PI * (1.0 - 2.0 * Py))));
-					LonLat.Add(FVector2D(Lon, Lat));
+					TArray<FVector2D> LonLat;
+					for (const FVector2D& P : Outline)
+					{
+						LonLat.Add(ToLonLat(P));
+					}
+					Out.Aerodromes.Add(MoveTemp(LonLat));
+					continue;
+				}
+				if (bAeroway)
+				{
+					// Aprons are cut to the tile's square (Sutherland-Hodgman), so the copies in two
+					// tiles' buffers don't overlap and flicker.
+					for (int32 Side = 0; Side < 4 && Outline.Num() >= 3; ++Side)
+					{
+						auto Inside = [&](const FVector2D& P) { return Side == 0 ? P.X >= 0 : Side == 1 ? P.X <= Extent : Side == 2 ? P.Y >= 0 : P.Y <= Extent; };
+						auto Cross = [&](const FVector2D& P, const FVector2D& Q)
+						{
+							const double T = Side < 2 ? ((Side == 0 ? 0.0 : Extent) - P.X) / (Q.X - P.X) : ((Side == 2 ? 0.0 : Extent) - P.Y) / (Q.Y - P.Y);
+							return P + (Q - P) * T;
+						};
+						TArray<FVector2D> Cut;
+						for (int32 K = 0; K < Outline.Num(); ++K)
+						{
+							const FVector2D& P = Outline[K];
+							const FVector2D& Q = Outline[(K + 1) % Outline.Num()];
+							if (Inside(P))
+							{
+								Cut.Add(P);
+								if (!Inside(Q)) { Cut.Add(Cross(P, Q)); }
+							}
+							else if (Inside(Q))
+							{
+								Cut.Add(Cross(P, Q));
+							}
+						}
+						Outline = MoveTemp(Cut);
+					}
+					if (Outline.Num() < 3)
+					{
+						continue;
+					}
+				}
+				TArray<FVector2D> LonLat;
+				LonLat.Reserve(Outline.Num() + 1);
+				for (const FVector2D& P : Outline)
+				{
+					LonLat.Add(ToLonLat(P));
 				}
 				const FVector2D First = LonLat[0];
 				LonLat.Add(First);
-				if (bBuilding)
+				if (bAeroway)
+				{
+					FPavement Apron;
+					Apron.Kind = FPavement::EKind::Apron;
+					Apron.LonLat = MoveTemp(LonLat);
+					Out.Aeroways.Add(MoveTemp(Apron));
+				}
+				else if (bBuilding)
 				{
 					FPavement B;
 					B.Kind = FPavement::EKind::Building;
@@ -404,6 +546,8 @@ void VectorTiles::Request(double South, double West, double North, double East, 
 						Result->Buildings.Append(MoveTemp(Part.Buildings));
 						Result->Woods.Append(MoveTemp(Part.Woods));
 						Result->Parks.Append(MoveTemp(Part.Parks));
+						Result->Aeroways.Append(MoveTemp(Part.Aeroways));
+						Result->Aerodromes.Append(MoveTemp(Part.Aerodromes));
 						if (--*Left == 0)
 						{
 							(*Finish)(Result);

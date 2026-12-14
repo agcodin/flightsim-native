@@ -93,6 +93,10 @@ struct FAirport
 	int32 OsmFailures = 0;
 	double OsmRetryAt = 0;
 	TArray<FPavement> Pavements;
+	/** Counts changes to Pavements made outside a full OpenStreetMap load (the vector tile stand-in), so the game mode rebuilds. */
+	int32 PavementsVersion = 0;
+	/** Pavements holds the vector tiles' taxiways and aprons while Overpass is unreachable. */
+	bool bVectorPavements = false;
 	TArray<FStand> Stands;
 	/** The aerodrome's mapped outline, as lon/lat rings, for the perimeter fence. */
 	TArray<TArray<FVector2D>> Boundary;

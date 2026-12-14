@@ -436,7 +436,9 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 		// Nothing grows or stands on an airport's movement area: no tree or building on a runway
 		// strip (105 m beyond each edge and 300 m past each end, about a code 4 strip), on a
 		// taxiway's strip or on an apron.
-		struct FKeepOut { TArray<FVector2D> P; double Reach; bool bArea; FBox2D Box; };
+		// An airport running on the vector tiles' stand-in draws no buildings of its own, and those
+		// tiles' aprons take in the concourses: there the aprons keep off trees only.
+		struct FKeepOut { TArray<FVector2D> P; double Reach; bool bArea; FBox2D Box; bool bTreesOnly = false; };
 		TArray<FKeepOut> KeepOut;
 		for (const FAirport* A : FAirportDatabase::Get().Near(Lat0, Lon0, 20000))
 		{
@@ -444,7 +446,7 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 			{
 				const FVector2D E0 = Geo::ToLocal(Lat0, Lon0, R.Ends[0].Lat, R.Ends[0].Lon), E1 = Geo::ToLocal(Lat0, Lon0, R.Ends[1].Lat, R.Ends[1].Lon);
 				const FVector2D U = (E1 - E0).GetSafeNormal();
-				KeepOut.Add({ { E0 - U * 300.0, E1 + U * 300.0 }, R.WidthM / 2 + 105.0, false, FBox2D(ForceInit) });
+				KeepOut.Add({ { E0 - U * 300.0, E1 + U * 300.0 }, R.WidthM / 2 + 105.0, false, FBox2D(ForceInit), false });
 			}
 			for (const FPavement& Pv : A->Pavements)
 			{
@@ -452,7 +454,7 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 				{
 					continue;
 				}
-				FKeepOut K{ {}, Pv.IsArea() ? 5.0 : Pv.WidthM / 2 + 20.0, Pv.IsArea(), FBox2D(ForceInit) };
+				FKeepOut K{ {}, Pv.IsArea() ? 5.0 : Pv.WidthM / 2 + 20.0, Pv.IsArea(), FBox2D(ForceInit), A->bVectorPavements && Pv.IsArea() };
 				for (const FVector2D& LL : Pv.LonLat)
 				{
 					K.P.Add(Geo::ToLocal(Lat0, Lon0, LL.Y, LL.X));
@@ -469,11 +471,11 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 			K.Box = K.Box.ExpandBy(K.Reach);
 		}
 		KeepOut.RemoveAll([&](const FKeepOut& K) { return !K.Box.Intersect(TileBox); });
-		auto OnAirfield = [&](const FVector2D& Q)
+		auto OnAirfield = [&](const FVector2D& Q, bool bBuilding)
 		{
 			for (const FKeepOut& K : KeepOut)
 			{
-				if (!K.Box.IsInside(Q))
+				if (!K.Box.IsInside(Q) || (bBuilding && K.bTreesOnly))
 				{
 					continue;
 				}
@@ -519,7 +521,7 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 			{
 				continue;
 			}
-			if (OnAirfield(Mid))
+			if (OnAirfield(Mid, true))
 			{
 				++KeptOff;
 				continue;
@@ -538,7 +540,7 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 				return;
 			}
 			const FVector2D L = Geo::ToLocal(Lat0, Lon0, Lat, Lon);
-			if (OnAirfield(L))
+			if (OnAirfield(L, false))
 			{
 				++KeptOff;
 				return;

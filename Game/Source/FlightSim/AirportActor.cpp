@@ -2424,6 +2424,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	}
 
 	bBuiltWithOsm = Airport.Osm == FAirport::EOsm::Loaded;
+	BuiltPavementsVersion = Airport.PavementsVersion;
 
 	Mesh->ClearAllMeshSections();
 	Mesh->CreateMeshSection_LinearColor(0, Paved.V, Paved.I, Paved.N, {}, Paved.C, {}, /*bCreateCollision=*/true);

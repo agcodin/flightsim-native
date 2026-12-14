@@ -793,7 +793,11 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		// The DISPLAY BRIGHT knob: its middle step (3 of 5) is the screens' usual brightness, and each
 		// step doubles or halves it, from an eighth at OFF to four times at full.
 		const double DisplayKnob = FMath::Pow(2.0, (LightLevel[int32(ECockpitLight::Displays)] - 0.6) * 5.0);
-		ScreenMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(Power * DisplayKnob * FMath::Lerp(Day, 0.35, FMath::Pow(Night, 0.25))));
+		// Day to night in steps of exposure (a log scale), as the camera's exposure moves: a straight
+		// blend left them some 20 times too bright at dusk, burning out white. The power holds them
+		// up while sunset still lights the flight deck.
+		const double Usual = FMath::Exp(FMath::Lerp(FMath::Loge(Day), FMath::Loge(0.35), FMath::Pow(Night, 1.5)));
+		ScreenMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(Power * DisplayKnob * Usual));
 	}
 	UpdateSwitchParts(Dc);
 	if (Dc == 0.0)

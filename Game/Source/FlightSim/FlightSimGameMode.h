@@ -109,7 +109,7 @@ private:
 	void ApplySun(bool bPush);
 	FTimerHandle DayTimer;
 	bool bDayCycle = true;
-	double DayLastReal = -1, DayLogClock = 0;
+	double DayLastReal = -1, DayLogClock = 1800;   // the first Day line at the start
 	double SunDayIntensity = -1, CloudSunFactor = 1, CloudEv = 0;
 	double PushedBrightness = -1, PushedExposure = -100;
 	/** How much of the sky the cloud layer leaves clear, for the stars: 1 with no clouds, 0 overcast. */

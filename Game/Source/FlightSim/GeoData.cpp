@@ -679,6 +679,23 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 			continue;
 		}
 		FPavement Template;
+		bool bGuessedHangar = false;
+		// A hangar with no height on the map: from its size, about 6 m for a light aircraft's or a
+		// row of T-hangars, 14 m for a maintenance hangar 100 m across, 22 m at most for a widebody's.
+		auto SizeHangar = [&bGuessedHangar](FPavement& P)
+		{
+			if (!bGuessedHangar || P.LonLat.Num() < 3)
+			{
+				return;
+			}
+			const double Kx = 111320.0 * FMath::Cos(FMath::DegreesToRadians(P.LonLat[0].Y)), Ky = 110540.0;
+			double A = 0;
+			for (int32 I = 0, J = P.LonLat.Num() - 1; I < P.LonLat.Num(); J = I++)
+			{
+				A += (P.LonLat[J].X - P.LonLat[I].X) * Kx * (P.LonLat[J].Y + P.LonLat[I].Y) * Ky;
+			}
+			P.HeightM = FMath::Clamp(3.5 + 0.12 * FMath::Sqrt(FMath::Abs(A) / 2.0), 5.0, 22.0);
+		};
 		if (bBuilding)
 		{
 			Template.Kind = FPavement::EKind::Building;
@@ -697,8 +714,10 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 				return FCString::Atod(*V) * (V.Contains(TEXT("ft")) || V.Contains(TEXT("'")) ? 0.3048 : 1.0);
 			};
 			const double Levels = FCString::Atod(*Str((*Tags), TEXT("building:levels")));
-			const double Guess[] = { 8.0, 18.0, 20.0, 40.0, 12.0 };
+			const double Guess[] = { 8.0, 18.0, 20.0, 40.0, 12.0, 8.0 };
+			static_assert(UE_ARRAY_COUNT(Guess) == int32(FPavement::EUse::FireStation) + 1, "one height guess per building use");
 			const double H = Metres(TEXT("height"));
+			bGuessedHangar = !(H > 2 && H < 300) && Levels < 1 && Template.Use == FPavement::EUse::Hangar;
 			Template.HeightM = H > 2 && H < 300 ? H : Levels >= 1 ? Levels * 3.2 + 1.0 : Guess[int32(Template.Use)];
 			Template.MinHeightM = FMath::Clamp(Metres(TEXT("min_height")), 0.0, Template.HeightM - 1.0);
 		}
@@ -770,6 +789,7 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 					{
 						FPavement P = Template;
 						P.LonLat = MoveTemp(Ring);
+						SizeHangar(P);
 						Out.Add(MoveTemp(P));
 					}
 				}
@@ -791,6 +811,7 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 		{
 			if (Closed(P.LonLat))
 			{
+				SizeHangar(P);
 				Out.Add(MoveTemp(P));
 			}
 			continue;

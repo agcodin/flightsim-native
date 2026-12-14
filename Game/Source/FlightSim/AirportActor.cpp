@@ -512,6 +512,30 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				Rect(Thr + 6, Thr + 51.7, -D0 - 1.75, -D0);
 			}
 
+			// A displaced threshold: a 3 m white bar across the runway at the threshold, a row of
+			// arrowheads just short of it, and arrows down the centreline of the pavement before it
+			// (36.6 m shafts, 0.9 m strokes), which is there to take off from or roll out on, not to
+			// land on.
+			if (Thr > 30.0)
+			{
+				Rect(Thr - 3.0, Thr, -(HW - 0.5), HW - 0.5);
+				auto Head = [&](double Tip, double D)
+				{
+					Stroke(Tip, D, Tip - 13.7, D - 3.0, 0.9);
+					Stroke(Tip, D, Tip - 13.7, D + 3.0, 0.9);
+				};
+				for (double D = 4.5; D + 3.5 < HW - 1.0; D += 9.0)
+				{
+					Head(Thr - 4.5, D);
+					Head(Thr - 4.5, -D);
+				}
+				for (double S = 6.0; S + 36.6 + 13.7 + 4.0 < Thr - 25.0; S += 61.0)
+				{
+					Stroke(S, 0.0, S + 36.6, 0.0, 0.9);
+					Head(S + 36.6 + 4.0, 0.0);
+				}
+			}
+
 			// Designator: letter nearest the threshold, number beyond it, 18.3 m tall.
 			FString Ident = R.Ends[End].Ident.ToUpper();
 			FString Number, Letter;

@@ -584,7 +584,11 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   quantized-mesh tiles (65 x 65 vertices, levels 0 to 15, with vertex normals) from inside the game.
   It builds them from AWS Terrain Tiles, Mapzen's open terrarium elevation PNGs, which it caches in
   `Game/Saved/TerrainCache`. Heights below sea level are clamped to the sea, and the geoid is added
-  to give the ellipsoid heights Cesium expects. If the port is taken it tries the next nine.
+  to give the ellipsoid heights Cesium expects. Some coastal tiles at zoom 12 and up carry blocks
+  of garbage, specks thousands of metres deep beside sea-level water fringed by false ramps up to
+  50 m high (Jamaica Bay beside JFK has several). Each speck is grown through the ground around it
+  that isn't at sea level, out to 60 m, and the patch is filled in from the ground around it, which
+  took away the mounds that stood on the bay shore. If the port is taken it tries the next nine.
 - **Imagery.** Esri World Imagery tiles drape over that terrain through a URL template overlay.
 - **Runways.** `AirportActor.cpp` builds every runway of 3,000 ft or more from OurAirports' data.
   Each gets a paved surface with collision and FAA-style paint, which means threshold keys, the

@@ -1017,7 +1017,12 @@ void UCockpitComponent::BuildLights(const FCockpitSpec& Spec)
 	Add(Dome, ECockpitLight::Dome, FVector(-0.35, C, 0.5), 25.0, 3.0, FLinearColor(1.0f, 0.95f, 0.85f));
 	for (const double S : { -1.0, 1.0 })
 	{
-		Spot(ECockpitLight::GlareFlood, FVector(0.58, C + S * 0.35, -0.27), FVector(0.35, 0, -1), 55.0, 6.0, 1.0);
+		// Under the glareshield, shining down on the main panel. On the 777 the hood's underside runs
+		// from 0.60 to 0.87 m ahead at 0.28 m down, and the mode control panel stands on its lip, so
+		// the lamps go 1.5 cm under it and 6 cm in (where they were, inside the panel, its face burned
+		// out white at night).
+		const FVector FloodAt = Spec.Layout == ECockpitLayout::B777 ? FVector(0.66, C + S * 0.35, -0.295) : FVector(0.58, C + S * 0.35, -0.27);
+		Spot(ECockpitLight::GlareFlood, FloodAt, FVector(0.35, 0, -1), 55.0, 6.0, 1.0);
 		Spot(ECockpitLight::Map, FVector(-0.05, C + S * C, 0.4), FVector(0.45, 0, -1), 22.0, 12.0, 1.6);
 		UPointLightComponent* Chart = NewObject<UPointLightComponent>(this);
 		Add(Chart, ECockpitLight::Chart, FVector(0.1, C + S * (C + 0.62), 0.05), 3.0, 0.8, FLinearColor(1.0f, 0.9f, 0.75f));

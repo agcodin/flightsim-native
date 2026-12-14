@@ -9,6 +9,12 @@
  * prebuilt Overture tile. The tiles come from a CDN without a key or a query limit, unlike Overpass,
  * whose busy servers often left whole cities without buildings. Cached under Saved/VectorCache.
  */
+struct FVectorGate
+{
+	FString Ref;
+	FVector2D LonLat;
+};
+
 struct FVectorCity
 {
 	TArray<FPavement> Buildings;
@@ -17,6 +23,8 @@ struct FVectorCity
 	TArray<FPavement> Aeroways;
 	/** Aerodrome outlines (not cut to their tiles), for the buildings inside them. */
 	TArray<TArray<FVector2D>> Aerodromes;
+	/** Gates on the terminals (aeroway=gate nodes), in their own tile only. */
+	TArray<FVectorGate> Gates;
 	bool bOk = false;
 };
 

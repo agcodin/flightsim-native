@@ -1115,7 +1115,88 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 							P.Add(MoveTemp(B));
 						}
 					}
-					Self->FinishOsm(Ap, MoveTemp(P), {}, true);
+					// A stand at each gate on those buildings: the nose 20 m out from the nearest wall,
+					// facing it (the tiles carry no stop lines).
+					TArray<FStand> St;
+					for (const FVectorGate& G : V->Gates)
+					{
+						if (G.Ref.IsEmpty() || St.ContainsByPredicate([&](const FStand& S) { return S.bHasGate && Geo::DistanceM(S.GateLat, S.GateLon, G.LonLat.Y, G.LonLat.X) < 5.0; }))
+						{
+							continue;
+						}
+						const FVector2D Gl = Geo::ToLocal(Ap->Lat, Ap->Lon, G.LonLat.Y, G.LonLat.X);
+						double BestD = 50.0;
+						FVector2D Wall, Away;
+						for (int32 I = Paved; I < P.Num(); ++I)
+						{
+							TArray<FVector2D> Ring;
+							FVector2D Mid(0, 0);
+							for (const FVector2D& LL : P[I].LonLat)
+							{
+								Ring.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
+								Mid += Ring.Last() / P[I].LonLat.Num();
+							}
+							for (int32 K = 0; K + 1 < Ring.Num(); ++K)
+							{
+								const FVector2D E = Ring[K + 1] - Ring[K];
+								const double T = E.SizeSquared() > 0 ? FMath::Clamp(FVector2D::DotProduct(Gl - Ring[K], E) / E.SizeSquared(), 0.0, 1.0) : 0.0;
+								const FVector2D F = Ring[K] + E * T;
+								const double D = FVector2D::Distance(Gl, F);
+								if (D < BestD)
+								{
+									BestD = D;
+									Wall = F;
+									// Out of the wall: towards the gate, or away from the building's middle when the gate sits on the wall.
+									FVector2D N(-E.Y, E.X);
+									N.Normalize();
+									const FVector2D Side = D > 1.0 ? Gl - F : F - Mid;
+									Away = FVector2D::DotProduct(N, Side) >= 0 ? N : -N;
+								}
+							}
+						}
+						if (BestD >= 50.0)
+						{
+							continue;
+						}
+						// Concourse hubs come as overlapping outlines, so the nearest wall can be inside
+						// another: step out until the nose stands 20 m clear of every building.
+						auto InAnyBuilding = [&](const FVector2D& Q)
+						{
+							for (int32 I = Paved; I < P.Num(); ++I)
+							{
+								TArray<FVector2D> Ring;
+								for (const FVector2D& LL : P[I].LonLat)
+								{
+									Ring.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
+								}
+								if (Inside(Ring, Q))
+								{
+									return true;
+								}
+							}
+							return false;
+						};
+						double Clear = 0;
+						while (Clear < 150.0 && InAnyBuilding(Wall + Away * (Clear + 0.5)))
+						{
+							Clear += 2.0;
+						}
+						if (Clear >= 150.0)
+						{
+							continue;
+						}
+						FStand S;
+						S.Ref = G.Ref;
+						const double Out = FMath::RadiansToDegrees(FMath::Atan2(Away.X, Away.Y));
+						Geo::Offset(G.LonLat.Y, G.LonLat.X, Out, Clear + 20.0 - FVector2D::DotProduct(Gl - Wall, Away), S.Lat, S.Lon);
+						S.HeadingDeg = FMath::Fmod(Out + 180.0, 360.0);
+						S.bHasGate = true;
+						S.GateLat = G.LonLat.Y;
+						S.GateLon = G.LonLat.X;
+						St.Add(MoveTemp(S));
+					}
+					FAirport::AssignStandCodes(St);
+					Self->FinishOsm(Ap, MoveTemp(P), MoveTemp(St), true);
 				});
 				return;
 			}
@@ -1360,9 +1441,10 @@ void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, T
 		if (!Pavements.IsEmpty() && !A->bVectorPavements)
 		{
 			A->Pavements = MoveTemp(Pavements);
+			A->Stands = MoveTemp(Stands);
 			A->bVectorPavements = true;
 			++A->PavementsVersion;
-			UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways, aprons and buildings from the vector tiles while Overpass is unreachable"), *A->Icao, A->Pavements.Num());
+			UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways, aprons and buildings and %d stands from the vector tiles while Overpass is unreachable"), *A->Icao, A->Pavements.Num(), A->Stands.Num());
 		}
 		A->bOsmFailed = true;
 		++A->OsmFailures;

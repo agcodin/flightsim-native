@@ -555,6 +555,12 @@ TArray<FStand> FAirport::ParseStands(const FString& Json)
 		Out.Add(MoveTemp(S));
 	}
 
+	AssignStandCodes(Out);
+	return Out;
+}
+
+void FAirport::AssignStandCodes(TArray<FStand>& Out)
+{
 	// Code letters. Stands along a terminal are spaced by the wingspan they are built for plus the
 	// wingtip clearance (4.5 m for code C, 7.5 m above), so the distance to the nearest stand beside
 	// this one, facing about the same way, gives the letter. Stands whose stop marks are closer than
@@ -596,7 +602,6 @@ TArray<FStand> FAirport::ParseStands(const FString& Json)
 		S.PitchM = Pitch;
 		S.Code = Pitch < 24.0 && !S.bHasGate ? 'A' : Pitch < 48.0 ? 'C' : Pitch < 64.0 ? 'D' : Pitch < 82.0 ? 'E' : 'F';
 	}
-	return Out;
 }
 
 double FStand::CodeSpanM(TCHAR Code)

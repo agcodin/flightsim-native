@@ -260,8 +260,8 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 				else if (FF == 3 && FT == 0) { GeomType = uint32(Feat.Varint()); }
 				else { Feat.Skip(FT); }
 			}
-			// Polygons, and the aeroway layer's taxiway centrelines.
-			if (GeomType != 3 && !(bAeroway && GeomType == 2))
+			// Polygons, and the aeroway layer's taxiway centrelines and gates.
+			if (GeomType != 3 && !(bAeroway && (GeomType == 2 || GeomType == 1)))
 			{
 				continue;
 			}
@@ -284,7 +284,7 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 				else if (Key == TEXT("hide_3d")) { bHide = V.Num != 0 || V.Str == TEXT("true"); }
 			}
 			const bool bAerodrome = bAeroway && GeomType == 3 && Class == TEXT("aerodrome");
-			if (bAeroway && !bAerodrome && !(GeomType == 2 ? Class == TEXT("taxiway") : Class == TEXT("apron")))
+			if (bAeroway && !bAerodrome && !(GeomType == 1 ? Class == TEXT("gate") : GeomType == 2 ? Class == TEXT("taxiway") : Class == TEXT("apron")))
 			{
 				continue;
 			}
@@ -302,6 +302,27 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 				const double Px = (X + P.X / Extent) / N, Py = (Y + P.Y / Extent) / N;
 				return FVector2D(Px * 360.0 - 180.0, FMath::RadiansToDegrees(FMath::Atan(FMath::Sinh(UE_DOUBLE_PI * (1.0 - 2.0 * Py)))));
 			};
+			if (bAeroway && GeomType == 1)
+			{
+				int64 Gx = 0, Gy = 0;
+				for (int32 I = 0; I < Geometry.Num();)
+				{
+					const uint32 Count = Geometry[I] >> 3;
+					++I;
+					for (uint32 C = 0; C < Count && I + 1 < Geometry.Num(); ++C)
+					{
+						const uint32 Dx = Geometry[I], Dy = Geometry[I + 1];
+						I += 2;
+						Gx += int64(Dx >> 1) ^ -int64(Dx & 1);
+						Gy += int64(Dy >> 1) ^ -int64(Dy & 1);
+						if (Gx >= 0 && Gx < Extent && Gy >= 0 && Gy < Extent)
+						{
+							Out.Gates.Add({ Ref, ToLonLat(FVector2D(double(Gx), double(Gy))) });
+						}
+					}
+				}
+				continue;
+			}
 			if (bAeroway && GeomType == 2)
 			{
 				// Taxiway centrelines, each MoveTo starting a line. A line runs on into the next
@@ -548,6 +569,7 @@ void VectorTiles::Request(double South, double West, double North, double East, 
 						Result->Parks.Append(MoveTemp(Part.Parks));
 						Result->Aeroways.Append(MoveTemp(Part.Aeroways));
 						Result->Aerodromes.Append(MoveTemp(Part.Aerodromes));
+						Result->Gates.Append(MoveTemp(Part.Gates));
 						if (--*Left == 0)
 						{
 							(*Finish)(Result);

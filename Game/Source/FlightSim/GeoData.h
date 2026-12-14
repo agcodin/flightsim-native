@@ -124,6 +124,8 @@ struct FAirport
 	 * Woods and parks (closed outlines, X longitude, Y latitude) and single mapped trees from an
 	 * Overpass answer. Any thread.
 	 */
+	/** Each stand's code letter and pitch from its neighbours' spacing (see ParseStands). */
+	static void AssignStandCodes(TArray<FStand>& Stands);
 	static void ParseGreenery(const FString& Json, TArray<TArray<FVector2D>>& Woods, TArray<TArray<FVector2D>>& Parks, TArray<FVector2D>& Trees);
 	/** Stands and their gates from the same answer. Any thread. */
 	static TArray<FStand> ParseStands(const FString& Json);

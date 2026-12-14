@@ -128,9 +128,9 @@ void ACityScenery::Init(TSharedPtr<FOpenTerrainServer> InTerrain)
 	if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Foliage.M_Foliage")))
 	{
 		LeafMaterial = UMaterialInstanceDynamic::Create(M, this);
-		LeafMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.06f, 0.095f, 0.032f));
+		LeafMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.085f, 0.13f, 0.045f));
 		NeedleMaterial = UMaterialInstanceDynamic::Create(M, this);
-		NeedleMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.03f, 0.058f, 0.032f));
+		NeedleMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.045f, 0.08f, 0.045f));
 		BarkMaterial = UMaterialInstanceDynamic::Create(M, this);
 		BarkMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.055f, 0.04f, 0.028f));
 	}

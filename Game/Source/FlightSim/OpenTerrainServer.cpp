@@ -1375,7 +1375,13 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 				Mids.Add(Mid);
 				if (B.HeightM <= 0)
 				{
-					B.HeightM = 15.0;
+					// No height in the tiles: a shed about 4 m, a big hall up to 16 m, by its footprint.
+					double Area = 0;
+					for (int32 K = 0; K + 1 < B.LonLat.Num(); ++K)
+					{
+						Area += FVector2D::CrossProduct(Geo::ToLocal(Mid.Y, Mid.X, B.LonLat[K].Y, B.LonLat[K].X), Geo::ToLocal(Mid.Y, Mid.X, B.LonLat[K + 1].Y, B.LonLat[K + 1].X)) / 2;
+					}
+					B.HeightM = FMath::Clamp(3.5 + 0.08 * FMath::Sqrt(FMath::Abs(Area)), 4.0, 16.0);
 				}
 				P.Add(MoveTemp(B));
 			}

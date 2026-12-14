@@ -1040,6 +1040,17 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 	FAirport* Ap = &A;
 	// The three parts go at once (up to three Overpass queries run together) and the airport is
 	// built when the last one is in. One after another, a slow boundary held up the taxiways.
+	// A busy Overpass can take minutes to answer or to fail on every mirror: if it hasn't answered
+	// in 12 s, inside the 15 s the terrain tiles wait for map data, draw the vector tiles' stand-in
+	// meanwhile. The full answer replaces it when it comes.
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Weak, Ap](float)
+	{
+		if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin(); Self && Ap->Osm == FAirport::EOsm::Loading)
+		{
+			Self->ApplyVectorFallback(Ap, [] {});
+		}
+		return false;
+	}), 12.0f);
 	struct FParts { FString Json[3]; int32 Left = 3; };
 	TSharedRef<FParts> Parts = MakeShared<FParts>();
 	for (int32 Part = 0; Part < 3; ++Part)
@@ -1055,149 +1066,17 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 			const bool bFailed = Parts->Json[0].IsEmpty();   // a real answer, even for an empty area, is JSON
 			if (bFailed && !Ap->bVectorPavements)
 			{
-				// No Overpass server answered. OpenFreeMap's vector tiles (a CDN, rarely down) carry the
-				// taxiway centrelines and aprons, without widths, names of buildings or stands: draw
-				// those meanwhile, and keep trying Overpass for the full data.
-				const double MLat = 1500 / 111000.0, MLon = 1500 / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(Ap->Lat))));
-				VectorTiles::Request(Ap->Bounds.Min.Y - MLat, Ap->Bounds.Min.X - MLon, Ap->Bounds.Max.Y + MLat, Ap->Bounds.Max.X + MLon,
-					[Weak, Ap, Width](TSharedRef<FVectorCity> V)
+				// No Overpass server answered: draw the vector tiles' stand-in, then carry on as a failure.
+				if (const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin())
 				{
-					const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
-					if (!Self)
+					Self->ApplyVectorFallback(Ap, [Weak, Ap]
 					{
-						return;
-					}
-					TArray<FPavement> P = MoveTemp(V->Aeroways);
-					for (FPavement& T : P)
-					{
-						T.WidthM = T.IsArea() ? 0.0 : Width;
-					}
-					// The buildings inside the aerodrome's outline (concourses and terminals, which the
-					// city's Overture tiles often lack), or on the aprons where no outline came, once
-					// each: an outline crossing a tile edge comes in both tiles.
-					auto Inside = [](const TArray<FVector2D>& Poly, const FVector2D& Q)
-					{
-						bool bIn = false;
-						for (int32 I = 0, J = Poly.Num() - 1; I < Poly.Num(); J = I++)
+						if (const TSharedPtr<FOpenTerrainServer> Self2 = Weak.Pin())
 						{
-							if ((Poly[I].Y > Q.Y) != (Poly[J].Y > Q.Y) && Q.X < (Poly[J].X - Poly[I].X) * (Q.Y - Poly[I].Y) / (Poly[J].Y - Poly[I].Y) + Poly[I].X)
-							{
-								bIn = !bIn;
-							}
+							Self2->FinishOsm(Ap, {}, {}, true);
 						}
-						return bIn;
-					};
-					const int32 Paved = P.Num();
-					TArray<FVector2D> Mids;
-					for (FPavement& B : V->Buildings)
-					{
-						FVector2D Mid(0, 0);
-						for (const FVector2D& LL : B.LonLat)
-						{
-							Mid += LL / B.LonLat.Num();
-						}
-						bool bOnApron = false;
-						for (const TArray<FVector2D>& Field : V->Aerodromes)
-						{
-							bOnApron |= Inside(Field, Mid);
-						}
-						for (int32 I = 0; I < Paved && !bOnApron && V->Aerodromes.IsEmpty(); ++I)
-						{
-							bOnApron = P[I].IsArea() && Inside(P[I].LonLat, Mid);
-						}
-						if (bOnApron && !Mids.ContainsByPredicate([&](const FVector2D& M) { return M.Equals(Mid, 2e-5); }))
-						{
-							Mids.Add(Mid);
-							if (B.HeightM <= 0)
-							{
-								B.HeightM = 15.0;
-							}
-							P.Add(MoveTemp(B));
-						}
-					}
-					// A stand at each gate on those buildings: the nose 20 m out from the nearest wall,
-					// facing it (the tiles carry no stop lines).
-					TArray<FStand> St;
-					for (const FVectorGate& G : V->Gates)
-					{
-						if (G.Ref.IsEmpty() || St.ContainsByPredicate([&](const FStand& S) { return S.bHasGate && Geo::DistanceM(S.GateLat, S.GateLon, G.LonLat.Y, G.LonLat.X) < 5.0; }))
-						{
-							continue;
-						}
-						const FVector2D Gl = Geo::ToLocal(Ap->Lat, Ap->Lon, G.LonLat.Y, G.LonLat.X);
-						double BestD = 50.0;
-						FVector2D Wall, Away;
-						for (int32 I = Paved; I < P.Num(); ++I)
-						{
-							TArray<FVector2D> Ring;
-							FVector2D Mid(0, 0);
-							for (const FVector2D& LL : P[I].LonLat)
-							{
-								Ring.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
-								Mid += Ring.Last() / P[I].LonLat.Num();
-							}
-							for (int32 K = 0; K + 1 < Ring.Num(); ++K)
-							{
-								const FVector2D E = Ring[K + 1] - Ring[K];
-								const double T = E.SizeSquared() > 0 ? FMath::Clamp(FVector2D::DotProduct(Gl - Ring[K], E) / E.SizeSquared(), 0.0, 1.0) : 0.0;
-								const FVector2D F = Ring[K] + E * T;
-								const double D = FVector2D::Distance(Gl, F);
-								if (D < BestD)
-								{
-									BestD = D;
-									Wall = F;
-									// Out of the wall: towards the gate, or away from the building's middle when the gate sits on the wall.
-									FVector2D N(-E.Y, E.X);
-									N.Normalize();
-									const FVector2D Side = D > 1.0 ? Gl - F : F - Mid;
-									Away = FVector2D::DotProduct(N, Side) >= 0 ? N : -N;
-								}
-							}
-						}
-						if (BestD >= 50.0)
-						{
-							continue;
-						}
-						// Concourse hubs come as overlapping outlines, so the nearest wall can be inside
-						// another: step out until the nose stands 20 m clear of every building.
-						auto InAnyBuilding = [&](const FVector2D& Q)
-						{
-							for (int32 I = Paved; I < P.Num(); ++I)
-							{
-								TArray<FVector2D> Ring;
-								for (const FVector2D& LL : P[I].LonLat)
-								{
-									Ring.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
-								}
-								if (Inside(Ring, Q))
-								{
-									return true;
-								}
-							}
-							return false;
-						};
-						double Clear = 0;
-						while (Clear < 150.0 && InAnyBuilding(Wall + Away * (Clear + 0.5)))
-						{
-							Clear += 2.0;
-						}
-						if (Clear >= 150.0)
-						{
-							continue;
-						}
-						FStand S;
-						S.Ref = G.Ref;
-						const double Out = FMath::RadiansToDegrees(FMath::Atan2(Away.X, Away.Y));
-						Geo::Offset(G.LonLat.Y, G.LonLat.X, Out, Clear + 20.0 - FVector2D::DotProduct(Gl - Wall, Away), S.Lat, S.Lon);
-						S.HeadingDeg = FMath::Fmod(Out + 180.0, 360.0);
-						S.bHasGate = true;
-						S.GateLat = G.LonLat.Y;
-						S.GateLon = G.LonLat.X;
-						St.Add(MoveTemp(S));
-					}
-					FAirport::AssignStandCodes(St);
-					Self->FinishOsm(Ap, MoveTemp(P), MoveTemp(St), true);
-				});
+					});
+				}
 				return;
 			}
 			Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, bFailed, Parts]
@@ -1431,21 +1310,176 @@ void FOpenTerrainServer::RequestTerrain(double South, double West, double North,
 	}
 }
 
+void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> Then)
+{
+	// OpenFreeMap's vector tiles (a CDN, rarely down) carry the taxiway centrelines, aprons, the
+	// aerodrome's outline, its buildings and gates, without widths, building uses or stop lines:
+	// drawn while Overpass is unreachable, until a full load replaces them.
+	if (Ap->bVectorPavements)
+	{
+		Then();
+		return;
+	}
+	const double Width = Ap->DefaultTaxiwayWidthM();
+	const double MLat = 1500 / 111000.0, MLon = 1500 / (111000.0 * FMath::Max(0.05, FMath::Cos(FMath::DegreesToRadians(Ap->Lat))));
+	TWeakPtr<FOpenTerrainServer> Weak = AsShared();
+	VectorTiles::Request(Ap->Bounds.Min.Y - MLat, Ap->Bounds.Min.X - MLon, Ap->Bounds.Max.Y + MLat, Ap->Bounds.Max.X + MLon,
+		[Weak, Ap, Width, Then = MoveTemp(Then)](TSharedRef<FVectorCity> V)
+	{
+		const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
+		if (!Self || Ap->Osm == FAirport::EOsm::Loaded)
+		{
+			Then();
+			return;
+		}
+		TArray<FPavement> P = MoveTemp(V->Aeroways);
+		for (FPavement& T : P)
+		{
+			T.WidthM = T.IsArea() ? 0.0 : Width;
+		}
+		// The buildings inside the aerodrome's outline (concourses and terminals, which the
+		// city's Overture tiles often lack), or on the aprons where no outline came, once
+		// each: an outline crossing a tile edge comes in both tiles.
+		auto Inside = [](const TArray<FVector2D>& Poly, const FVector2D& Q)
+		{
+			bool bIn = false;
+			for (int32 I = 0, J = Poly.Num() - 1; I < Poly.Num(); J = I++)
+			{
+				if ((Poly[I].Y > Q.Y) != (Poly[J].Y > Q.Y) && Q.X < (Poly[J].X - Poly[I].X) * (Q.Y - Poly[I].Y) / (Poly[J].Y - Poly[I].Y) + Poly[I].X)
+				{
+					bIn = !bIn;
+				}
+			}
+			return bIn;
+		};
+		const int32 Paved = P.Num();
+		TArray<FVector2D> Mids;
+		for (FPavement& B : V->Buildings)
+		{
+			FVector2D Mid(0, 0);
+			for (const FVector2D& LL : B.LonLat)
+			{
+				Mid += LL / B.LonLat.Num();
+			}
+			bool bOnApron = false;
+			for (const TArray<FVector2D>& Field : V->Aerodromes)
+			{
+				bOnApron |= Inside(Field, Mid);
+			}
+			for (int32 I = 0; I < Paved && !bOnApron && V->Aerodromes.IsEmpty(); ++I)
+			{
+				bOnApron = P[I].IsArea() && Inside(P[I].LonLat, Mid);
+			}
+			if (bOnApron && !Mids.ContainsByPredicate([&](const FVector2D& M) { return M.Equals(Mid, 2e-5); }))
+			{
+				Mids.Add(Mid);
+				if (B.HeightM <= 0)
+				{
+					B.HeightM = 15.0;
+				}
+				P.Add(MoveTemp(B));
+			}
+		}
+		// A stand at each gate on those buildings: the nose 20 m out from the nearest wall,
+		// facing it (the tiles carry no stop lines).
+		TArray<FStand> St;
+		for (const FVectorGate& G : V->Gates)
+		{
+			if (G.Ref.IsEmpty() || St.ContainsByPredicate([&](const FStand& S) { return S.bHasGate && Geo::DistanceM(S.GateLat, S.GateLon, G.LonLat.Y, G.LonLat.X) < 5.0; }))
+			{
+				continue;
+			}
+			const FVector2D Gl = Geo::ToLocal(Ap->Lat, Ap->Lon, G.LonLat.Y, G.LonLat.X);
+			double BestD = 50.0;
+			FVector2D Wall, Away;
+			for (int32 I = Paved; I < P.Num(); ++I)
+			{
+				TArray<FVector2D> Ring;
+				FVector2D Mid(0, 0);
+				for (const FVector2D& LL : P[I].LonLat)
+				{
+					Ring.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
+					Mid += Ring.Last() / P[I].LonLat.Num();
+				}
+				for (int32 K = 0; K + 1 < Ring.Num(); ++K)
+				{
+					const FVector2D E = Ring[K + 1] - Ring[K];
+					const double T = E.SizeSquared() > 0 ? FMath::Clamp(FVector2D::DotProduct(Gl - Ring[K], E) / E.SizeSquared(), 0.0, 1.0) : 0.0;
+					const FVector2D F = Ring[K] + E * T;
+					const double D = FVector2D::Distance(Gl, F);
+					if (D < BestD)
+					{
+						BestD = D;
+						Wall = F;
+						// Out of the wall: towards the gate, or away from the building's middle when the gate sits on the wall.
+						FVector2D N(-E.Y, E.X);
+						N.Normalize();
+						const FVector2D Side = D > 1.0 ? Gl - F : F - Mid;
+						Away = FVector2D::DotProduct(N, Side) >= 0 ? N : -N;
+					}
+				}
+			}
+			if (BestD >= 50.0)
+			{
+				continue;
+			}
+			// Concourse hubs come as overlapping outlines, so the nearest wall can be inside
+			// another: step out until the nose stands 20 m clear of every building.
+			auto InAnyBuilding = [&](const FVector2D& Q)
+			{
+				for (int32 I = Paved; I < P.Num(); ++I)
+				{
+					TArray<FVector2D> Ring;
+					for (const FVector2D& LL : P[I].LonLat)
+					{
+						Ring.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
+					}
+					if (Inside(Ring, Q))
+					{
+						return true;
+					}
+				}
+				return false;
+			};
+			double Clear = 0;
+			while (Clear < 150.0 && InAnyBuilding(Wall + Away * (Clear + 0.5)))
+			{
+				Clear += 2.0;
+			}
+			if (Clear >= 150.0)
+			{
+				continue;
+			}
+			FStand S;
+			S.Ref = G.Ref;
+			const double Out = FMath::RadiansToDegrees(FMath::Atan2(Away.X, Away.Y));
+			Geo::Offset(G.LonLat.Y, G.LonLat.X, Out, Clear + 20.0 - FVector2D::DotProduct(Gl - Wall, Away), S.Lat, S.Lon);
+			S.HeadingDeg = FMath::Fmod(Out + 180.0, 360.0);
+			S.bHasGate = true;
+			S.GateLat = G.LonLat.Y;
+			S.GateLon = G.LonLat.X;
+			St.Add(MoveTemp(S));
+		}
+		FAirport::AssignStandCodes(St);
+		if (!P.IsEmpty() && !Ap->bVectorPavements && Ap->Osm != FAirport::EOsm::Loaded)
+		{
+			Ap->Pavements = MoveTemp(P);
+			Ap->Stands = MoveTemp(St);
+			Ap->bVectorPavements = true;
+			++Ap->PavementsVersion;
+			UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways, aprons and buildings and %d stands from the vector tiles while Overpass is unreachable"), *Ap->Icao, Ap->Pavements.Num(), Ap->Stands.Num());
+		}
+		Then();
+	});
+}
+
 void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands, bool bFailed)
 {
 	if (bFailed)
 	{
-		// No server answered: build without the map data for now (or with the vector tiles' taxiways
-		// and aprons, if those came) and try again after 1, 2, 4 and then every 10 minutes. The game
+		// No server answered: build without the map data for now (or with the vector tiles' stand-in,
+		// if that came) and try again after 1, 2, 4 and then every 10 minutes. The game
 		// mode rebuilds the airport when a retry succeeds.
-		if (!Pavements.IsEmpty() && !A->bVectorPavements)
-		{
-			A->Pavements = MoveTemp(Pavements);
-			A->Stands = MoveTemp(Stands);
-			A->bVectorPavements = true;
-			++A->PavementsVersion;
-			UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways, aprons and buildings and %d stands from the vector tiles while Overpass is unreachable"), *A->Icao, A->Pavements.Num(), A->Stands.Num());
-		}
 		A->bOsmFailed = true;
 		++A->OsmFailures;
 		A->OsmRetryAt = FPlatformTime::Seconds() + FMath::Min(60.0 * FMath::Pow(2.0, A->OsmFailures - 1.0), 600.0);

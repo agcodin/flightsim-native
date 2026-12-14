@@ -110,6 +110,8 @@ private:
 	void NextOsm();
 	void FetchOsm(const FString& File, const FString& Query, const FString& Label, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done);
 	void FinishOsm(FAirport* Airport, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands, bool bFailed = false);
+	/** Fills an airport's pavements, buildings and stands from the vector tiles (unless map data is in), then Then. */
+	void ApplyVectorFallback(FAirport* Airport, TFunction<void()> Then);
 	FString OsmCachePath(const FAirport& Airport, int32 Part) const;
 	TMap<FAirport*, TArray<TFunction<void()>>> OsmWaiting;
 	TArray<TPair<int32, TFunction<void()>>> OsmQueue;   // Overpass queries waiting their turn, with their priority

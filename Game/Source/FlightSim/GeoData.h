@@ -22,6 +22,9 @@ struct FRunway
 {
 	FRunwayEnd Ends[2];
 	double LengthM = 0, WidthM = 0;
+	/** Grass and gravel strips are drawn without paint or lights. */
+	enum class ESurface : uint8 { Paved, Grass, Gravel };
+	ESurface Surface = ESurface::Paved;
 	/** Ellipsoid heights of the two ends, valid once bResolved. */
 	double HeightM[2] = { 0, 0 };
 	bool bResolved = false;

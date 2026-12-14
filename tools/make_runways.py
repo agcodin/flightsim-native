@@ -2,8 +2,9 @@
 
 Usage: python3 -I tools/make_runways.py runways.csv airports.csv airport-frequencies.csv Game/Data/runways.json
 
-Takes every open runway with both ends located that is 3,000 ft or longer, or 1,500 ft or longer
-and paved (asphalt, concrete and the like), so small GA fields with a hard runway are included.
+Takes every open runway with both ends located that is 1,500 ft or longer, except water, snow and
+ice. The thirteenth field of each runway is its surface: 0 paved, 1 grass or turf, 2 gravel, dirt
+or sand.
 Each airport also gets "f", its radio frequencies in MHz by the game's channel names (the first
 one OurAirports lists for each).
 """
@@ -13,11 +14,25 @@ runways_csv, airports_csv, freqs_csv, out = sys.argv[1:5]
 names = {r['ident']: (r['name'], r['iata_code'], r['municipality']) for r in csv.DictReader(open(airports_csv, encoding='utf-8'))}
 
 
-def paved(surface):
+PAVED = ('ASP', 'CON', 'PEM', 'BIT', 'PAV', 'TAR', 'MAC', 'COP', 'BRI')
+GRASS = ('TURF', 'GRASS', 'GRS', 'GRE', 'GRAS')
+GRAVEL = ('GRV', 'GVL', 'GRAVEL', 'DIRT', 'SAND', 'SOIL', 'CLAY', 'COR', 'LAT', 'ROCK', 'EARTH', 'EAR')
+
+
+def surface_code(surface, length):
+    """0 paved, 1 grass, 2 gravel or dirt, by the material named first ("ASPH-TURF" is asphalt with
+    grass beside it). A blank surface counts as paved from 3,000 ft, grass below."""
     s = surface.upper()
-    if any(k in s for k in ('UNPAV', 'GRV', 'GRAVEL', 'TURF', 'GRASS', 'DIRT', 'SAND', 'SOIL')):
-        return False
-    return any(k in s for k in ('ASP', 'CON', 'PEM', 'BIT', 'PAV', 'TAR', 'MAC'))
+    if s.startswith('UNPAV'):
+        return 2
+    first = {}
+    for code, keys in ((0, PAVED), (1, GRASS), (2, GRAVEL)):
+        hits = [s.find(k) for k in keys if k in s]
+        if hits:
+            first[code] = min(hits)
+    if not first:
+        return 0 if length >= 3000 else 1
+    return min(first, key=first.get)
 
 
 def f(x, d=0.0):
@@ -31,7 +46,8 @@ db = {}
 for r in csv.DictReader(open(runways_csv, encoding='utf-8')):
     try:
         length = int(r['length_ft'] or 0)
-        if r['closed'] == '1' or length < 1500 or (length < 3000 and not paved(r['surface'])):
+        s = r['surface'].upper()
+        if r['closed'] == '1' or length < 1500 or any(k in s for k in ('WATER', 'WAT', 'SNOW', 'ICE')):
             continue
         le = [float(r['le_latitude_deg']), float(r['le_longitude_deg'])]
         he = [float(r['he_latitude_deg']), float(r['he_longitude_deg'])]
@@ -41,7 +57,7 @@ for r in csv.DictReader(open(runways_csv, encoding='utf-8')):
     a = db.setdefault(r['airport_ident'], {'name': n[0], 'iata': n[1], 'city': n[2], 'rwy': []})
     a['rwy'].append([r['le_ident'], *le, f(r['le_elevation_ft']), f(r['le_displaced_threshold_ft']),
                      r['he_ident'], *he, f(r['he_elevation_ft']), f(r['he_displaced_threshold_ft']),
-                     length, int(f(r['width_ft'], 150))])
+                     length, int(f(r['width_ft'], 150)), surface_code(r['surface'], length)])
 
 # OurAirports' frequency types, as the game names its stations. A/D is a combined approach and
 # departure; it fills whichever of the two the airport doesn't list on its own.
@@ -65,4 +81,5 @@ for ident, rows in listed.items():
         db[ident]['f'] = freq
 
 json.dump(db, open(out, 'w'), separators=(',', ':'))
-print(len(db), 'airports,', sum('f' in a for a in db.values()), 'with frequencies')
+print(len(db), 'airports,', sum('f' in a for a in db.values()), 'with frequencies,',
+      sum(r[12] > 0 for a in db.values() for r in a['rwy']), 'unpaved runways')

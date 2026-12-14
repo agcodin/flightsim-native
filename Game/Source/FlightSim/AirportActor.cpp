@@ -472,13 +472,31 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		const FRunwayFrame F(R, Geo);
 		const double L = F.Length, HW = R.WidthM / 2;
 		auto P = [&](double T, double D, double Z) { return F.At(T, D, Z) - Centre; };
+		// Mown grass, or packed gravel and dirt, a little darker and smoother than the field around.
+		const FLinearColor Surface = R.Surface == FRunway::ESurface::Grass ? FLinearColor(0.062f, 0.105f, 0.036f)
+			: R.Surface == FRunway::ESurface::Gravel ? FLinearColor(0.2f, 0.18f, 0.14f) : Asphalt;
 
 		// Pavement in 100 m strips, 1.5 m wider than the runway each side.
 		const int32 Strips = FMath::Max(1, FMath::CeilToInt32(L / 100.0));
 		for (int32 S = 0; S < Strips; ++S)
 		{
 			const double T0 = L * S / Strips, T1 = L * (S + 1) / Strips;
-			Paved.Quad(P(T0, -HW - 1.5, 0), P(T0, HW + 1.5, 0), P(T1, HW + 1.5, 0), P(T1, -HW - 1.5, 0), F.Up, Asphalt);
+			if (R.Surface == FRunway::ESurface::Grass)
+			{
+				// Mown in lengthwise stripes about 8 m wide, alternately lighter and darker.
+				const int32 Bands = FMath::Max(2, FMath::RoundToInt32(2 * HW / 8.0));
+				for (int32 B = 0; B < Bands; ++B)
+				{
+					const double D0 = -HW + 2 * HW * B / Bands, D1 = -HW + 2 * HW * (B + 1) / Bands;
+					Paved.Quad(P(T0, D0, 0), P(T0, D1, 0), P(T1, D1, 0), P(T1, D0, 0), F.Up, Surface * (B % 2 ? 0.93f : 1.04f));
+				}
+				continue;
+			}
+			Paved.Quad(P(T0, -HW - 1.5, 0), P(T0, HW + 1.5, 0), P(T1, HW + 1.5, 0), P(T1, -HW - 1.5, 0), F.Up, Surface);
+		}
+		if (R.Surface != FRunway::ESurface::Paved)
+		{
+			continue;   // a grass or gravel strip: no paint
 		}
 
 		// Paint, laid out from each end in its own frame: T from that end, D to the right of a pilot landing there.
@@ -685,6 +703,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		const bool bBig = R.WidthM >= 45;
 		FDirectional& Dirs = Directional.AddDefaulted_GetRef();
 		Dirs.Dir = F.Along;
+		if (R.Surface != FRunway::ESurface::Paved)
+		{
+			continue;   // unlit
+		}
 		// Set 0 is seen looking towards end 1, so by a pilot landing on end 0, and set 1 the other way.
 		// Instances start shrunk to nothing; Tick shows one set.
 		auto DirLight = [&](int32 Set, ELight Colour, const FVector& At, double Size)
@@ -2181,7 +2203,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	for (int32 Ri = 0; Ri < Airport.Runways.Num(); ++Ri)
 	{
 		const FRunway& R = Airport.Runways[Ri];
-		if (R.WidthM < 30 || R.LengthM < 1800)
+		if (R.WidthM < 30 || R.LengthM < 1800 || R.Surface != FRunway::ESurface::Paved)
 		{
 			continue;
 		}

@@ -88,6 +88,11 @@ FAirportDatabase::FAirportDatabase()
 				End.DisplacedM = F[E * 5 + 4]->AsNumber() * FtToM;
 			}
 			R.WidthM = FMath::Max(F[11]->AsNumber(), 50.0) * FtToM;
+			if (F.Num() > 12)
+			{
+				const int32 Code = int32(F[12]->AsNumber());
+				R.Surface = Code == 1 ? FRunway::ESurface::Grass : Code == 2 ? FRunway::ESurface::Gravel : FRunway::ESurface::Paved;
+			}
 			// The listed length can include stopways; the ends' positions are what get drawn.
 			R.LengthM = Geo::DistanceM(R.Ends[0].Lat, R.Ends[0].Lon, R.Ends[1].Lat, R.Ends[1].Lon);
 			if (R.LengthM > 400 && R.LengthM < 6000)

@@ -724,7 +724,7 @@ FString FOpenTerrainServer::CachePath(uint64 K) const
 	return FPaths::ProjectSavedDir() / FString::Printf(TEXT("TerrainCache/%d/%d/%d.png"), int32(K >> 48), int32((K >> 24) & 0xFFFFFF), int32(K & 0xFFFFFF));
 }
 
-TSharedPtr<const FOpenTerrainServer::FHeights> FOpenTerrainServer::Decode(const TArray<uint8>& Png)
+TSharedPtr<const FOpenTerrainServer::FHeights> FOpenTerrainServer::Decode(const TArray<uint8>& Png, uint64 Key)
 {
 	TSharedPtr<IImageWrapper> Image = ImageWrappers->CreateImageWrapper(EImageFormat::PNG);
 	TArray<uint8> Rgba;
@@ -738,6 +738,102 @@ TSharedPtr<const FOpenTerrainServer::FHeights> FOpenTerrainServer::Decode(const 
 	for (int32 P = 0; P < 256 * 256; ++P)
 	{
 		(*H)[P] = Rgba[P * 4] * 256.0f + Rgba[P * 4 + 1] + Rgba[P * 4 + 2] / 256.0f - 32768.0f;
+	}
+	const int32 Zoom = int32(Key >> 48), TileY = int32(Key & 0xFFFFFF);
+	if (Zoom < 12)
+	{
+		return H;
+	}
+	// Some coastal tiles (Jamaica Bay, for one) hold blocks of garbage: specks thousands of metres deep
+	// beside sea-level water, fringed by smooth false ramps tens of metres high. At 30 m a pixel or
+	// finer no real seabed drops 250 m at the shore, so each speck is grown through the ground round
+	// it that isn't sea level, out to 60 m, and the whole patch is filled from the ground around it,
+	// working inwards from the edge that touches water or low ground.
+	TArray<float>& V = *H;
+	const double TileLat = FMath::RadiansToDegrees(FMath::Atan(FMath::Sinh(PI - 2.0 * PI * (TileY + 0.5) / double(1 << Zoom))));
+	const double PixelM = 156543.03 * FMath::Cos(FMath::DegreesToRadians(TileLat)) / double(1 << Zoom);
+	const int32 Cap = FMath::Max(1, int32(60.0 / PixelM));
+	TArray<int16> Dist;
+	Dist.Init(-1, 256 * 256);
+	TArray<int32> Queue;
+	for (int32 P = 0; P < 256 * 256; ++P)
+	{
+		if (V[P] <= -250.0f)
+		{
+			Dist[P] = 0;
+			Queue.Add(P);
+		}
+	}
+	if (Queue.IsEmpty())
+	{
+		return H;
+	}
+	auto Neighbours = [](int32 P, auto&& Visit)
+	{
+		const int32 X = P % 256, Y = P / 256;
+		for (int32 J = FMath::Max(Y - 1, 0); J <= FMath::Min(Y + 1, 255); ++J)
+		{
+			for (int32 I = FMath::Max(X - 1, 0); I <= FMath::Min(X + 1, 255); ++I)
+			{
+				if (I != X || J != Y)
+				{
+					Visit(J * 256 + I);
+				}
+			}
+		}
+	};
+	for (int32 Q = 0; Q < Queue.Num(); ++Q)
+	{
+		const int32 P = Queue[Q];
+		if (Dist[P] < Cap)
+		{
+			Neighbours(P, [&](int32 N)
+			{
+				if (Dist[N] < 0 && (V[N] < -2.0f || V[N] > 0.4f))
+				{
+					Dist[N] = Dist[P] + 1;
+					Queue.Add(N);
+				}
+			});
+		}
+	}
+	// Fill: seed with the patch's pixels that touch sound ground below 20 m, then work inwards, each
+	// pixel taking the mean of its sound (or already filled) neighbours.
+	TArray<int32> Fill;
+	TBitArray<> Queued(false, 256 * 256);
+	for (const int32 P : Queue)
+	{
+		bool bShore = false;
+		Neighbours(P, [&](int32 N) { bShore |= Dist[N] < 0 && FMath::Abs(V[N]) < 20.0f; });
+		if (bShore)
+		{
+			Fill.Add(P);
+			Queued[P] = true;
+		}
+	}
+	for (int32 F = 0; F < Fill.Num(); ++F)
+	{
+		const int32 P = Fill[F];
+		double Sum = 0;
+		int32 Count = 0;
+		Neighbours(P, [&](int32 N)
+		{
+			if (Dist[N] < 0)
+			{
+				Sum += V[N];
+				++Count;
+			}
+			else if (!Queued[N])
+			{
+				Fill.Add(N);
+				Queued[N] = true;
+			}
+		});
+		if (Count > 0)
+		{
+			V[P] = float(Sum / Count);
+			Dist[P] = -1;   // sound from here on
+		}
 	}
 	return H;
 }
@@ -793,11 +889,11 @@ void FOpenTerrainServer::Request(uint64 K, TFunction<void()> OnReady)
 	};
 	if (IFileManager::Get().FileExists(*File))
 	{
-		Async(EAsyncExecution::ThreadPool, [File, Finish]
+		Async(EAsyncExecution::ThreadPool, [File, Finish, K]
 		{
 			TArray<uint8> Png;
 			FFileHelper::LoadFileToArray(Png, *File);
-			Finish(Decode(Png));
+			Finish(Decode(Png, K));
 		});
 		return;
 	}
@@ -806,7 +902,7 @@ void FOpenTerrainServer::Request(uint64 K, TFunction<void()> OnReady)
 	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Http = FHttpModule::Get().CreateRequest();
 	Http->SetURL(Url);
 	Http->SetVerb(TEXT("GET"));
-	Http->OnProcessRequestComplete().BindLambda([File, Finish](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk)
+	Http->OnProcessRequestComplete().BindLambda([File, Finish, K](FHttpRequestPtr, FHttpResponsePtr Resp, bool bOk)
 	{
 		if (!bOk || !Resp || Resp->GetResponseCode() != 200)
 		{
@@ -814,9 +910,9 @@ void FOpenTerrainServer::Request(uint64 K, TFunction<void()> OnReady)
 			return;
 		}
 		TArray<uint8> Png = Resp->GetContent();
-		Async(EAsyncExecution::ThreadPool, [Png = MoveTemp(Png), File, Finish]
+		Async(EAsyncExecution::ThreadPool, [Png = MoveTemp(Png), File, Finish, K]
 		{
-			TSharedPtr<const FHeights> H = Decode(Png);
+			TSharedPtr<const FHeights> H = Decode(Png, K);
 			if (H)
 			{
 				FFileHelper::SaveArrayToFile(Png, *File);

@@ -87,7 +87,8 @@ private:
 	/** Calls OnReady on the game thread once the tile is in Tiles (as heights, or null if it failed). */
 	void Request(uint64 Key, TFunction<void()> OnReady);
 	void Store(uint64 Key, TSharedPtr<const FHeights> Heights);
-	static TSharedPtr<const FHeights> Decode(const TArray<uint8>& Png);
+	/** A terrarium PNG's heights, cleaned of the corrupt pixels some zoom 12+ tiles carry at the coast. */
+	static TSharedPtr<const FHeights> Decode(const TArray<uint8>& Png, uint64 Key);
 	FString CachePath(uint64 Key) const;
 
 	TSharedPtr<IHttpRouter> Router;

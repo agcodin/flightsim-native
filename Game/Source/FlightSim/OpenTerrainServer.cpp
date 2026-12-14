@@ -1468,6 +1468,99 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 			St.Add(MoveTemp(S));
 			P[BestI].Use = FPavement::EUse::Terminal;   // a building with gates on it: glass and steel
 		}
+		// The uses the tiles don't carry, guessed. Outlines touching a terminal's are part of it
+		// (a concourse and its hub come as separate pieces); a big, low hall with no gates on an
+		// apron's edge is a hangar.
+		TArray<TArray<FVector2D>> Aprons;
+		for (int32 I = 0; I < Paved; ++I)
+		{
+			if (P[I].Kind == FPavement::EKind::Apron)
+			{
+				TArray<FVector2D>& A = Aprons.AddDefaulted_GetRef();
+				for (const FVector2D& LL : P[I].LonLat)
+				{
+					A.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
+				}
+			}
+		}
+		auto EdgeDistance = [](const TArray<FVector2D>& Ring, const FVector2D& Q)
+		{
+			double Best = 1e9;
+			for (int32 K = 0; K + 1 < Ring.Num(); ++K)
+			{
+				const FVector2D E = Ring[K + 1] - Ring[K];
+				const double T = E.SizeSquared() > 0 ? FMath::Clamp(FVector2D::DotProduct(Q - Ring[K], E) / E.SizeSquared(), 0.0, 1.0) : 0.0;
+				Best = FMath::Min(Best, FVector2D::Distance(Q, Ring[K] + E * T));
+			}
+			return Best;
+		};
+		auto Touch = [&](const FOutline& A, const FOutline& B)
+		{
+			if (!A.Box.ExpandBy(3.0).Intersect(B.Box))
+			{
+				return false;
+			}
+			for (const FVector2D& Q : A.Ring)
+			{
+				if (Inside(B.Ring, Q) || EdgeDistance(B.Ring, Q) < 3.0)
+				{
+					return true;
+				}
+			}
+			for (const FVector2D& Q : B.Ring)
+			{
+				if (Inside(A.Ring, Q))
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+		int32 Joined = 0, Hangars = 0;
+		for (bool bGrew = true; bGrew;)
+		{
+			bGrew = false;
+			for (int32 I = 0; I < Outlines.Num(); ++I)
+			{
+				FPavement& B = P[Paved + I];
+				if (B.Use != FPavement::EUse::Terminal && Outlines.ContainsByPredicate([&](const FOutline& O)
+					{ const int32 J = int32(&O - Outlines.GetData()); return J != I && P[Paved + J].Use == FPavement::EUse::Terminal && Touch(Outlines[I], O); }))
+				{
+					B.Use = FPavement::EUse::Terminal;
+					bGrew = true;
+					++Joined;
+				}
+			}
+		}
+		for (int32 I = 0; I < Outlines.Num(); ++I)
+		{
+			FPavement& B = P[Paved + I];
+			double Area = 0;
+			for (int32 K = 0; K + 1 < Outlines[I].Ring.Num(); ++K)
+			{
+				Area += FVector2D::CrossProduct(Outlines[I].Ring[K], Outlines[I].Ring[K + 1]) / 2;
+			}
+			if (B.Use == FPavement::EUse::Other && FMath::Abs(Area) > 1500.0 && B.HeightM <= 25.0
+				&& Aprons.ContainsByPredicate([&](const TArray<FVector2D>& A) { return EdgeDistance(A, Outlines[I].Mid) < 25.0 + FMath::Sqrt(FMath::Abs(Area)) / 2; }))
+			{
+				B.Use = FPavement::EUse::Hangar;
+				++Hangars;
+			}
+		}
+		// Unnamed taxiways that run across an apron are taxilanes, narrower than the taxiways.
+		for (int32 I = 0; I < Paved; ++I)
+		{
+			FPavement& T = P[I];
+			if (!T.IsArea() && T.Ref.IsEmpty() && T.LonLat.Num() >= 2)
+			{
+				const FVector2D Mid = Geo::ToLocal(Ap->Lat, Ap->Lon, (T.LonLat[0].Y + T.LonLat.Last().Y) / 2, (T.LonLat[0].X + T.LonLat.Last().X) / 2);
+				if (Aprons.ContainsByPredicate([&](const TArray<FVector2D>& A) { return Inside(A, Mid); }))
+				{
+					T.WidthM = FMath::Max(7.5, 0.65 * Width);
+				}
+			}
+		}
+		UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d buildings joined to terminals, %d taken for hangars"), *Ap->Icao, Joined, Hangars);
 		FAirport::AssignStandCodes(St);
 		if (!P.IsEmpty() && !Ap->bVectorPavements && Ap->Osm != FAirport::EOsm::Loaded)
 		{

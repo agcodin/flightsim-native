@@ -518,6 +518,10 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 					// scenery pick its own spread of heights for those instead.
 					B.HeightM = Height > 5.01 ? Height : 0.0;
 					B.MinHeightM = MinHeight;
+					// A seed from the first corner, as the Overture tiles carry, for each building's own
+					// roof colour, shade and garden trees (with 0 for all, every house matched). Kept
+					// under 0x10000 so it never matches the OpenStreetMap ids airports draw.
+					B.OsmId = int64(HashCombine(GetTypeHash(LonLat[0].X), GetTypeHash(LonLat[0].Y)) & 0xFFFF);
 					B.LonLat = MoveTemp(LonLat);
 					Out.Buildings.Add(MoveTemp(B));
 				}

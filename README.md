@@ -24,7 +24,7 @@ Airbus A320-200 and the Cessna 172S.
 - `Game/`: the Unreal 5.8 project (`FlightSim.uproject`) with the JSBSim plugin in `Game/Plugins` and the aircraft pawn in `Game/Source/FlightSim`
 - `tools/stage_jsbsim.sh`: copies JSBSim's headers, library and our `FDM/` files into the plugin
 - `tools/install_cesium.sh`: downloads, checks and unpacks Cesium for Unreal into `Game/Plugins`, with the Xcode 27 fix
-- `Game/Data/`: the airport list (`runways.json`, from `tools/make_runways.py`) and the EGM96 geoid table (`egm96_30min.bin`, from `tools/make_geoid.py`)
+- `Game/Data/`: the airport list with runways and radio frequencies (`runways.json`, from `tools/make_runways.py`) and the EGM96 geoid table (`egm96_30min.bin`, from `tools/make_geoid.py`)
 
 ## Building the 777 model
 
@@ -409,7 +409,15 @@ taxi" and so on. The controller answers and the pilot reads the clearance back.
 
 Each station is heard within 50 NM of its airport (ground, tower, ATIS and the AI traffic's calls),
 or 100 NM for approach and departure. On auto-tune the radio moves to departure at the hand-off, so
-JFK tower's traffic no longer follows you up the coast. On a planned flight, the ILS request waits
+JFK tower's traffic no longer follows you up the coast.
+
+The stations use their real frequencies from OurAirports (7,087 airports have them), and the
+hand-offs read them out ("contact tower 119.1"). The radio and VHF L on the 777's radio panel
+follow each other. Each hand-off or station picked in the ATC panel sets VHF L to that station, and
+a frequency dialled on VHF L (TUNE, then TRANSFER) tunes the nearest station in range that uses it.
+At SFO, swapping in 121.9 tunes Concord ground. A frequency no station in range uses shows as "no
+station in range", and nothing is heard. Where an untowered field lists no tower or ground, its
+CTAF stands in. On a planned flight, the ILS request waits
 for the arrival, and it needs the runway within 50 NM anyway. **Mute ATC** in the ATC panel
 silences the radio but keeps the messages on screen.
 
@@ -590,7 +598,10 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   that isn't at sea level, out to 60 m, and the patch is filled in from the ground around it, which
   took away the mounds that stood on the bay shore. If the port is taken it tries the next nine.
 - **Imagery.** Esri World Imagery tiles drape over that terrain through a URL template overlay.
-- **Runways.** `AirportActor.cpp` builds every runway of 3,000 ft or more from OurAirports' data.
+- **Runways.** `AirportActor.cpp` builds every runway of 3,000 ft or more from OurAirports' data,
+  and paved ones down to 1,500 ft, which brings in 663 small GA fields such as Palo Alto and San
+  Carlos. Rebuild the list with `python3 -I tools/make_runways.py runways.csv airports.csv
+  airport-frequencies.csv Game/Data/runways.json` from OurAirports' CSV files.
   Each gets a paved surface with collision and FAA-style paint, which means threshold keys, the
   number and L/C/R letter, centreline dashes, aiming points, touchdown zone bars and edge lines.
   The paint follows the Earth's curve between the two ends. The terrain server flattens the ground

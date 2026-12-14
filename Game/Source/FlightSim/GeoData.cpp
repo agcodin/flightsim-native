@@ -87,10 +87,10 @@ FAirportDatabase::FAirportDatabase()
 				End.ElevationFt = F[E * 5 + 3]->AsNumber();
 				End.DisplacedM = F[E * 5 + 4]->AsNumber() * FtToM;
 			}
-			R.WidthM = FMath::Max(F[11]->AsNumber(), 60.0) * FtToM;
+			R.WidthM = FMath::Max(F[11]->AsNumber(), 50.0) * FtToM;
 			// The listed length can include stopways; the ends' positions are what get drawn.
 			R.LengthM = Geo::DistanceM(R.Ends[0].Lat, R.Ends[0].Lon, R.Ends[1].Lat, R.Ends[1].Lon);
-			if (R.LengthM > 500 && R.LengthM < 6000)
+			if (R.LengthM > 400 && R.LengthM < 6000)
 			{
 				Airport.Runways.Add(MoveTemp(R));
 			}
@@ -98,6 +98,13 @@ FAirportDatabase::FAirportDatabase()
 		if (Airport.Runways.IsEmpty())
 		{
 			continue;
+		}
+		if (const TSharedPtr<FJsonObject>* F; A->TryGetObjectField(TEXT("f"), F))
+		{
+			for (const auto& Station : (*F)->Values)
+			{
+				Airport.Frequencies.Add(FString(Station.Key), Station.Value->AsNumber());
+			}
 		}
 		for (const FRunway& R : Airport.Runways)
 		{

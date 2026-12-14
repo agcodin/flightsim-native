@@ -127,6 +127,12 @@ private:
 	double AtcStart = -1;
 	FString TunedIcao, TunedChannel = TEXT("GROUND");
 	bool bAutoTune = true, bAtcMuted = false;
+	/** VHF L as last set or seen, to tell when the player dials a new frequency; set when it matches no station in range. */
+	double SeenVhfL = -1, TunedOffMhz = 0;
+	/** The frequency of a station ("KJFK TOWER"), with an untowered field's CTAF standing in for its tower and ground; 0 when unknown. */
+	static double StationMhz(const FString& Station);
+	/** Sets VHF L to the tuned station's frequency, when it has one. */
+	void PushVhf(AAircraftPawn* Plane);
 	int32 AtisSeen = 0;
 
 public:
@@ -135,7 +141,7 @@ public:
 	/** The frequency the radio listens to: an airport and one of its facilities (GROUND, TOWER,
 	 *  DEPARTURE, APPROACH or ATIS). Other aircraft are heard only on it. On auto it follows the
 	 *  station that last talked with the player. */
-	FString GetTunedStation() const { return TunedIcao + TEXT(" ") + TunedChannel; }
+	FString GetTunedStation() const { return TunedOffMhz > 0 ? FString::Printf(TEXT("%.3f, no station in range"), TunedOffMhz) : TunedIcao + TEXT(" ") + TunedChannel; }
 	void TuneRadio(const FString& Icao, const FString& Channel);
 	void SetAutoTune(bool bOn) { bAutoTune = bOn; }
 	bool IsAutoTune() const { return bAutoTune; }

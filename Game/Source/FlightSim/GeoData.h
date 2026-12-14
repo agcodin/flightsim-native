@@ -83,6 +83,10 @@ struct FAirport
 {
 	FString Icao, Name, City;
 	double Lat = 0, Lon = 0;  // mean of the runway ends
+	/** Radio frequencies in MHz by station (TOWER, GROUND, APPROACH, DEPARTURE, CLEARANCE, ATIS, CTAF, UNICOM), from OurAirports. */
+	TMap<FString, double> Frequencies;
+	/** The frequency of one of its stations, or 0 when OurAirports lists none. */
+	double FrequencyMhz(const FString& Station) const { const double* F = Frequencies.Find(Station.ToUpper()); return F ? *F : 0.0; }
 	TArray<FRunway> Runways;
 	FBox2D Bounds = FBox2D(ForceInit);  // runway ends, X longitude, Y latitude
 
@@ -136,8 +140,9 @@ struct FAirport
 };
 
 /**
- * The airports in Game/Data/runways.json: every open runway of 3,000 ft or more in OurAirports
- * (public domain), built by tools/make_runways.py.
+ * The airports in Game/Data/runways.json: every open runway in OurAirports (public domain) of
+ * 3,000 ft or more, or 1,500 ft or more and paved, with each airport's radio frequencies; built by
+ * tools/make_runways.py.
  */
 class FLIGHTSIM_API FAirportDatabase
 {

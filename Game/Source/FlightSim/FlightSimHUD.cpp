@@ -570,6 +570,8 @@ namespace
 
 	using FlightRadio::Digits;
 	using FlightRadio::Phonetic;
+	using FlightRadio::FrequencyText;
+	using FlightRadio::FrequencySpoken;
 }
 
 void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
@@ -601,6 +603,45 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	{
 		TunedIcao = Icao;
 	}
+	// VHF L and the tuned station follow each other. A frequency dialled on VHF L tunes the nearest
+	// station in range that uses it (approach and departure out to 100 nm, the rest 50).
+	AAircraftPawn* RadioPlane = Cast<AAircraftPawn>(GetOwningPawn());
+	if (RadioPlane && SeenVhfL < 0)
+	{
+		PushVhf(RadioPlane);
+		SeenVhfL = RadioPlane->GetVhfActive(0);
+	}
+	else if (RadioPlane && FMath::Abs(RadioPlane->GetVhfActive(0) - SeenVhfL) > 0.0005)
+	{
+		SeenVhfL = RadioPlane->GetVhfActive(0);
+		static const TCHAR* Order[] = { TEXT("TOWER"), TEXT("GROUND"), TEXT("APPROACH"), TEXT("DEPARTURE"), TEXT("CLEARANCE"), TEXT("ATIS"), TEXT("CTAF"), TEXT("UNICOM") };
+		double BestNm = 1e9;
+		FString BestIcao, BestChannel;
+		for (const FAirport* Ap : FAirportDatabase::Get().Near(St.Latitude, St.Longitude, 100.0 * 1852.0))
+		{
+			double Unused;
+			const double Nm = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, Ap->Lat, Ap->Lon, Unused) / 1852.0;
+			for (const TCHAR* Ch : Order)
+			{
+				const bool bRadar = FCString::Strcmp(Ch, TEXT("APPROACH")) == 0 || FCString::Strcmp(Ch, TEXT("DEPARTURE")) == 0;
+				if (FMath::Abs(Ap->FrequencyMhz(Ch) - SeenVhfL) < 0.003 && Nm <= (bRadar ? 100.0 : 50.0) && Nm < BestNm)
+				{
+					BestNm = Nm;
+					BestIcao = Ap->Icao;
+					BestChannel = Ch;
+					break;
+				}
+			}
+		}
+		bAutoTune = false;
+		TunedOffMhz = BestIcao.IsEmpty() ? SeenVhfL : 0.0;
+		if (!BestIcao.IsEmpty())
+		{
+			TunedIcao = BestIcao;
+			TunedChannel = BestChannel;
+		}
+		UE_LOG(LogTemp, Log, TEXT("VHF L %.3f: tuned to %s"), SeenVhfL, *GetTunedStation());
+	}
 	// The player's own exchanges retune the radio on auto, so it follows the hand-offs.
 	auto AutoTune = [&](const FString& Station)
 	{
@@ -609,7 +650,14 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		{
 			TunedIcao = A;
 			TunedChannel = B;
+			PushVhf(RadioPlane);
 		}
+	};
+	// " 119.1" and its spoken form after "contact tower", when the station's frequency is known.
+	auto ContactFreq = [](const FString& Station, bool bSpoken)
+	{
+		const double Mhz = StationMhz(Station);
+		return Mhz <= 0 ? FString() : TEXT(" ") + (bSpoken ? FrequencySpoken(Mhz) : FrequencyText(Mhz));
 	};
 	// A station is heard within 50 nm of its airport; approach and departure radar a little further.
 	auto InRange = [&](const FString& Station)
@@ -935,12 +983,16 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	if (bAtcTakeoff && !bAtcDeparture && !bGround && Radio > 1500.0 && St.AltitudeRateFtps > 0.0)
 	{
 		bAtcDeparture = true;
+		const FString Dep = Icao + TEXT(" DEPARTURE");
+		Transmit(TowerStn, FString::Printf(TEXT("%s, contact departure%s. Good day."), CallsignText, *ContactFreq(Dep, false)),
+			FString::Printf(TEXT("%s, contact departure%s. Good day."), Callsign, *ContactFreq(Dep, true)));
+		// After the tower's call, which would otherwise tune the radio back to the tower.
 		if (bAutoTune)
 		{
 			TunedIcao = Icao;
 			TunedChannel = TEXT("DEPARTURE");
+			PushVhf(RadioPlane);
 		}
-		Transmit(TowerStn, FString::Printf(TEXT("%s, contact departure. Good day."), CallsignText), FString::Printf(TEXT("%s, contact departure. Good day."), Callsign));
 	}
 	// Arming the approach (X) without having asked still gets the clearance.
 	if (!bAtcApproach && !bGround && Plane->GetAutopilot().bApproach)
@@ -953,7 +1005,9 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	if (bAtcApproach && !bTowerHandoff && !bAtcLand && !bGround && Radio < 3500.0 && Plane->GetIlsDeviation(Loc, Gs) && FMath::Abs(Loc) < 2.0)
 	{
 		bTowerHandoff = true;
-		Transmit(AppIcao + TEXT(" APPROACH"), FString::Printf(TEXT("%s, contact tower."), CallsignText), FString::Printf(TEXT("%s, contact tower."), Callsign));
+		const FString Twr = AppIcao + TEXT(" TOWER");
+		Transmit(AppIcao + TEXT(" APPROACH"), FString::Printf(TEXT("%s, contact tower%s."), CallsignText, *ContactFreq(Twr, false)),
+			FString::Printf(TEXT("%s, contact tower%s."), Callsign, *ContactFreq(Twr, true)));
 	}
 	// The planned flight checks in with the tower by itself and is cleared to land.
 	if (bTowerHandoff && !bAtcLand && !bGround && Plane->IsOnFlight() && Radio < 2500.0)
@@ -968,8 +1022,9 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 	if (bLanded && !bAtcVacate && bGround && St.GroundSpeedKts < 40.0)
 	{
 		bAtcVacate = true;
-		Transmit(AppIcao.IsEmpty() ? TowerStn : AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, turn off when able, contact ground."), CallsignText),
-			FString::Printf(TEXT("%s, turn off when able, contact ground."), Callsign));
+		const FString Gnd = (AppIcao.IsEmpty() ? Icao : AppIcao) + TEXT(" GROUND");
+		Transmit(AppIcao.IsEmpty() ? TowerStn : AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, turn off when able, contact ground%s."), CallsignText, *ContactFreq(Gnd, false)),
+			FString::Printf(TEXT("%s, turn off when able, contact ground%s."), Callsign, *ContactFreq(Gnd, true)));
 	}
 
 	// I: the ATIS of the nearest airport within 40 km, from the sim's own weather (-Wind=, -Clouds=,
@@ -1160,6 +1215,46 @@ TArray<FString> AFlightSimHUD::GetRadioLog(int32 Max) const
 	return Out;
 }
 
+double AFlightSimHUD::StationMhz(const FString& Station)
+{
+	FString A, B;
+	const FAirport* Ap = Station.Split(TEXT(" "), &A, &B) ? FAirportDatabase::Get().Find(A) : nullptr;
+	if (!Ap)
+	{
+		return 0.0;
+	}
+	// Where a facility isn't listed, the one that does its job: an untowered field's CTAF for its
+	// tower and ground, the tower for ground, approach for departure and the other way round.
+	TArray<FString> Try = { B };
+	if (B == TEXT("GROUND")) { Try.Append({ TEXT("TOWER"), TEXT("CTAF"), TEXT("UNICOM") }); }
+	if (B == TEXT("TOWER")) { Try.Append({ TEXT("CTAF"), TEXT("UNICOM") }); }
+	if (B == TEXT("DEPARTURE")) { Try.Add(TEXT("APPROACH")); }
+	if (B == TEXT("APPROACH")) { Try.Add(TEXT("DEPARTURE")); }
+	for (const FString& T : Try)
+	{
+		if (const double F = Ap->FrequencyMhz(T); F > 0)
+		{
+			return F;
+		}
+	}
+	return 0.0;
+}
+
+void AFlightSimHUD::PushVhf(AAircraftPawn* Plane)
+{
+	TunedOffMhz = 0;
+	const double Mhz = StationMhz(TunedIcao + TEXT(" ") + TunedChannel);
+	if (Plane && Mhz > 0)
+	{
+		if (FMath::Abs(Plane->GetVhfActive(0) - Mhz) > 0.0005)
+		{
+			UE_LOG(LogTemp, Log, TEXT("VHF L set to %.3f for %s %s"), Mhz, *TunedIcao, *TunedChannel);
+		}
+		Plane->SetVhfActive(0, Mhz);
+		SeenVhfL = Mhz;
+	}
+}
+
 void AFlightSimHUD::TuneRadio(const FString& Icao, const FString& Channel)
 {
 	if (!Icao.TrimStartAndEnd().IsEmpty())
@@ -1171,6 +1266,7 @@ void AFlightSimHUD::TuneRadio(const FString& Icao, const FString& Channel)
 		TunedChannel = Channel.ToUpper();
 	}
 	bAutoTune = false;
+	PushVhf(Cast<AAircraftPawn>(GetOwningPawn()));
 }
 
 void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)

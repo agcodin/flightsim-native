@@ -1,22 +1,68 @@
-"""Builds public/data/runways.json from OurAirports (public domain) for runways >= 3000 ft with both ends located."""
-import csv, json, sys, pathlib
-runways_csv, airports_csv, out = sys.argv[1:4]
+"""Builds Game/Data/runways.json from OurAirports (public domain).
+
+Usage: python3 -I tools/make_runways.py runways.csv airports.csv airport-frequencies.csv Game/Data/runways.json
+
+Takes every open runway with both ends located that is 3,000 ft or longer, or 1,500 ft or longer
+and paved (asphalt, concrete and the like), so small GA fields with a hard runway are included.
+Each airport also gets "f", its radio frequencies in MHz by the game's channel names (the first
+one OurAirports lists for each).
+"""
+import csv, json, sys
+
+runways_csv, airports_csv, freqs_csv, out = sys.argv[1:5]
 names = {r['ident']: (r['name'], r['iata_code'], r['municipality']) for r in csv.DictReader(open(airports_csv, encoding='utf-8'))}
+
+
+def paved(surface):
+    s = surface.upper()
+    if any(k in s for k in ('UNPAV', 'GRV', 'GRAVEL', 'TURF', 'GRASS', 'DIRT', 'SAND', 'SOIL')):
+        return False
+    return any(k in s for k in ('ASP', 'CON', 'PEM', 'BIT', 'PAV', 'TAR', 'MAC'))
+
+
+def f(x, d=0.0):
+    try:
+        return float(x)
+    except ValueError:
+        return d
+
+
 db = {}
 for r in csv.DictReader(open(runways_csv, encoding='utf-8')):
     try:
-        if r['closed'] == '1' or int(r['length_ft'] or 0) < 3000: continue
+        length = int(r['length_ft'] or 0)
+        if r['closed'] == '1' or length < 1500 or (length < 3000 and not paved(r['surface'])):
+            continue
         le = [float(r['le_latitude_deg']), float(r['le_longitude_deg'])]
         he = [float(r['he_latitude_deg']), float(r['he_longitude_deg'])]
     except ValueError:
         continue
-    def f(x, d=0.0):
-        try: return float(x)
-        except ValueError: return d
     n = names.get(r['airport_ident'], ('', '', ''))
     a = db.setdefault(r['airport_ident'], {'name': n[0], 'iata': n[1], 'city': n[2], 'rwy': []})
     a['rwy'].append([r['le_ident'], *le, f(r['le_elevation_ft']), f(r['le_displaced_threshold_ft']),
                      r['he_ident'], *he, f(r['he_elevation_ft']), f(r['he_displaced_threshold_ft']),
-                     int(r['length_ft']), int(f(r['width_ft'], 150))])
+                     length, int(f(r['width_ft'], 150))])
+
+# OurAirports' frequency types, as the game names its stations. A/D is a combined approach and
+# departure; it fills whichever of the two the airport doesn't list on its own.
+CHANNELS = [('TOWER', ('TWR',)), ('GROUND', ('GND',)), ('APPROACH', ('APP', 'A/D', 'ARR')), ('DEPARTURE', ('DEP', 'A/D')),
+            ('CLEARANCE', ('CLD', 'DEL', 'CLNC')), ('ATIS', ('ATIS',)), ('CTAF', ('CTAF',)), ('UNICOM', ('UNIC', 'UNICOM'))]
+listed = {}
+for r in csv.DictReader(open(freqs_csv, encoding='utf-8')):
+    if r['airport_ident'] in db:
+        mhz = f(r['frequency_mhz'])
+        if 118.0 <= mhz <= 137.0:   # the comm band (some ATIS is on a VOR, which the VHF radios can't tune)
+            listed.setdefault(r['airport_ident'], []).append((r['type'].strip().upper(), round(mhz, 3)))
+for ident, rows in listed.items():
+    freq = {}
+    for channel, types in CHANNELS:
+        for t in types:   # the channel's own type before the combined one
+            hit = next((mhz for typ, mhz in rows if typ == t), None)
+            if hit is not None:
+                freq[channel] = hit
+                break
+    if freq:
+        db[ident]['f'] = freq
+
 json.dump(db, open(out, 'w'), separators=(',', ':'))
-print(len(db), 'airports')
+print(len(db), 'airports,', sum('f' in a for a in db.values()), 'with frequencies')

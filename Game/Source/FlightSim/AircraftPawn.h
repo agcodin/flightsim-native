@@ -159,6 +159,9 @@ public:
 	FString GetCockpitPositionNameOn(const TCHAR* Panel, const TCHAR* Name) const;
 	/** The VHF L receive volume on the audio panels, 0 to 1 (the ATC radio is VHF L). */
 	float GetRadioVolume() const;
+	/** A VHF radio's active frequency in MHz (0 left, 1 centre, 2 right). The HUD's ATC tunes VHF L and follows what is dialled on it. */
+	double GetVhfActive(int32 R) const { return VhfActive[FMath::Clamp(R, 0, 2)]; }
+	void SetVhfActive(int32 R, double Mhz) { VhfActive[FMath::Clamp(R, 0, 2)] = Mhz; }
 	/** The same for the interphone (VOL INT), which carries the cabin crew. */
 	float GetInterphoneVolume() const;
 	/** A pilot's audio panel has VHF L selected to transmit on. */

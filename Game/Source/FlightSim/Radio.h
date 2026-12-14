@@ -32,6 +32,25 @@ namespace FlightRadio
 		return FString::Join(Words, TEXT(" "));
 	}
 
+	/** A frequency as written, with trailing zeros dropped: 119.1, 121.65, 128.325. */
+	inline FString FrequencyText(double Mhz)
+	{
+		FString T = FString::Printf(TEXT("%.3f"), Mhz);
+		while (T.EndsWith(TEXT("0")) && !T.EndsWith(TEXT(".0")))
+		{
+			T.LeftChopInline(1);
+		}
+		return T;
+	}
+
+	/** A frequency as controllers read it: "one one niner point one". */
+	inline FString FrequencySpoken(double Mhz)
+	{
+		FString Whole, Frac;
+		FrequencyText(Mhz).Split(TEXT("."), &Whole, &Frac);
+		return Digits(Whole) + TEXT(" point ") + Digits(Frac);
+	}
+
 	/** Taxiway names as spoken: letters in the phonetic alphabet, numbers as digits. */
 	inline FString Phonetic(const FString& Ref)
 	{

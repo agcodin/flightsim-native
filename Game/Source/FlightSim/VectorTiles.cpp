@@ -234,8 +234,11 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 			else if (LF == 5 && LT == 0) { Extent = double(Layer.Varint()); }
 			else { Layer.Skip(LT); }
 		}
-		const bool bBuilding = Name == TEXT("building"), bLandcover = Name == TEXT("landcover"), bPark = Name == TEXT("park");
-		if (!bBuilding && !bLandcover && !bPark)
+		// Woods and city parks both come from landcover (wood, and grass of subclass park or garden).
+		// The park layer is left alone: it holds nature reserves, protected areas and marine parks,
+		// which cover salt ponds, marsh and sea that should carry no trees.
+		const bool bBuilding = Name == TEXT("building"), bLandcover = Name == TEXT("landcover");
+		if (!bBuilding && !bLandcover)
 		{
 			continue;
 		}
@@ -262,7 +265,7 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 				continue;
 			}
 			double Height = 0, MinHeight = 0;
-			FString Class;
+			FString Class, Subclass;
 			bool bHide = false;
 			for (int32 K = 0; K + 1 < Tags.Num(); K += 2)
 			{
@@ -275,9 +278,11 @@ void VectorTiles::Decode(const TArray<uint8>& Raw, int32 Z, int32 X, int32 Y, FV
 				if (Key == TEXT("render_height")) { Height = V.Num; }
 				else if (Key == TEXT("render_min_height")) { MinHeight = V.Num; }
 				else if (Key == TEXT("class")) { Class = V.Str; }
+				else if (Key == TEXT("subclass")) { Subclass = V.Str; }
 				else if (Key == TEXT("hide_3d")) { bHide = V.Num != 0 || V.Str == TEXT("true"); }
 			}
-			if (bLandcover && Class != TEXT("wood") && Class != TEXT("forest"))
+			const bool bPark = bLandcover && (Subclass == TEXT("park") || Subclass == TEXT("garden"));
+			if (bLandcover && !bPark && Class != TEXT("wood") && Class != TEXT("forest"))
 			{
 				continue;
 			}

@@ -874,7 +874,9 @@ light and a dim flood light comes on. The 777's eye sits 2.28 m behind the nose 
 the centreline, from Boeing's airport planning manual, and its windows follow that manual's vision
 angles (21 degrees down over the nose, 32 up, and 125 to the side).
 `-Cockpit` starts in it, `-CockpitLook=` and `-CockpitPitch=` aim it and `-CockpitFov=` zooms it, and
-`-ScreenBrightness=` sets the screens' daytime brightness (250 by default).
+`-ScreenBrightness=` sets the screens' daytime brightness (600 by default). From day to night they
+dim in steps of exposure, as the camera's exposure does, to 0.35 in the dark, so they stay readable
+at dusk instead of burning out white.
 
 ![The 777 flight deck on runway 28L at SFO](docs/screens/cockpit_777.png)
 

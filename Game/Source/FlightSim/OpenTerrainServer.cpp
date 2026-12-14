@@ -1389,6 +1389,19 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 		// A stand at each gate on those buildings: the nose 20 m out from the nearest wall,
 		// facing it (the tiles carry no stop lines).
 		TArray<FStand> St;
+		struct FOutline { TArray<FVector2D> Ring; FVector2D Mid; FBox2D Box; };
+		TArray<FOutline> Outlines;
+		for (int32 I = Paved; I < P.Num(); ++I)
+		{
+			FOutline O{ {}, FVector2D(0, 0), FBox2D(ForceInit) };
+			for (const FVector2D& LL : P[I].LonLat)
+			{
+				O.Ring.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
+				O.Mid += O.Ring.Last() / P[I].LonLat.Num();
+				O.Box += O.Ring.Last();
+			}
+			Outlines.Add(MoveTemp(O));
+		}
 		for (const FVectorGate& G : V->Gates)
 		{
 			if (G.Ref.IsEmpty() || St.ContainsByPredicate([&](const FStand& S) { return S.bHasGate && Geo::DistanceM(S.GateLat, S.GateLon, G.LonLat.Y, G.LonLat.X) < 5.0; }))
@@ -1399,14 +1412,12 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 			double BestD = 50.0;
 			int32 BestI = -1;
 			FVector2D Wall, Away;
-			for (int32 I = Paved; I < P.Num(); ++I)
+			for (int32 I = 0; I < Outlines.Num(); ++I)
 			{
-				TArray<FVector2D> Ring;
-				FVector2D Mid(0, 0);
-				for (const FVector2D& LL : P[I].LonLat)
+				const TArray<FVector2D>& Ring = Outlines[I].Ring;
+				if (!Outlines[I].Box.ExpandBy(BestD).IsInside(Gl))
 				{
-					Ring.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
-					Mid += Ring.Last() / P[I].LonLat.Num();
+					continue;
 				}
 				for (int32 K = 0; K + 1 < Ring.Num(); ++K)
 				{
@@ -1417,12 +1428,12 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 					if (D < BestD)
 					{
 						BestD = D;
-						BestI = I;
+						BestI = Paved + I;
 						Wall = F;
 						// Out of the wall: towards the gate, or away from the building's middle when the gate sits on the wall.
 						FVector2D N(-E.Y, E.X);
 						N.Normalize();
-						const FVector2D Side = D > 1.0 ? Gl - F : F - Mid;
+						const FVector2D Side = D > 1.0 ? Gl - F : F - Outlines[I].Mid;
 						Away = FVector2D::DotProduct(N, Side) >= 0 ? N : -N;
 					}
 				}
@@ -1435,19 +1446,7 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 			// another: step out until the nose stands 20 m clear of every building.
 			auto InAnyBuilding = [&](const FVector2D& Q)
 			{
-				for (int32 I = Paved; I < P.Num(); ++I)
-				{
-					TArray<FVector2D> Ring;
-					for (const FVector2D& LL : P[I].LonLat)
-					{
-						Ring.Add(Geo::ToLocal(Ap->Lat, Ap->Lon, LL.Y, LL.X));
-					}
-					if (Inside(Ring, Q))
-					{
-						return true;
-					}
-				}
-				return false;
+				return Outlines.ContainsByPredicate([&](const FOutline& O) { return O.Box.IsInside(Q) && Inside(O.Ring, Q); });
 			};
 			double Clear = 0;
 			while (Clear < 150.0 && InAnyBuilding(Wall + Away * (Clear + 0.5)))

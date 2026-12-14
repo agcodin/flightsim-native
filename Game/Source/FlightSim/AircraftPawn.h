@@ -182,6 +182,8 @@ public:
 	void SetDisplayBrightness(float Level);
 	/** The battery, power, fuel and engine start systems, or null when this flight deck has no switches for them. */
 	const FAircraftSystems* GetSystems() const { return bSystems ? &Systems : nullptr; }
+	/** Whether a jet bridge is docked at left entry door Door (0 the first) where the aircraft is parked. */
+	bool IsBridgeDocked(int32 Door) const;
 	/** The flight began cold and dark at a gate. */
 	bool IsColdDarkStart() const { return bColdDarkStart; }
 	/** Ground power is still plugged in. */

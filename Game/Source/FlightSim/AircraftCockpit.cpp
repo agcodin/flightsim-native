@@ -539,6 +539,8 @@ void AAircraftPawn::UpdateCockpitEffects(float DeltaSeconds)
 			break;
 		}
 	}
+	if (Systems.bAc && !Systems.bAcBus[0]) Caution(TEXT("ELEC AC BUS L"));
+	if (Systems.bAc && !Systems.bAcBus[1]) Caution(TEXT("ELEC AC BUS R"));
 	if (!Is(TEXT("EMER LIGHTS"), TEXT("ARMED"))) Caution(TEXT("EMER LIGHTS"));
 	if (Pos(TEXT("PASS OXYGEN")) == 1) Memo(TEXT("PASS OXYGEN ON"));
 	if (Pos(TEXT("PRIMARY FLT COMPUTERS")) == 1) Caution(TEXT("PRI FLIGHT COMPUTERS"));

@@ -196,6 +196,10 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 	}
 	// The P6 panel carries the AC buses' feeders: with its breakers out nothing reaches them.
 	bAc = bDc && In.bP6In && (bExt || bApuGen || bEngGen[0] || bEngGen[1] || bBackupOn[0] || bBackupOn[1]);
+	const bool bOwn[2] = { bEngGen[0] || bBackupOn[0], bEngGen[1] || bBackupOn[1] };
+	const bool bTieBus = bExt || bApuGen || (On(BusTieL) && bOwn[0]) || (On(BusTieR) && bOwn[1]);
+	bAcBus[0] = bDc && In.bP6In && (bOwn[0] || (On(BusTieL) && bTieBus));
+	bAcBus[1] = bDc && In.bP6In && (bOwn[1] || (On(BusTieR) && bTieBus));
 
 	// Bleed air: each engine feeds its own side's duct and the APU the centre, and the isolation
 	// valves join the centre to either side. Each engine's starter and pack take the air in its side's duct.

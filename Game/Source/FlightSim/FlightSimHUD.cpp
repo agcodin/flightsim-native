@@ -275,6 +275,27 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 	TGuardValue<bool> OnDisplay(bDrawingDisplay, true);
 	Target->SetClip(Size.X, Size.Y);
 	DrawRect(FLinearColor::Black, 0, 0, Size.X, Size.Y);
+	// With the 777's systems each screen needs power: a pilot's PFD and ND run off their own
+	// side's AC bus, or the other side's with that pilot's DSPL CTRL at ALTN; the engine and lower
+	// displays off either bus, and the standby display off the battery.
+	if (const FAircraftSystems* Sys = Plane->GetSystems())
+	{
+		bool bPowered = Sys->bAc;
+		if (Which == ECockpitDisplay::Pfd || Which == ECockpitDisplay::Nd || Which == ECockpitDisplay::NdR)
+		{
+			const int32 Side = Which == ECockpitDisplay::NdR ? 1 : 0;
+			const bool bAltn = Plane->GetCockpitPositionOn(Side ? TEXT("FIRST OFFICER PANEL") : TEXT("CAPTAIN PANEL"), TEXT("DSPL CTRL")) == 1;
+			bPowered = Sys->bAcBus[bAltn ? 1 - Side : Side];
+		}
+		else if (Which == ECockpitDisplay::Standby)
+		{
+			bPowered = Sys->bDc;
+		}
+		if (!bPowered)
+		{
+			return;
+		}
+	}
 	const TGuardValue<double> UseScale(S, Size.Y / (Which == ECockpitDisplay::Mcp ? 100.0 : Which == ECockpitDisplay::Pfd ? 560.0 : 600.0));
 	UFont* Small = GEngine->GetSmallFont();
 	UFont* Medium = GEngine->GetMediumFont();
@@ -1618,7 +1639,16 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 	}
 
 	// The route in magenta: from the aircraft to the active waypoint, then on to the last.
-	const TArray<FWaypoint>& Route = Plane->GetRoute();
+	// Each pilot's map takes the route from their own side's FMC, or the other with FMC SEL
+	// pushed; an FMC whose AC bus is dead sends none.
+	static const TArray<FWaypoint> NoRoute;
+	bool bFmcPowered = true;
+	if (const FAircraftSystems* Sys = Side >= 0 ? Plane->GetSystems() : nullptr)
+	{
+		const bool bOther = Plane->GetCockpitPositionOn(Side ? TEXT("FIRST OFFICER PANEL") : TEXT("CAPTAIN PANEL"), TEXT("FMC SEL")) == 1;
+		bFmcPowered = Sys->bAcBus[bOther ? 1 - Side : Side];
+	}
+	const TArray<FWaypoint>& Route = bFmcPowered ? Plane->GetRoute() : NoRoute;
 	const FAutopilot& AP = Plane->GetAutopilot();
 	// VNAV's top of descent, along the route.
 	if (!bRose && AP.bVnav && Plane->GetTopOfDescentM() > 0 && Route.IsValidIndex(Plane->GetActiveWaypoint()))

@@ -76,6 +76,10 @@ public:
 
 	// Results, after Tick.
 	bool bDc = false, bAc = false, bExtAvailable = false;
+	/** The left and right main AC buses: each engine's generator feeds its own, and through its BUS
+	 *  TIE the tie bus (ground power, the APU, or the other side's generator) feeds both. Each
+	 *  pilot's instruments, display control and FMC run off their own side's bus. */
+	bool bAcBus[2] = { false, false };
 	double ApuN = 0;   // APU speed, percent
 	bool bApuRunning = false;
 	bool bStarter[2] = { false, false }, bCutoff[2] = { true, true }, bFuelPress[2] = { false, false };

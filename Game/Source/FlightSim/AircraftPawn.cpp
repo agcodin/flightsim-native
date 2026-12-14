@@ -271,6 +271,7 @@ void AAircraftPawn::BeginPlay()
 {
 	FFlightJoystick::Get().Start();
 	ApplyType();
+	FParse::Value(FCommandLine::Get(), TEXT("LowerPage="), LowerPage);   // -LowerPage=DOOR, for tests
 	Cockpit->SetVisibility(false, true);
 	if (FParse::Param(FCommandLine::Get(), TEXT("Cockpit")))
 	{
@@ -1344,6 +1345,12 @@ void AAircraftPawn::LoadInstantly()
 bool AAircraftPawn::CanCallGroundServices() const
 {
 	return IsOnGround() && FDM->AircraftState.GroundSpeedKts < 1.0 && !bPushback;
+}
+
+bool AAircraftPawn::IsBridgeDocked(int32 Door) const
+{
+	const AAirportActor* Ap = ServiceAirport.Get();
+	return Ap && ServiceStand >= 0 && Ap->BridgeDocked(ServiceStand, Door);
 }
 
 uint32 AAircraftPawn::GetGroundServices() const

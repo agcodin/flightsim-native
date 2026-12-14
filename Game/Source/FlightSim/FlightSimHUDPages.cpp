@@ -7,6 +7,7 @@
 #include "AircraftPawn.h"
 #include "AircraftSystems.h"
 #include "AircraftTypes.h"
+#include "AirportActor.h"
 #include "GeoData.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -544,8 +545,8 @@ void AFlightSimHUD::DrawLowerPage(const AAircraftPawn* Plane, const FVector2D& S
 		Box(450, 60, 120, TEXT("GEN R"), bRun[1] && Sys->On(FS::GenR));
 		Box(30, 130, 120, TEXT("BACKUP L"), Sys->bBackupOn[0]);
 		Box(450, 130, 120, TEXT("BACKUP R"), Sys->bBackupOn[1]);
-		Box(100, 220, 160, TEXT("AC BUS L"), Sys->bAc);
-		Box(340, 220, 160, TEXT("AC BUS R"), Sys->bAc);
+		Box(100, 220, 160, TEXT("AC BUS L"), Sys->bAcBus[0]);
+		Box(340, 220, 160, TEXT("AC BUS R"), Sys->bAcBus[1]);
 		Box(100, 300, 160, TEXT("DC BUS"), Sys->bDc);
 		Box(340, 300, 160, TEXT("MAIN BATTERY"), Sys->On(FS::Battery));
 		Box(100, 380, 160, TEXT("BUS TIE L"), Sys->On(FS::BusTieL));
@@ -629,13 +630,30 @@ void AFlightSimHUD::DrawLowerPage(const AAircraftPawn* Plane, const FVector2D& S
 	}
 	if (Page == TEXT("DOOR"))
 	{
-		// The entry doors aren't modelled one by one: 1L stands open to the jet bridge while the
-		// aircraft is on ground power at the gate.
-		const bool bGate = Sys->bExtAvailable;
+		// The doors stand open to what is at them on the stand: 1L and 2L to the jet bridges docked
+		// there, 1R and 4R to the catering trucks, the holds to the loaders.
+		const uint32 Svc = Plane->GetGroundServices();
+		const bool bCatering = (Svc & AAirportActor::SvcCatering) != 0, bBaggage = (Svc & AAirportActor::SvcBaggage) != 0;
 		Y = 70 * S;
-		for (const TCHAR* D : { TEXT("ENTRY 1L"), TEXT("ENTRY 1R"), TEXT("ENTRY 2L"), TEXT("ENTRY 2R"), TEXT("ENTRY 3L"), TEXT("ENTRY 3R"), TEXT("ENTRY 4L"), TEXT("ENTRY 4R"), TEXT("FWD CARGO"), TEXT("AFT CARGO") })
+		const TPair<const TCHAR*, bool> Doors[] = {
+			{ TEXT("ENTRY 1L"), Plane->IsBridgeDocked(0) }, { TEXT("ENTRY 1R"), bCatering }, { TEXT("ENTRY 2L"), Plane->IsBridgeDocked(1) }, { TEXT("ENTRY 2R"), false },
+			{ TEXT("ENTRY 3L"), false }, { TEXT("ENTRY 3R"), false }, { TEXT("ENTRY 4L"), false }, { TEXT("ENTRY 4R"), bCatering },
+			{ TEXT("FWD CARGO"), bBaggage }, { TEXT("AFT CARGO"), bBaggage } };
+		FString OpenList;
+		for (const TPair<const TCHAR*, bool>& Door : Doors)
 		{
-			const bool bOpen = bGate && FCString::Strcmp(D, TEXT("ENTRY 1L")) == 0;
+			OpenList += Door.Value ? FString(Door.Key) + TEXT(" ") : FString();
+		}
+		static FString LastOpen = TEXT("?");
+		if (OpenList != LastOpen)
+		{
+			LastOpen = OpenList;
+			UE_LOG(LogTemp, Log, TEXT("DOOR page: open %s"), OpenList.IsEmpty() ? TEXT("none") : *OpenList);
+		}
+		for (const TPair<const TCHAR*, bool>& Door : Doors)
+		{
+			const TCHAR* D = Door.Key;
+			const bool bOpen = Door.Value;
 			Row(60 * S, D, bOpen ? FString(TEXT("OPEN")) : FString(TEXT("CLOSED")), bOpen ? Amber : Green);
 			Y += 24 * S;
 		}

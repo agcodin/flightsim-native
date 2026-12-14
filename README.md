@@ -262,6 +262,12 @@ the field. The log gets a `VNAV` line every 20 s.
 
 ![VNAV at 12,000 ft, with the top of descent on the map](docs/screens/vnav_top_of_descent.png)
 
+Headings are magnetic. The game works out the magnetic variation where the aircraft is from NOAA's
+World Magnetic Model (`Game/Data/WMM2025.COF`, public domain) every 2 s, so at SFO the tape reads
+285 on a true heading of 298. The PFD, ND, MCP windows, ATC vectors and the winds in tower calls and
+ATIS all use magnetic headings. With HDG REF on the 777's ground proximity panel set to TRUE, the
+PFD and ND show true headings instead.
+
 ### The overhead view
 
 On the airliners, V now stops at an overhead view between the flight deck and the cabin windows.
@@ -411,12 +417,16 @@ Each station is heard within 50 NM of its airport (ground, tower, ATIS and the A
 or 100 NM for approach and departure. On auto-tune the radio moves to departure at the hand-off, so
 JFK tower's traffic no longer follows you up the coast.
 
-The stations use their real frequencies from OurAirports (7,087 airports have them), and the
+The stations use their real frequencies from OurAirports (7,171 airports have them), and the
 hand-offs read them out ("contact tower 119.1"). The radio and VHF L on the 777's radio panel
 follow each other. Each hand-off or station picked in the ATC panel sets VHF L to that station, and
 a frequency dialled on VHF L (TUNE, then TRANSFER) tunes the nearest station in range that uses it.
 At SFO, swapping in 121.9 tunes Concord ground. A frequency no station in range uses shows as "no
-station in range", and nothing is heard. Where an untowered field lists no tower or ground, its
+station in range", and nothing is heard. With auto-tune off in the ATC panel, your calls go out
+on whatever VHF L is set to. If that isn't the station's frequency, nobody answers and the radio
+says which frequency the station is on, and a controller calling you is only heard on their own
+frequency. With auto-tune on, each call sets VHF L to the station first. VOL VHF L on the radio
+panel sets how loud the radio is. Where an untowered field lists no tower or ground, its
 CTAF stands in. On a planned flight, the ILS request waits
 for the arrival, and it needs the runway within 50 NM anyway. **Mute ATC** in the ATC panel
 silences the radio but keeps the messages on screen.
@@ -600,7 +610,10 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
 - **Imagery.** Esri World Imagery tiles drape over that terrain through a URL template overlay.
 - **Runways.** `AirportActor.cpp` builds every runway of 3,000 ft or more from OurAirports' data,
   and paved ones down to 1,500 ft, which brings in 663 small GA fields such as Palo Alto and San
-  Carlos. Rebuild the list with `python3 -I tools/make_runways.py runways.csv airports.csv
+  Carlos. Grass, gravel and dirt strips from 1,500 ft (4,164 of them) come too, grass mown in
+  lengthwise stripes and gravel a packed brown, with no paint, lights, PAPIs or ILS. A surface is
+  classed by the material named first, and a blank or unknown one counts as paved from 3,000 ft and
+  as grass below that. Rebuild the list with `python3 -I tools/make_runways.py runways.csv airports.csv
   airport-frequencies.csv Game/Data/runways.json` from OurAirports' CSV files.
   Each gets a paved surface with collision and FAA-style paint, which means threshold keys, the
   number and L/C/R letter, centreline dashes, aiming points, touchdown zone bars and edge lines.
@@ -615,7 +628,10 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   the airport is built from the OpenFreeMap vector tiles meanwhile (see City scenery): their
   taxiway centrelines at the default width, aprons, the buildings inside the aerodrome outline, and
   a stand 20 m out from the wall at each mapped gate, facing it, with the gate's building drawn as a
-  terminal. Those tiles have no taxiway widths, stop lines or building uses, so this is a stand-in.
+  terminal, along with any building touching it. Big, low halls (over 1,500 m² and up to 25 m
+  high) at an apron's edge are drawn as hangars, and unnamed taxiways across an apron are drawn as
+  taxilanes at two thirds of the usual width. At KATL that joined 5 buildings to the terminals and
+  made 17 hangars. The tiles still have no real taxiway widths or stop lines, so this is a stand-in.
   At KATL, KDEN and RJTT during an Overpass outage it gave 482 to 1182 pieces and 87 to 184 stands
   with jet bridges. The game asks Overpass again after 1, 2 and 4 minutes and then every 10, and
   rebuilds the airport once an answer comes. `-OverpassOfflineFor=S`
@@ -695,7 +711,8 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   get MALSR (bars every 60 m out to 420 m, a crossbar at 300 m and five flashers). Smaller ones get
   a pair of white strobes beside the threshold.
 - **Taxiway lead-off lights.** Taxiway centreline lights that are within a runway's strip
-  alternate green and yellow, so a pilot can see when they are on or near a runway.
+  alternate green and yellow, so a pilot can see when they are on or near a runway. The stand-in
+  airports built from the vector tiles get them too.
 - **Distance remaining signs.** Runways 1,500 m or longer and 30 m or wider get a black sign with a
   white number every 1,000 ft along the left side, giving the thousands of feet left. The back face
   gives the count for the other direction. None stands where a taxiway joins. SFO gets 31.
@@ -955,7 +972,16 @@ it, and hover to see its name, position and what it does. `-ColdDark` with `-Gat
 everything off, and `-FlightTestColdStart` runs a crew's start from there and logs it.
 
 - **Electrics and engines:** the battery, ground power, the APU, the generators, the fuel pumps and
-  crossfeed, the bleed air, and the engine start selectors and fuel control switches.
+  crossfeed, the bleed air, and the engine start selectors and fuel control switches. The left and
+  right AC buses are separate. Each engine's generator (or its backup) feeds its own side, and
+  through BUS TIE L and R the tie bus, which ground power, the APU or either engine feeds, powers
+  both. With one bus dead the engine display shows ELEC AC BUS L or R. Each pilot's PFD and ND run
+  off their own side's bus, and DSPL CTRL moves them to the other side. Each pilot's map takes the
+  route from their own side's FMC, and FMC SEL picks the other one. The standby display runs off
+  the battery.
+- **Doors:** the DOOR page shows the doors open to what is at them on the stand, 1L and 2L to the
+  jet bridges docked there, 1R and 4R to the catering trucks and the holds to the loaders.
+  `-LowerPage=DOOR` opens a lower display page at the start, for tests.
 - **Hydraulics:** three systems, left, centre and right, each at 3,000 psi when it is driven. The
   left and right ones run off their engine's pump, with an electric demand pump that AUTO starts
   when the engine pump isn't delivering. The centre one has two electric pumps, two air driven

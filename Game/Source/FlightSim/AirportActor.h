@@ -51,6 +51,11 @@ public:
 	void ServeItems(int32 StandIndex, const struct FAircraftType& Type, uint32 Items, bool bOn, bool bQuick = false);
 	/** The parts at a stand now (sent, driving in or parked). */
 	uint32 GetServed(int32 StandIndex) const { return StandInfo.IsValidIndex(StandIndex) ? StandInfo[StandIndex].Served : 0; }
+	/** Whether a jet bridge at the stand is docked (all the way out) at left door Door, 0 the first. */
+	bool BridgeDocked(int32 StandIndex, int32 Door) const
+	{
+		return JetBridges.ContainsByPredicate([&](const FBridge& B) { return B.Stand == StandIndex && B.Door == Door && B.T > 0.98 && B.Target > 0.5; });
+	}
 	bool StandHasBridges(int32 StandIndex) const { return StandInfo.IsValidIndex(StandIndex) && !StandInfo[StandIndex].Bridges.IsEmpty(); }
 	const FString& GetIcao() const { return Icao; }
 	FString StandName(int32 StandIndex) const { return StandInfo.IsValidIndex(StandIndex) ? StandInfo[StandIndex].Ref : FString(); }

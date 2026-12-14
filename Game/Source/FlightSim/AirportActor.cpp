@@ -892,6 +892,45 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			}
 		}
 	}
+	// Taxilanes across an apron carry no centreline lights: the apron's floodlights light them.
+	struct FLitApron { TArray<FVector2D> P; FBox2D Box; };
+	TArray<FLitApron> Floodlit;
+	for (const FPavement& Pv : Airport.Pavements)
+	{
+		if (Pv.Kind == FPavement::EKind::Apron)
+		{
+			FLitApron A{ {}, FBox2D(ForceInit) };
+			for (const FVector2D& LL : Pv.LonLat)
+			{
+				A.P.Add(Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X));
+				A.Box += A.P.Last();
+			}
+			Floodlit.Add(MoveTemp(A));
+		}
+	}
+	auto OnApron = [&](const FVector2D& X)
+	{
+		for (const FLitApron& A : Floodlit)
+		{
+			if (!A.Box.IsInside(X))
+			{
+				continue;
+			}
+			bool bIn = false;
+			for (int32 I = 0, J = A.P.Num() - 1; I < A.P.Num(); J = I++)
+			{
+				if ((A.P[I].Y > X.Y) != (A.P[J].Y > X.Y) && X.X < (A.P[J].X - A.P[I].X) * (X.Y - A.P[I].Y) / (A.P[J].Y - A.P[I].Y) + A.P[I].X)
+				{
+					bIn = !bIn;
+				}
+			}
+			if (bIn)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
 	for (const FPavement& Pv : Airport.Pavements)
 	{
 		TArray<FVector2D> P;
@@ -1031,6 +1070,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				// Inside a runway's holding distance (its safety area and ILS critical area), the
 				// centreline lights alternate green and yellow, telling pilots they are on or near it.
 				const FVector2D X = FMath::Lerp(P[K], P[K + 1], Carry / Len);
+				if (OnApron(X))
+				{
+					continue;
+				}
 				const bool bNearRunway = RunwayAxes.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& Ax)
 				{
 					const FVector2D U = (Ax.Value - Ax.Key).GetSafeNormal();

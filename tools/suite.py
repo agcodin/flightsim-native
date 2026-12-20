@@ -118,6 +118,8 @@ CASES = [
      grep_check(r"CHECKLIST AFTER TAKEOFF open items", "after take-off checklist")),
     ("overhead737", 160, "-NullRHI -FlightTest -Aircraft=737 -SwitchOff=GEN_1,GEN_2,APU_GEN -FlightTestSeconds=30",
      grep_check(r"\[ELEC GEN OFF L\] \[ELEC GEN OFF R\]", "737 generator cautions from its overhead")),
+    ("contrail", 200, "-NullRHI -FlightTest -TcasTest -ContrailFt=0 -FlightTestSeconds=100",
+     grep_check(r"Contrail: \w+, \d+ puffs, [\d.]+ km long", "contrail")),
     ("debrief", 260, "-NullRHI -FlightTest -Aircraft=737 -Approach=5 -FlightTestSeconds=150",
      grep_check(r"Debrief: Landing score \d+ of 100, grade [A-F]", "landing score")),
     ("tcas", 260, "-NullRHI -FlightTest -TcasTest -FlightTestSeconds=200",

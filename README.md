@@ -516,8 +516,12 @@ The light aircraft have no TCAS.
 ahead. It flies the other way 1,000 or 2,000 ft above or below and is gone once 60 nm off, so TCAS and
 the ND have traffic away from the airports. `-NoCruiseTraffic` turns it off. `-TcasTest` sends one
 head on 7 nm ahead once the aircraft is 3,000 ft above the ground, aimed at where the aircraft will
-be, which gives a TA, a CLIMB RA and "clear of conflict" on the hand-flown take-off test. The
-cruise traffic has no contrails yet.
+be, which gives a TA, a CLIMB RA and "clear of conflict" on the hand-flown take-off test.
+Cruise traffic above 26,000 ft leaves contrails behind its two engines. They are stretched white
+puffs laid every half second, which form a little behind the engines, then spread from 2 m to
+60 m across and fade over 45 s, about 5 nm of trail at cruise speed. They use the material from
+`Game/Scripts/make_contrail_material.py`. `-ContrailFt=` sets the height they start at, and with
+`-ContrailFt=0 -TcasTest` the test aircraft lays 1.9 km of trail in its first 15 s.
 
 Every touchdown shows its landing rate at the top for 15 s, which is the sink rate in the last
 frame before the main gear touched. It is green below 360 fpm, amber below 600 and red above, with

@@ -121,6 +121,12 @@ void AAircraftPawn::FillCockpitSystemsInputs(FAircraftSystems::FInputs& In) cons
 	Set(In.bP6In, Pos(TEXT("P6 BREAKERS")));
 	Set(In.bTrimAir[0], Pos(TEXT("TRIM AIR L")));
 	Set(In.bTrimAir[1], Pos(TEXT("TRIM AIR R")));
+	const TCHAR* Fire[] = { TEXT("FIRE L"), TEXT("FIRE R"), TEXT("FIRE APU") };
+	for (int32 F = 0; F < 3; ++F)
+	{
+		In.bFirePulled[F] = Pos(Fire[F]) >= 1;
+		In.bFireTurned[F] = Pos(Fire[F]) == 2;
+	}
 	In.bOutflowMan = Name(TEXT("OUTFLOW FWD")) == TEXT("MAN") || Name(TEXT("OUTFLOW AFT")) == TEXT("MAN");
 	In.OutflowCmd = Name(TEXT("OUTFLOW MAN")) == TEXT("OPEN") ? 1 : Name(TEXT("OUTFLOW MAN")) == TEXT("CLOSE") ? -1 : 0;
 	const FString Ldg = Name(TEXT("LANDING ALT"));
@@ -200,10 +206,7 @@ bool AAircraftPawn::WorkCockpitControl(const FCockpitControlTag& T, int32 Steps)
 	if (N == TEXT("LANDING GEAR")) { ToggleGear(); return true; }
 	if (N == TEXT("ALTN GEAR"))
 	{
-		if (FDM->Commands.GearDown < 0.5)
-		{
-			ToggleGear();
-		}
+		AltnGearDown();
 		return true;
 	}
 	if (N == TEXT("AUTOBRAKE")) { SetAutobrake(Autobrake + Steps); return true; }
@@ -539,6 +542,9 @@ void AAircraftPawn::UpdateCockpitEffects(float DeltaSeconds)
 			break;
 		}
 	}
+	if (bGearDisagree) Caution(TEXT("GEAR DISAGREE"));
+	if (BrakeC[0] > 300.0 || BrakeC[1] > 300.0) Caution(TEXT("BRAKE TEMP"));
+	if (bFusePlug[0] || bFusePlug[1]) Caution(TEXT("TIRE PRESS"));
 	if (Systems.bAc && !Systems.bAcBus[0]) Caution(TEXT("ELEC AC BUS L"));
 	if (Systems.bAc && !Systems.bAcBus[1]) Caution(TEXT("ELEC AC BUS R"));
 	if (!Is(TEXT("EMER LIGHTS"), TEXT("ARMED"))) Caution(TEXT("EMER LIGHTS"));

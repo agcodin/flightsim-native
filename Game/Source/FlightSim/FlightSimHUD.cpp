@@ -251,12 +251,42 @@ void AFlightSimHUD::DrawPfd(const AAircraftPawn* Plane, const FBox2D& Att)
 	DrawAttitude(Plane, Att);
 	DrawSpeedTape(St.CalibratedAirSpeedKts, FBox2D(FVector2D(Att.Min.X - 100 * S, Att.Min.Y), FVector2D(Att.Min.X - 12 * S, Att.Max.Y)));
 	// JSBSim's altitude is above the WGS84 ellipsoid; the geoid turns it into height above sea level.
-	DrawAltitudeTape(St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.AltitudeRateFtps * 60.0,
+	DrawAltitudeTape(Plane->GetIndicatedAltFt(), St.AltitudeRateFtps * 60.0,
 		FBox2D(FVector2D(Att.Max.X + 12 * S, Att.Min.Y), FVector2D(Att.Max.X + 112 * S, Att.Max.Y)));
+	// The baro setting under the tape, boxed in amber when it wants changing at the transition altitude.
+	{
+		const FString Baro = Plane->IsBaroStd() ? FString(TEXT("STD")) : FString::Printf(TEXT("%.2f IN"), Plane->GetBaroInHg());
+		const double Bx = Att.Max.X + 62 * S, By = Att.Max.Y + 6 * S;
+		const bool bWrong = Plane->IsBaroWrong();
+		if (bWrong)
+		{
+			DrawLine(Bx - 34 * S, By - 2 * S, Bx + 34 * S, By - 2 * S, Amber, 1.5f);
+			DrawLine(Bx - 34 * S, By + 18 * S, Bx + 34 * S, By + 18 * S, Amber, 1.5f);
+			DrawLine(Bx - 34 * S, By - 2 * S, Bx - 34 * S, By + 18 * S, Amber, 1.5f);
+			DrawLine(Bx + 34 * S, By - 2 * S, Bx + 34 * S, By + 18 * S, Amber, 1.5f);
+		}
+		Text(Baro, bWrong ? Amber : Green, Bx, By, GEngine->GetSmallFont(), true);
+	}
 	DrawHeadingTape(Plane->ToRef(St.LocalEulerAngles.Yaw),
 		FBox2D(FVector2D(Att.Min.X, Att.Max.Y + 42 * S), FVector2D(Att.Max.X, Att.Max.Y + 88 * S)));
 	DrawIls(Plane, Att);
 	DrawAutopilot(Plane, Att);
+	// With the ADIRU failed and AIR DATA ATT not at ALTN, the speed, altitude and attitude go blank
+	// behind red flags, as a real PFD's do when it loses its source.
+	if (Plane->IsAirDataLost())
+	{
+		const FLinearColor Red(1.0f, 0.15f, 0.1f);
+		const FBox2D Spd(FVector2D(Att.Min.X - 100 * S, Att.Min.Y), FVector2D(Att.Min.X - 12 * S, Att.Max.Y));
+		const FBox2D Alt(FVector2D(Att.Max.X + 12 * S, Att.Min.Y), FVector2D(Att.Max.X + 112 * S, Att.Max.Y));
+		for (const TPair<FBox2D, const TCHAR*>& Flag : { TPair<FBox2D, const TCHAR*>(Spd, TEXT("SPD")), TPair<FBox2D, const TCHAR*>(Alt, TEXT("ALT")), TPair<FBox2D, const TCHAR*>(Att, TEXT("ATT")) })
+		{
+			DrawRect(FLinearColor::Black, Flag.Key.Min.X, Flag.Key.Min.Y, Flag.Key.GetSize().X, Flag.Key.GetSize().Y);
+			const FVector2D C = Flag.Key.GetCenter();
+			DrawRect(Red, C.X - 24 * S, C.Y - 12 * S, 48 * S, 24 * S);
+			DrawRect(FLinearColor::Black, C.X - 22 * S, C.Y - 10 * S, 44 * S, 20 * S);
+			Text(Flag.Value, Red, C.X, C.Y - 8 * S, GEngine->GetSmallFont(), true);
+		}
+	}
 	if (bDrawingDisplay)
 	{
 		DrawFlightDirector(Plane, Att);
@@ -424,7 +454,7 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 		const FBox2D Att(FVector2D(135, 50) * S, FVector2D(465, 520) * S);
 		DrawAttitude(Plane, Att);
 		DrawSpeedTape(St.CalibratedAirSpeedKts, FBox2D(FVector2D(15, 50) * S, FVector2D(125, 520) * S));
-		DrawAltitudeTape(St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084, St.AltitudeRateFtps * 60.0, FBox2D(FVector2D(475, 50) * S, FVector2D(585, 520) * S));
+		DrawAltitudeTape(Plane->GetIndicatedAltFt(), St.AltitudeRateFtps * 60.0, FBox2D(FVector2D(475, 50) * S, FVector2D(585, 520) * S));
 		Text(FString::Printf(TEXT("%03.0f"), Plane->ToRef(St.LocalEulerAngles.Yaw)), White, 300 * S, 540 * S, Medium, true);
 		break;
 	}
@@ -1378,9 +1408,13 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	const double Vmax = Plane->FlapLimitKts(Plane->GetFlapDetent());
 	const double SinkLimit = 1500.0 + 1.46 * FMath::Max(Radio - 50.0, 0.0);
 	FString Warning;
-	if (bAirborne && Radio < 2450.0 && SinkFpm > 1.3 * SinkLimit)
+	if ((bAirborne && Radio < 2450.0 && SinkFpm > 1.3 * SinkLimit) || Plane->GetTerrainAlert() == 2)
 	{
 		Warning = TEXT("PULL UP");
+	}
+	else if (Plane->IsWindshear())
+	{
+		Warning = TEXT("WINDSHEAR");
 	}
 	else if (bAirborne && Radio > 10.0 && St.StallWarning > 0.0)
 	{
@@ -1390,6 +1424,10 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	{
 		Warning = TEXT("SINK RATE");
 	}
+	else if (Plane->GetTerrainAlert() == 1)
+	{
+		Warning = TEXT("TERRAIN");
+	}
 	else if (bAirborne && bAfterTakeoff && Radio > 30.0 && SinkFpm > 300.0)
 	{
 		Warning = TEXT("DON'T SINK");
@@ -1397,6 +1435,14 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	else if (Plane->IsFireTest())
 	{
 		Warning = TEXT("FIRE TEST");
+	}
+	else if (Plane->IsFireWarning())
+	{
+		Warning = TEXT("FIRE");
+	}
+	else if (Plane->IsGearDisagree())
+	{
+		Warning = TEXT("GEAR DISAGREE");
 	}
 	else if (bAirborne && Radio < 500.0 && SinkFpm > 0.0 && Gear < 0.99 && Ias < 190.0 && Plane->GetCockpitPosition(TEXT("GEAR OVRD")) != 1)
 	{
@@ -1646,7 +1692,9 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 	if (const FAircraftSystems* Sys = Side >= 0 ? Plane->GetSystems() : nullptr)
 	{
 		const bool bOther = Plane->GetCockpitPositionOn(Side ? TEXT("FIRST OFFICER PANEL") : TEXT("CAPTAIN PANEL"), TEXT("FMC SEL")) == 1;
-		bFmcPowered = Sys->bAcBus[bOther ? 1 - Side : Side];
+		// NAV SOURCE at ALTN takes the route from the CDU's own navigation, which runs off DC.
+		const bool bCdu = Plane->GetCockpitPositionOn(Side ? TEXT("FIRST OFFICER PANEL") : TEXT("CAPTAIN PANEL"), TEXT("NAV SOURCE")) == 1 && Sys->bDc;
+		bFmcPowered = Sys->bAcBus[bOther ? 1 - Side : Side] || bCdu;
 	}
 	const TArray<FWaypoint>& Route = bFmcPowered ? Plane->GetRoute() : NoRoute;
 	const FAutopilot& AP = Plane->GetAutopilot();

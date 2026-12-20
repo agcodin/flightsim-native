@@ -141,7 +141,7 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 	FlightFrom = Now.Airport;
 	CruiseEdit = Now.Cruise;
 
-	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Flight"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Ground"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
+	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Flight"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Ground"), TEXT("Failures"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
 	TSharedRef<SVerticalBox> Bar = SNew(SVerticalBox);
 	for (int32 K = 0; K < int32(EPanel::Count); ++K)
 	{
@@ -179,6 +179,7 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 			+ SWidgetSwitcher::Slot()[MakeAutopilot()]
 			+ SWidgetSwitcher::Slot()[MakeAircraft()]
 			+ SWidgetSwitcher::Slot()[MakeGround()]
+			+ SWidgetSwitcher::Slot()[MakeFailures()]
 			+ SWidgetSwitcher::Slot()[MakeLocation()]
 			+ SWidgetSwitcher::Slot()[MakeMap()]
 			+ SWidgetSwitcher::Slot()[MakeControls()]
@@ -380,6 +381,19 @@ TSharedRef<SWidget> SFlightPanels::MakeAutopilot()
 			Btn(Txt(FString::Printf(TEXT("+%g"), T.Small)), Nudge(T.Small), 44.0f),
 			Btn(Txt(FString::Printf(TEXT("+%g"), T.Big)), Nudge(T.Big), 62.0f) }));
 	}
+	// The altimeter setting: the airport's QNH below the transition altitude, STD above it.
+	Add(B, Row({
+		Btn(TAttribute<FText>::CreateLambda([this]
+		{
+			const AAircraftPawn* P = Plane();
+			if (!P)
+			{
+				return Txt(TEXT("Baro"));
+			}
+			return Txt(FString::Printf(TEXT("Baro %s%s"), P->IsBaroStd() ? TEXT("STD") : *FString::Printf(TEXT("%.2f"), P->GetBaroInHg()), P->IsBaroWrong() ? TEXT(" (change it)") : TEXT("")));
+		}), [this] { if (AAircraftPawn* P = Plane()) { P->SetBaroStd(!P->IsBaroStd()); } }, 170.0f),
+		Btn(TAttribute<FText>::CreateLambda([] { return Txt(FString::Printf(TEXT("Set QNH %.2f"), AAircraftPawn::GetQnhInHg())); }),
+			[this] { if (AAircraftPawn* P = Plane()) { P->SetBaroInHg(AAircraftPawn::GetQnhInHg()); } }, 140.0f) }), 8);
 	Add(B, Label(LOCTEXT("ApHelp", "Z turns it on holding the present heading, altitude and speed. Moving the stick or the thrust levers takes over."), 10, Dim));
 	return Panel(LOCTEXT("ApTitle", "Autopilot"), B);
 }
@@ -679,6 +693,57 @@ TSharedRef<SWidget> SFlightPanels::MakeControls()
 	}
 	Add(B, Label(LOCTEXT("ControlsHelp", "Curve above 1 makes the middle of the travel softer for fine corrections. The gamepad's sticks use the pitch, roll and rudder deadzone and curve too. Saved in Saved/Controls.json."), 10, Dim));
 	return Panel(LOCTEXT("ControlsTitle", "Controls"), B, 520.0f);
+}
+
+TSharedRef<SWidget> SFlightPanels::MakeFailures()
+{
+	TSharedRef<SVerticalBox> B = SNew(SVerticalBox);
+	Add(B, Label(LOCTEXT("FailHelp", "Click a failure to start it, and again to clear it. Fires go out with the fire handle pulled and turned (on the overhead's aft panel)."), 10, Dim), 8);
+	auto Toggle = [this](int32 F)
+	{
+		return Btn(TAttribute<FText>::CreateLambda([this, F]
+		{
+			const AAircraftPawn* P = Plane();
+			const FString Name = FAircraftSystems::FailureName(F);
+			if (!P || !P->CanFail(F))
+			{
+				return Txt(Name + TEXT(" (n/a)"));
+			}
+			return Txt(P->IsFailed(F) ? Name + TEXT(": FAILED") : Name);
+		}), [this, F] { if (AAircraftPawn* P = Plane()) { P->SetFailure(F, !P->IsFailed(F)); } }, 180.0f);
+	};
+	for (int32 F = 0; F < FAircraftSystems::FailCount; F += 2)
+	{
+		if (F + 1 < FAircraftSystems::FailCount)
+		{
+			Add(B, Row({ Toggle(F), Toggle(F + 1) }), 4);
+		}
+		else
+		{
+			Add(B, Row({ Toggle(F) }), 4);
+		}
+	}
+	Add(B, Btn(LOCTEXT("AltnGear", "Lower the gear by gravity (ALTN GEAR)"), [this] { if (AAircraftPawn* P = Plane()) { P->AltnGearDown(); } }), 10);
+	Add(B, Btn(TAttribute<FText>::CreateLambda([this]
+	{
+		const AAircraftPawn* P = Plane();
+		const double M = P ? P->RandomFailureMinutes : 0;
+		return Txt(M > 0 ? FString::Printf(TEXT("Random failures: about one every %.0f minutes"), M) : FString(TEXT("Random failures: off")));
+	}), [this]
+	{
+		// Off, every hour, every 30 minutes, every 10 minutes, then off again.
+		if (AAircraftPawn* P = Plane())
+		{
+			P->RandomFailureMinutes = P->RandomFailureMinutes <= 0 ? 60.0 : P->RandomFailureMinutes > 30 ? 30.0 : P->RandomFailureMinutes > 10 ? 10.0 : 0.0;
+		}
+	}), 4);
+	Add(B, Label(TAttribute<FText>::CreateLambda([this]
+	{
+		const AAircraftPawn* P = Plane();
+		return Txt(P ? FString::Printf(TEXT("Brakes %.0f C left, %.0f C right%s"), P->GetBrakeC(0), P->GetBrakeC(1),
+			P->IsFusePlugMelted(0) || P->IsFusePlugMelted(1) ? TEXT(", fuse plugs melted") : TEXT("")) : FString());
+	}), 10, Dim), 4);
+	return Panel(LOCTEXT("FailuresTitle", "Failures"), B);
 }
 
 TSharedRef<SWidget> SFlightPanels::MakeOptions()

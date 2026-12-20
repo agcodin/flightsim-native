@@ -69,6 +69,8 @@ public:
 		double DestElevationFt = 0;
 		double ZoneSelC[3] = { 22, 22, 18 };    // flight deck, cabin and aft cargo temperature knobs
 		bool bTrimAir[2] = { true, true };
+		bool bFirePulled[3] = { false, false, false };   // FIRE L, FIRE R and FIRE APU pulled
+		bool bFireTurned[3] = { false, false, false };   // and turned, discharging a bottle
 		double OutsideC = 15;
 		double VsFpm = 0;
 	};
@@ -80,6 +82,20 @@ public:
 	 *  TIE the tie bus (ground power, the APU, or the other side's generator) feeds both. Each
 	 *  pilot's instruments, display control and FMC run off their own side's bus. */
 	bool bAcBus[2] = { false, false };
+
+	/** Failures, set from the Failures panel, -Fail=NAME,... or at random with -RandomFailures=. */
+	enum EFailure : int32 { FailEngL, FailEngR, FireEngL, FireEngR, FireApu, FailGenL, FailGenR, FailHydL, FailHydC, FailHydR,
+		FailDecomp, FailGear, LeakL, LeakR, FailAdiru, FailCount };
+	/** The failure's name as the panel and -Fail= spell it, e.g. "FIRE ENG L". */
+	static const TCHAR* FailureName(int32 F);
+	static int32 FindFailure(const FString& Name);
+	bool Failed[FailCount] = {};
+	/** How long each fire (left engine, right engine, APU) has burned, and its bottle has been going. */
+	double FireS[3] = { 0, 0, 0 }, BottleS[3] = { 0, 0, 0 };
+	bool bMasks = false;      // the passengers' oxygen masks have dropped
+	double ApuHeat = 0;       // seconds the APU has run overloaded
+	bool bApuLimit = false;   // so it shed its bleed air to cool
+	bool bLoadShed = false;   // one generator left in flight: the galleys, utility buses and C2 pump shed
 	double ApuN = 0;   // APU speed, percent
 	bool bApuRunning = false;
 	bool bStarter[2] = { false, false }, bCutoff[2] = { true, true }, bFuelPress[2] = { false, false };

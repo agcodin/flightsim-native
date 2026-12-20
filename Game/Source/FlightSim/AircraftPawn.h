@@ -152,7 +152,44 @@ public:
 	double GetMinimumsFt() const { return MinsFt; }
 	double GetVsSelFpm() const { return VsSelFpm; }
 	double GetBaroInHg() const { return bBaroStd ? 29.92 : BaroInHg; }
+	bool IsBaroStd() const { return bBaroStd; }
+	void SetBaroStd(bool bStd) { bBaroStd = bStd; }
+	void SetBaroInHg(double InHg) { BaroInHg = FMath::Clamp(InHg, 28.0, 31.5); bBaroStd = false; }
+	/** The local altimeter setting, from the METAR (-Altimeter=) or the standard 29.92. */
+	static double GetQnhInHg();
+	/** How far the altimeter reads above the true altitude with the present setting: about 925 ft per inch. */
+	double GetBaroErrorFt() const { return (GetBaroInHg() - GetQnhInHg()) * 925.0; }
+	/** Height above sea level as the altimeter shows it, which the autopilot holds. */
+	double GetIndicatedAltFt() const;
+	/** The transition altitude: 18,000 ft in the Americas, 6,000 ft elsewhere (a common value in Europe and Asia). */
+	double GetTransitionAltFt() const;
+	/** The baro setting wants changing: QNH set above the transition altitude, or STD below it on the way down. */
+	bool IsBaroWrong() const;
 	bool IsJettisoning() const { return bJettisoning; }
+
+	/**
+	 * Failures (FAircraftSystems::EFailure). Engine failures, the stuck gear and fuel leaks work on
+	 * every jet and the Cessna; fires, generators, hydraulics and decompression need the 777's systems.
+	 */
+	bool CanFail(int32 F) const;
+	void SetFailure(int32 F, bool bOn);
+	bool IsFailed(int32 F) const { return F >= 0 && F < FAircraftSystems::FailCount && Systems.Failed[F]; }
+	/** Lowers the gear by gravity, whatever the lever or a stuck gear says (ALTN GEAR on the 777). */
+	void AltnGearDown();
+	bool IsGearDisagree() const { return bGearDisagree; }
+	/** The GPWS look-ahead: 0 clear, 1 terrain ahead within 40 s (TERRAIN), 2 within 20 s (PULL UP). */
+	int32 GetTerrainAlert() const { return TerrainAlert; }
+	/** Losing headwind fast near the ground: the WINDSHEAR warning. */
+	bool IsWindshear() const { return bWindshear; }
+	/** The captain's air data and attitude are lost: the ADIRU has failed and AIR DATA ATT isn't at ALTN. */
+	bool IsAirDataLost() const;
+	/** Random failures in flight: one on average every this many minutes, or 0 for none. */
+	double RandomFailureMinutes = 0;
+	/** A fire burning (or the fire test): the FIRE light, the bell and the red warning. */
+	bool IsFireWarning() const;
+	/** Each main gear's brake temperature, deg C, and whether its fuse plugs have melted. */
+	double GetBrakeC(int32 Side) const { return BrakeC[FMath::Clamp(Side, 0, 1)]; }
+	bool IsFusePlugMelted(int32 Side) const { return bFusePlug[FMath::Clamp(Side, 0, 1)]; }
 	/** A flight deck control's own position by name (see UCockpitComponent::GetPosition), -1 if none. */
 	int32 GetCockpitPosition(const TCHAR* Name) const;
 	/** A generic control's position on a panel whose name contains Panel, by index and by name. */
@@ -491,6 +528,13 @@ private:
 	bool bEvacSilenced = false;
 	int32 Printed = 0;
 	bool bBaroStd = false, bJettisoning = false;
+	bool bGearDisagree = false;
+	bool bFailCut[2] = { false, false };   // an engine failure has its fuel cut
+	double BrakeC[2] = { 15.0, 15.0 };
+	bool bFusePlug[2] = { false, false };
+	double FailClock = 0;
+	void UpdateFailures(float DeltaSeconds);
+	void UpdateBrakeTemps(float DeltaSeconds);
 	int32 XpdrCode = 2000, TunedRadio = 0, ChronoState = 0;
 	double MagVarDeg = 0, MagVarClock = -1;
 	double VhfActive[4] = { 118.300, 121.500, 131.550, 8.879 }, VhfStandby[4] = { 121.900, 121.500, 129.350, 5.598 };
@@ -657,6 +701,15 @@ private:
 	float ApHeadingInput = 0, ApAltitudeInput = 0, ApSpeedInput = 0;
 	FApproachRunway Approach;
 	double WindFromDeg = 0, WindKts = 0, GustKts = 0, WindNowKts = 0, GustState = 0;
+	// Windshear: a microburst on some gusty approaches (or -Windshear), and the warning.
+	double ShearClock = -1, ShearKts = 0, LastHeadwind = 0, HeadwindRate = 0;
+	bool bShearRolled = false, bWindshear = false;
+	// Terrain ahead: 0 clear, 1 TERRAIN, 2 PULL UP.
+	int32 TerrainAlert = 0;
+	double TerrainClock = 0;
+	FVector TerrainLastLoc = FVector::ZeroVector;
+	void UpdateTerrainAhead(float DeltaSeconds);
+	void UpdateWindshear(float DeltaSeconds);
 	int32 TurbulenceSeverity = 0;
 	bool bWeatherSet = false;
 	FAutopilot AP;

@@ -409,7 +409,7 @@ void AFlightSimHUD::DrawFlightDirector(const AAircraftPawn* Plane, const FBox2D&
 	const double RollCmd = bGround ? 0.0 : FMath::Clamp(Wrap180(TrackDeg - Yaw) * 1.5, -25.0, 25.0);
 	// Pitch: 8 degrees up for the take-off; then the climb or descent that holds the glideslope,
 	// the V/S wheel's rate or the selected altitude.
-	const double AltFt = St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084;
+	const double AltFt = Plane->GetIndicatedAltFt();
 	double VsWant = FMath::Clamp((AP.AltitudeFt - AltFt) * 2.0, -2500.0, 2500.0);
 	if (Plane->GetVsSelFpm() != 0.0 && !AP.bVnav)
 	{
@@ -679,6 +679,15 @@ void AFlightSimHUD::DrawLowerPage(const AAircraftPawn* Plane, const FVector2D& S
 		Row(60 * S, TEXT("AUTOBRAKE"), AAircraftPawn::AutobrakeName(Plane->GetAutobrake()), White);
 		Y += 26 * S;
 		Row(60 * S, TEXT("NOSEWHEEL TILLER"), FString::Printf(TEXT("%+.0f DEG"), Plane->GetTillerDeg()), White);
+		Y += 26 * S;
+		// Brake temperatures, amber from 300 C, and the fuse plugs that melt at 500 C.
+		for (int32 Sd = 0; Sd < 2; ++Sd)
+		{
+			const double C = Plane->GetBrakeC(Sd);
+			Row(60 * S, Sd == 0 ? TEXT("BRAKE TEMP L") : TEXT("BRAKE TEMP R"),
+				Plane->IsFusePlugMelted(Sd) ? FString::Printf(TEXT("%.0f C  FUSE PLUG"), C) : FString::Printf(TEXT("%.0f C"), C), C > 300.0 || Plane->IsFusePlugMelted(Sd) ? Amber : White);
+			Y += 26 * S;
+		}
 		return;
 	}
 	if (Page == TEXT("FCTL"))

@@ -100,7 +100,7 @@ void AAircraftPawn::EngageRoute()
 	if (!AP.bOn)
 	{
 		AP.HeadingDeg = FMath::RoundToDouble(FMath::Fmod(S.LocalEulerAngles.Yaw + 360.0, 360.0));
-		AP.AltitudeFt = S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084;
+		AP.AltitudeFt = GetIndicatedAltFt();
 		AP.SpeedKts = GetType().bPiston ? 85.0 : 230.0;
 		EngageAutopilot();
 	}

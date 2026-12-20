@@ -1004,6 +1004,52 @@ everything off, and `-FlightTestColdStart` runs a crew's start from there and lo
 `-SwitchOn=WING,TAXI` and `-SwitchOff=CB_PACK_L,ENG_PUMP_L` set switches by name at the start, for
 tests (`_` for spaces).
 
+### Failures
+
+The **Failures** panel switches each failure on and off by hand. A random setting (every 60, 30 or
+10 minutes on average) picks one in flight from those the aircraft can have. The failures are:
+
+- **Engine fire** (left, right or APU). The fire handle shuts off the fuel when pulled and fires a
+  bottle when turned, and the fire goes out about 4 s later. An engine fire left burning for 90 s
+  fails the engine. On the ground the APU shuts itself down and fires its own bottle.
+- **Engine failure** and **generator failure**. With one generator left in flight, the 777 sheds
+  the galleys and the C2 demand pump (ELEC UTIL BUS L and R).
+- **Hydraulic system** loss (L, C or R). The pressure bleeds away and HYD QTY LOW shows.
+- **Decompression**. The cabin climbs to the outside altitude, and above 14,000 ft the masks drop
+  (PASS OXYGEN ON), which calls for an emergency descent.
+- **Gear stuck up**. The lever does nothing and GEAR DISAGREE shows. ALTN GEAR on the 777, or the
+  panel's gravity button, drops it.
+- **Fuel leak** from either wing, at about 3 t an hour on the jets. It only shows as an imbalance.
+- **ADIRU**. The captain's PFD loses speed, altitude and attitude behind red flags until AIR DATA
+  ATT goes to ALTN. NAV SOURCE ALTN keeps the map's route if the FMC is lost.
+
+The APU overheats if it carries the bleed air and the electrics alone with both packs and an engine
+start for more than 30 s. It then drops its bleed (APU LIMIT).
+
+The brakes heat with the energy they absorb and cool over a few minutes. The GEAR page shows each
+side's temperature, amber over 300 C. Above 500 C the fuse plugs melt and the tyres go flat (TIRE
+PRESS), which a hard rejected take-off can do.
+
+`-Fail=FIRE_ENG_L,GEN_R` sets failures `-FailAfter=` seconds in (5 by default), and
+`-RandomFailures=30` turns on random ones, for tests.
+
+### Altimeter, terrain and windshear
+
+The altimeter reads against its baro setting, and the METAR's QNH sets the real one (`-Altimeter=`
+for tests). The autopilot and the PFD tapes fly the indicated altitude, so a wrong setting puts the
+aircraft too high or too low by about 925 ft per inch. The PFD shows the setting under the
+altitude tape, boxed in amber when it should change. That is STD above the transition altitude
+(18,000 ft in the Americas, 6,000 ft elsewhere) and QNH below it. The Autopilot panel has STD and
+Set QNH buttons.
+
+The GPWS looks 10 to 40 s ahead along the flight path for ground within 100 ft. It calls TERRAIN,
+then PULL UP when the ground is 20 s away or less. It stays quiet with the gear and landing flaps
+out.
+
+Gusty approaches (15 kt or more in the METAR) meet a microburst about a third of the time. Passing
+1,000 ft, the headwind grows for 10 s, then turns into a 25 kt loss. The WINDSHEAR warning comes
+when the headwind falls faster than 1.5 kt a second below 1,500 ft. `-Windshear` forces one.
+
 ![The Cessna's G1000 screens, 4:3 with softkey labels and the engine strip](docs/screens/cockpit_c172_g1000.png)
 
 ## Other aircraft

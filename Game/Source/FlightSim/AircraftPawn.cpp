@@ -29,6 +29,7 @@
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
 #include "FlightSimGameMode.h"
+#include "GeoReferencingSystem.h"
 #include "Camera/PlayerCameraManager.h"
 #include "FlightPlan.h"
 #include "GeoData.h"
@@ -272,6 +273,8 @@ void AAircraftPawn::BeginPlay()
 	FFlightJoystick::Get().Start();
 	ApplyType();
 	FParse::Value(FCommandLine::Get(), TEXT("LowerPage="), LowerPage);   // -LowerPage=DOOR, for tests
+	FParse::Value(FCommandLine::Get(), TEXT("RandomFailures="), RandomFailureMinutes);
+	BaroInHg = GetQnhInHg();   // the crew set the airport's QNH before they started
 	Cockpit->SetVisibility(false, true);
 	if (FParse::Param(FCommandLine::Get(), TEXT("Cockpit")))
 	{
@@ -518,7 +521,7 @@ void AAircraftPawn::UpdateWind(float DeltaSeconds)
 	const double Profile = FMath::Clamp(FMath::Loge(HeightM / 0.03) / FMath::Loge(10.0 / 0.03), 0.5, 1.5);
 	const double Tau = 3.0;
 	GustState += -GustState / Tau * DeltaSeconds + 0.6 * FMath::Sqrt(2.0 * DeltaSeconds / Tau) * FMath::Clamp(FMath::FRandRange(-1.7, 1.7), -1.7, 1.7);
-	WindNowKts = WindKts * Profile + GustKts * FMath::Clamp(GustState, 0.0, 1.0);
+	WindNowKts = WindKts * Profile + GustKts * FMath::Clamp(GustState, 0.0, 1.0) + ShearKts;
 	// JSBSim wants where the wind blows to, in feet a second north and east.
 	const double To = FMath::DegreesToRadians(WindFromDeg + 180.0);
 	Set(TEXT("atmosphere/wind-north-fps"), WindNowKts * 1.68781 * FMath::Cos(To));
@@ -767,7 +770,294 @@ void AAircraftPawn::OnGearToggle()
 	{
 		return;
 	}
+	// A stuck gear stays up when the lever goes down, and only the alternate extension frees it.
+	if (!bDown && Systems.Failed[FAircraftSystems::FailGear])
+	{
+		bGearDisagree = !bGearDisagree;
+		UE_LOG(LogAircraft, Display, TEXT("Gear: lever %s, the gear is stuck up"), bGearDisagree ? TEXT("down") : TEXT("up"));
+		return;
+	}
 	FDM->Commands.GearDown = bDown ? 0.0 : 1.0;
+}
+
+void AAircraftPawn::AltnGearDown()
+{
+	FDM->Commands.GearDown = 1.0;
+	if (bGearDisagree || Systems.Failed[FAircraftSystems::FailGear])
+	{
+		UE_LOG(LogAircraft, Display, TEXT("Gear: alternate extension, down by gravity"));
+	}
+	bGearDisagree = false;
+	Systems.Failed[FAircraftSystems::FailGear] = false;
+}
+
+double AAircraftPawn::GetQnhInHg()
+{
+	static const double Qnh = [] { double V = 29.92; FParse::Value(FCommandLine::Get(), TEXT("Altimeter="), V); return FMath::Clamp(V, 28.0, 31.5); }();
+	return Qnh;
+}
+
+double AAircraftPawn::GetIndicatedAltFt() const
+{
+	const FAircraftState& S = FDM->AircraftState;
+	return S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084 + GetBaroErrorFt();
+}
+
+double AAircraftPawn::GetTransitionAltFt() const
+{
+	return FDM->AircraftState.Longitude < -30.0 ? 18000.0 : 6000.0;
+}
+
+bool AAircraftPawn::IsBaroWrong() const
+{
+	const double Alt = GetIndicatedAltFt(), Ta = GetTransitionAltFt();
+	const double Vs = FDM->AircraftState.AltitudeRateFtps * 60.0;
+	return (!bBaroStd && Alt > Ta + 500.0) || (bBaroStd && Alt < Ta - 500.0 && Vs < -300.0);
+}
+
+bool AAircraftPawn::IsAirDataLost() const
+{
+	return bSystems && Systems.Failed[FAircraftSystems::FailAdiru] && GetCockpitPositionOn(TEXT("CAPTAIN PANEL"), TEXT("AIR DATA ATT")) != 1;
+}
+
+void AAircraftPawn::UpdateTerrainAhead(float DeltaSeconds)
+{
+	// Twice a second, trace the ground under where the aircraft will be in 10 to 45 s at its
+	// present velocity. Terrain above that point within 40 s is TERRAIN, within 20 s PULL UP. It
+	// is quiet in the landing configuration (gear down, flaps 20 or more) and on the ground.
+	TerrainClock += DeltaSeconds;
+	if (TerrainClock < 0.5)
+	{
+		return;
+	}
+	const FVector Loc = GetActorLocation();
+	const FVector Vel = (Loc - TerrainLastLoc) / TerrainClock;   // cm/s
+	TerrainLastLoc = Loc;
+	TerrainClock = 0;
+	const FAircraftState& St = FDM->AircraftState;
+	const bool bLanding = FDM->Commands.GearDown > 0.5 && GetFlapLeverDeg() >= 20.0;
+	if (IsOnGround() || St.AltitudeAGLFt < 100.0 || bLanding || Vel.Size() > 40000.0 || Vel.Size() < 2000.0)
+	{
+		TerrainAlert = 0;
+		return;
+	}
+	AGeoReferencingSystem* Geo = AGeoReferencingSystem::GetGeoReferencingSystem(GetWorld());
+	const FVector Up = Geo ? Geo->GetTangentTransformAtEngineLocation(Loc).TransformVector(FVector::ZAxisVector) : FVector::UpVector;
+	FCollisionQueryParams Params(TEXT("TerrainAhead"));
+	Params.AddIgnoredActor(this);
+	FCollisionObjectQueryParams Objects(ECC_WorldStatic);
+	Objects.AddObjectTypesToQuery(ECC_GameTraceChannel1);
+	int32 Alert = 0;
+	for (const double T : { 10.0, 20.0, 30.0, 40.0 })
+	{
+		const FVector P = Loc + Vel * T;
+		FHitResult Hit;
+		if (GetWorld()->LineTraceSingleByObjectType(Hit, P + Up * 400000.0, P - Up * 400000.0, Objects, Params))
+		{
+			const double ClearFt = FVector::DotProduct(P - Hit.ImpactPoint, Up) / 30.48;
+			if (ClearFt < 100.0)
+			{
+				Alert = FMath::Max(Alert, T <= 20.0 ? 2 : 1);
+			}
+		}
+	}
+	if (Alert != TerrainAlert)
+	{
+		UE_LOG(LogAircraft, Display, TEXT("GPWS terrain ahead: %s at %.0f ft AGL"), Alert == 2 ? TEXT("PULL UP") : Alert == 1 ? TEXT("TERRAIN") : TEXT("clear"), St.AltitudeAGLFt);
+		TerrainAlert = Alert;
+	}
+}
+
+void AAircraftPawn::UpdateWindshear(float DeltaSeconds)
+{
+	const FAircraftState& St = FDM->AircraftState;
+	const double Agl = St.AltitudeAGLFt;
+	const bool bAirborne = !IsOnGround();
+	// A microburst on about a third of approaches with gusts of 15 kt or more in the METAR (every
+	// approach with -Windshear): passing 1,000 ft the headwind grows by about 15 kt, then over
+	// 20 s turns into a 25 kt loss, the classic outflow under a storm cell.
+	static const bool bForce = FParse::Param(FCommandLine::Get(), TEXT("Windshear"));
+	if (bAirborne && Agl < 1100.0 && Agl > 900.0 && St.AltitudeRateFtps < -5.0 && !bShearRolled)
+	{
+		bShearRolled = true;
+		if (bForce || (GustKts >= 15.0 && FMath::FRand() < 0.35))
+		{
+			ShearClock = 0;
+			bWeatherSet = true;   // UpdateWind skips a calm day unless told otherwise
+			if (WindKts < 5.0)
+			{
+				WindFromDeg = St.LocalEulerAngles.Yaw;   // a calm day: the outflow comes straight down the approach
+			}
+			UE_LOG(LogAircraft, Display, TEXT("Windshear: a microburst ahead at %.0f ft"), Agl);
+		}
+	}
+	if (!bAirborne || Agl > 2000.0)
+	{
+		bShearRolled = false;
+	}
+	if (ShearClock >= 0)
+	{
+		ShearClock += DeltaSeconds;
+		// Headwind up, then a growing tailwind, then back to the plain wind after 40 s.
+		const double T = ShearClock;
+		const double Toward = FMath::Cos(FMath::DegreesToRadians(WindFromDeg - St.LocalEulerAngles.Yaw));
+		const double Gain = T < 10.0 ? 15.0 * FMath::Sin(T / 10.0 * PI / 2) : T < 30.0 ? FMath::Lerp(15.0, -25.0, (T - 10.0) / 20.0) : FMath::Lerp(-25.0, 0.0, FMath::Min(1.0, (T - 30.0) / 10.0));
+		// ShearKts adds to the wind along where it blows from, so a headwind gain flies against the nose.
+		ShearKts = FMath::Abs(Toward) > 0.2 ? Gain / Toward : 0.0;
+		ShearKts = FMath::Clamp(ShearKts, -40.0, 40.0);
+		if (T > 40.0)
+		{
+			ShearClock = -1;
+			ShearKts = 0;
+		}
+	}
+	// The warning: below 1,500 ft and losing more than 3 kt of headwind a second, for 2 s or more.
+	const double Head = WindNowKts * FMath::Cos(FMath::DegreesToRadians(WindFromDeg - St.LocalEulerAngles.Yaw));
+	const double Rate = DeltaSeconds > 0 ? (Head - LastHeadwind) / DeltaSeconds : 0.0;
+	LastHeadwind = Head;
+	HeadwindRate += (Rate - HeadwindRate) * FMath::Min(1.0, DeltaSeconds / 2.0);
+	const bool bNow = bAirborne && Agl < 1500.0 && Agl > 50.0 && HeadwindRate < -1.5;
+	if (bNow != bWindshear)
+	{
+		UE_LOG(LogAircraft, Display, TEXT("WINDSHEAR %s at %.0f ft, headwind %.0f kt changing %.1f kt/s"), bNow ? TEXT("warning") : TEXT("cleared"), Agl, Head, HeadwindRate);
+		bWindshear = bNow;
+	}
+}
+
+bool AAircraftPawn::CanFail(int32 F) const
+{
+	using FS = FAircraftSystems;
+	if (F < 0 || F >= FS::FailCount)
+	{
+		return false;
+	}
+	const int32 Engines = FDM ? FDM->EngineCommands.Num() : 0;
+	switch (F)
+	{
+	case FS::FailEngL: return Engines >= 1;
+	case FS::FailEngR: return Engines >= 2;
+	case FS::FailGear: return !GetType().bPiston;   // the Cessna's gear is fixed
+	case FS::LeakL: return FDM && FDM->Tanks.Num() >= 1;
+	case FS::LeakR: return FDM && FDM->Tanks.Num() >= 2;
+	default: return bSystems;
+	}
+}
+
+void AAircraftPawn::SetFailure(int32 F, bool bOn)
+{
+	if (!CanFail(F) || Systems.Failed[F] == bOn)
+	{
+		return;
+	}
+	Systems.Failed[F] = bOn;
+	UE_LOG(LogAircraft, Display, TEXT("Failure: %s %s"), FAircraftSystems::FailureName(F), bOn ? TEXT("on") : TEXT("cleared"));
+	if (F == FAircraftSystems::FailGear && !bOn && bGearDisagree)
+	{
+		bGearDisagree = false;
+		FDM->Commands.GearDown = 1.0;
+	}
+}
+
+bool AAircraftPawn::IsFireWarning() const
+{
+	using FS = FAircraftSystems;
+	return IsFireTest() || Systems.Failed[FS::FireEngL] || Systems.Failed[FS::FireEngR] || Systems.Failed[FS::FireApu];
+}
+
+void AAircraftPawn::UpdateFailures(float DeltaSeconds)
+{
+	using FS = FAircraftSystems;
+	FailClock += DeltaSeconds;
+	// -Fail=FIRE_ENG_L,GEN_R sets failures -FailAfter= seconds in (default 5), for tests.
+	static FString FailList = [] { FString V; FParse::Value(FCommandLine::Get(), TEXT("Fail="), V, false); return V; }();
+	static const double FailAfter = [] { double V = 5.0; FParse::Value(FCommandLine::Get(), TEXT("FailAfter="), V); return V; }();
+	if (!FailList.IsEmpty() && FailClock >= FailAfter)
+	{
+		TArray<FString> Names;
+		FailList.ParseIntoArray(Names, TEXT(","));
+		for (const FString& N : Names)
+		{
+			const int32 F = FS::FindFailure(N);
+			if (F < 0)
+			{
+				UE_LOG(LogAircraft, Warning, TEXT("Failure: no failure called %s"), *N);
+			}
+			SetFailure(F, true);
+		}
+		FailList.Empty();
+	}
+	// -RandomFailures=MINUTES, or the Failures panel: in flight, one failure on average that often.
+	if (RandomFailureMinutes > 0 && !IsOnGround() && !IsPaused())
+	{
+		if (FMath::FRand() < DeltaSeconds / (RandomFailureMinutes * 60.0))
+		{
+			TArray<int32> Can;
+			for (int32 F = 0; F < FS::FailCount; ++F)
+			{
+				if (CanFail(F) && !Systems.Failed[F])
+				{
+					Can.Add(F);
+				}
+			}
+			if (Can.Num())
+			{
+				SetFailure(Can[FMath::RandRange(0, Can.Num() - 1)], true);
+			}
+		}
+	}
+	// Without the 777's systems an engine failure cuts its fuel here.
+	if (!bSystems)
+	{
+		for (int32 E = 0; E < FDM->EngineCommands.Num() && E < 2; ++E)
+		{
+			const bool bFail = Systems.Failed[FS::FailEngL + E];
+			if (bFail != bFailCut[E])
+			{
+				FDM->EngineCommands[E].CutOff = bFail;
+				bFailCut[E] = bFail;
+			}
+		}
+	}
+	// A leak loses about 3 t an hour from its wing tank.
+	for (int32 T = 0; T < 2; ++T)
+	{
+		if (Systems.Failed[FS::LeakL + T] && FDM->Tanks.IsValidIndex(T))
+		{
+			const double Kg = FMath::Max(0.0, GetTankKg(T) - (GetType().MlwKg > 5000 ? 3000.0 : 60.0) * DeltaSeconds / 3600.0);
+			FString Out;
+			FDM->CommandConsole(FString::Printf(TEXT("propulsion/tank[%d]/contents-lbs"), T), FString::SanitizeFloat(Kg / 0.45359237), Out);
+			FDM->Tanks[T].ContentGallons = Kg / 0.45359237 / FMath::Max(FDM->Tanks[T].FuelDensityPoundsPerGallon, 0.1);
+			FlowFuelKg = -1;   // not burn
+		}
+	}
+}
+
+void AAircraftPawn::UpdateBrakeTemps(float DeltaSeconds)
+{
+	// Each main gear's brakes take the energy they absorb (brake pressure times speed) and cool
+	// towards the outside air over a few minutes, faster in flight with the gear down. A rejected
+	// take-off from high speed takes them past 500 C, where the fuse plugs melt and the tyres
+	// deflate, and they stay that way until the aircraft is serviced (a new flight).
+	if (GetType().MlwKg < 5000)
+	{
+		return;
+	}
+	const double Kts = FDM->AircraftState.GroundSpeedKts;
+	const bool bGround = IsOnGround();
+	const double Mass = GetType().MlwKg / 60000.0;   // bigger aircraft carry bigger heat packs
+	const double Outside = FMath::Max(-40.0, 15.0 - 1.98 * FDM->AircraftState.AltitudeASLFt / 1000.0);
+	const double Brakes[2] = { FDM->Commands.LeftBrake, FDM->Commands.RightBrake };
+	for (int32 S = 0; S < 2; ++S)
+	{
+		const double Heat = bGround ? Brakes[S] * Kts * Kts * 0.0066 * FMath::Sqrt(Mass) / FMath::Max(Mass, 0.1) : 0.0;
+		const double Tau = bGround ? 900.0 : (FDM->Commands.GearDown > 0.5 ? 400.0 : 1500.0);
+		BrakeC[S] += (Heat - (BrakeC[S] - Outside) / Tau) * DeltaSeconds;
+		if (BrakeC[S] > 500.0 && !bFusePlug[S])
+		{
+			bFusePlug[S] = true;
+			UE_LOG(LogAircraft, Display, TEXT("Brakes: %s brakes at %.0f C, fuse plugs melted"), S == 0 ? TEXT("left") : TEXT("right"), BrakeC[S]);
+		}
+	}
 }
 
 bool AAircraftPawn::IsOnGround() const
@@ -1066,7 +1356,7 @@ void AAircraftPawn::UpdateSystems(float DeltaSeconds)
 		// starting engine with its fuel cut off.
 		C.Running = In.bRunning[E];
 		C.Starter = Systems.bStarter[E];
-		C.CutOff = Systems.bCutoff[E] || (!In.bRunning[E] && In.N2[E] < 20.0);
+		C.CutOff = Systems.bCutoff[E] || (!In.bRunning[E] && In.N2[E] < 20.0) || Systems.Failed[FAircraftSystems::FailEngL + E];
 		C.Ignition = C.CutOff ? 0 : 1;
 	}
 	bLandingLights = Systems.On(FAircraftSystems::LandingL) || Systems.On(FAircraftSystems::LandingN) || Systems.On(FAircraftSystems::LandingR);
@@ -1283,7 +1573,7 @@ void AAircraftPawn::WatchFastTime()
 	if (bAirborne && AP.bOn && !AP.bApproach)
 	{
 		// Moving away from the selected altitude, more than 500 ft off it and faster than 500 fpm.
-		const double AltFt = St.AltitudeASLFt - FGeoid::Height(St.Latitude, St.Longitude) * 3.28084;
+		const double AltFt = GetIndicatedAltFt();
 		const double Off = AltFt - AP.AltitudeFt, Vs = St.AltitudeRateFtps * 60.0;
 		if (FMath::Abs(Off) > 500.0 && Off * Vs > 0.0 && FMath::Abs(Vs) > 500.0)
 		{
@@ -2308,6 +2598,10 @@ void AAircraftPawn::UpdateControls(float DeltaSeconds)
 	{
 		UpdateSystems(DeltaSeconds);
 	}
+	UpdateFailures(DeltaSeconds);
+	UpdateBrakeTemps(DeltaSeconds);
+	UpdateTerrainAhead(DeltaSeconds);
+	UpdateWindshear(DeltaSeconds);
 	UpdateCockpitEffects(DeltaSeconds);
 	if (bReverse != bReverseApplied)
 	{
@@ -2407,8 +2701,8 @@ void AAircraftPawn::UpdateFlightTest(float DeltaSeconds)
 			if (S.GroundSpeedKts < 0.5 && !bStopped)
 			{
 				bStopped = true;
-				UE_LOG(LogAircraft, Display, TEXT("RTO stopped %.1f s after the abort, %.0f m from brake release"),
-					TestTime - AbortTime, FVector::Dist2D(GetActorLocation(), TestStart) / 100.0);
+				UE_LOG(LogAircraft, Display, TEXT("RTO stopped %.1f s after the abort, %.0f m from brake release, brakes %.0f/%.0f C%s"),
+					TestTime - AbortTime, FVector::Dist2D(GetActorLocation(), TestStart) / 100.0, BrakeC[0], BrakeC[1], bFusePlug[0] || bFusePlug[1] ? TEXT(", fuse plugs melted") : TEXT(""));
 			}
 		}
 		Elevator = 0;
@@ -2650,7 +2944,7 @@ void AAircraftPawn::OnAutopilotToggle()
 	}
 	const FAircraftState& S = FDM->AircraftState;
 	AP.HeadingDeg = FMath::RoundToDouble(FMath::Fmod(S.LocalEulerAngles.Yaw + 360.0, 360.0));
-	AP.AltitudeFt = FMath::RoundToDouble((S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084) / 100.0) * 100.0;
+	AP.AltitudeFt = FMath::RoundToDouble(GetIndicatedAltFt() / 100.0) * 100.0;
 	AP.SpeedKts = FMath::RoundToDouble(S.CalibratedAirSpeedKts);
 	EngageAutopilot();
 }
@@ -3203,7 +3497,7 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 		UE_LOG(LogAircraft, Display, TEXT("Glideslope captured %.0f m out"), -P.Along);
 	}
 	AP.bFlare = AP.bFlare || (AP.bGlideslope && P.Height < 17.0);
-	const double AltitudeFt = S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084;
+	const double AltitudeFt = GetIndicatedAltFt();   // the autopilot holds the altimeter's reading
 	double SinkCmd;
 	if (AP.bFlare)
 	{

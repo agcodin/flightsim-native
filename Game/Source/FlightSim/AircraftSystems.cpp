@@ -123,6 +123,28 @@ void FAircraftSystems::Init(bool bColdDark)
 	bApuRunning = bApuStarting = false;
 }
 
+const TCHAR* FAircraftSystems::FailureName(int32 F)
+{
+	static const TCHAR* const Names[] = { TEXT("ENG FAIL L"), TEXT("ENG FAIL R"), TEXT("FIRE ENG L"), TEXT("FIRE ENG R"), TEXT("FIRE APU"),
+		TEXT("GEN L"), TEXT("GEN R"), TEXT("HYD L"), TEXT("HYD C"), TEXT("HYD R"), TEXT("DECOMPRESSION"), TEXT("GEAR STUCK"),
+		TEXT("FUEL LEAK L"), TEXT("FUEL LEAK R"), TEXT("ADIRU") };
+	static_assert(UE_ARRAY_COUNT(Names) == FailCount, "one name per failure");
+	return F >= 0 && F < FailCount ? Names[F] : TEXT("");
+}
+
+int32 FAircraftSystems::FindFailure(const FString& Name)
+{
+	const FString Want = Name.Replace(TEXT("_"), TEXT(" ")).TrimStartAndEnd();
+	for (int32 F = 0; F < FailCount; ++F)
+	{
+		if (Want.Equals(FailureName(F), ESearchCase::IgnoreCase))
+		{
+			return F;
+		}
+	}
+	return -1;
+}
+
 void FAircraftSystems::Step(int32 Switch, int32 Steps)
 {
 	const int32 N = Defs()[Switch].Positions.Num();
@@ -187,7 +209,8 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 	// AC: ground power, the APU generator or an engine generator (above 50% N2).
 	const bool bExt = bExtAvailable && (On(ExtPwrPri) || On(ExtPwrSec));
 	const bool bApuGen = bApuRunning && On(ApuGen);
-	const bool bEngGen[2] = { In.bRunning[0] && In.N2[0] > 50.0 && On(GenL) && On(CbGenCtrlL), In.bRunning[1] && In.N2[1] > 50.0 && On(GenR) && On(CbGenCtrlR) };
+	const bool bEngGen[2] = { In.bRunning[0] && In.N2[0] > 50.0 && On(GenL) && On(CbGenCtrlL) && !Failed[FailGenL],
+		In.bRunning[1] && In.N2[1] > 50.0 && On(GenR) && On(CbGenCtrlR) && !Failed[FailGenR] };
 	// Each engine also turns a backup generator, which takes over its side when the main one drops
 	// off (an IDG disconnected or its switch off) and nothing else powers the buses.
 	for (int32 E = 0; E < 2; ++E)
@@ -200,10 +223,52 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 	const bool bTieBus = bExt || bApuGen || (On(BusTieL) && bOwn[0]) || (On(BusTieR) && bOwn[1]);
 	bAcBus[0] = bDc && In.bP6In && (bOwn[0] || (On(BusTieL) && bTieBus));
 	bAcBus[1] = bDc && In.bP6In && (bOwn[1] || (On(BusTieR) && bTieBus));
+	// In flight on one generator, the galleys, utility buses and the C2 electric pump are shed.
+	const int32 Sources = int32(bExt) + int32(bApuGen) + int32(bOwn[0]) + int32(bOwn[1]);
+	bLoadShed = bAc && In.bAirborne && Sources == 1;
+
+	// Fires. Pulling a handle cuts the fuel (the cockpit does that), turning it fires a bottle,
+	// which puts the fire out in about 4 s. On the ground the APU shuts down and fires its own bottle.
+	// An engine fire left burning for 90 s burns through and the engine fails.
+	for (int32 F = 0; F < 3; ++F)
+	{
+		if (!Failed[FireEngL + F])
+		{
+			FireS[F] = BottleS[F] = 0;
+			continue;
+		}
+		FireS[F] += Dt;
+		const bool bAuto = F == 2 && !In.bAirborne;
+		if (bAuto)
+		{
+			Pos[Apu] = 0;
+		}
+		if (bAuto || (In.bFirePulled[F] && In.bFireTurned[F]))
+		{
+			BottleS[F] += Dt;
+		}
+		if (BottleS[F] > 4.0)
+		{
+			Failed[FireEngL + F] = false;
+		}
+		else if (F < 2 && FireS[F] > 90.0)
+		{
+			Failed[FailEngL + F] = true;
+		}
+	}
+	if (Failed[FireApu] && Pos[Apu] != 0 && In.bFirePulled[2])
+	{
+		Pos[Apu] = 0;
+	}
 
 	// Bleed air: each engine feeds its own side's duct and the APU the centre, and the isolation
 	// valves join the centre to either side. Each engine's starter and pack take the air in its side's duct.
-	const bool bSrc[3] = { In.bRunning[0] && On(EngBleedL), bApuRunning && On(ApuBleed), In.bRunning[1] && On(EngBleedR) };
+	// The APU overheats feeding both packs and an engine start while its generator carries the
+	// whole aircraft: after 30 s it sheds its bleed air (APU LIMIT) until it has cooled.
+	const bool bApuLoaded = bApuRunning && On(ApuBleed) && bApuGen && !bEngGen[0] && !bEngGen[1] && bPack[0] && bPack[1] && (bStarter[0] || bStarter[1]);
+	ApuHeat = FMath::Clamp(ApuHeat + (bApuLoaded ? Dt : -Dt * 0.5), 0.0, 60.0);
+	bApuLimit = bApuRunning && (ApuHeat > 30.0 || (bApuLimit && ApuHeat > 0.0));
+	const bool bSrc[3] = { In.bRunning[0] && On(EngBleedL), bApuRunning && On(ApuBleed) && !bApuLimit, In.bRunning[1] && On(EngBleedR) };
 	bDuct[1] = bSrc[1] || (In.bIsln[0] && bSrc[0]) || (In.bIsln[1] && bSrc[2]);
 	bDuct[0] = bSrc[0] || (In.bIsln[0] && bDuct[1]);
 	bDuct[2] = bSrc[2] || (In.bIsln[1] && bDuct[1]);
@@ -266,7 +331,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		bDrive[E == 0 ? 0 : 2] = bEngPump[E] || bDem;
 		bFault[E == 0 ? EngPumpL : EngPumpR] = On(E == 0 ? EngPumpL : EngPumpR) && !bEngPump[E];
 	}
-	const bool bElecC[2] = { Pump(ElecPumpC1, CbElecPumpC1), Pump(ElecPumpC2, CbElecPumpC2) };
+	const bool bElecC[2] = { Pump(ElecPumpC1, CbElecPumpC1), Pump(ElecPumpC2, CbElecPumpC2) && !bLoadShed };
 	bFault[ElecPumpC1] = On(ElecPumpC1) && !bElecC[0];
 	bFault[ElecPumpC2] = On(ElecPumpC2) && !bElecC[1];
 	auto AirDem = [&](int32 Sw) { return bDuct[1] && (Pos[Sw] == 2 || (Pos[Sw] == 1 && !bElecC[0] && !bElecC[1])); };
@@ -279,6 +344,14 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		bRat = false;
 	}
 	bDrive[1] = bElecC[0] || bElecC[1] || AirDem(AirDemandC1) || AirDem(AirDemandC2) || bRat;
+	for (int32 S = 0; S < 3; ++S)
+	{
+		if (Failed[FailHydL + S])
+		{
+			bDrive[S] = false;    // the fluid is gone: nothing can drive it
+			HydPsi[S] = FMath::Max(0.0, HydPsi[S] - Dt * 600.0);
+		}
+	}
 	for (int32 S = 0; S < 3; ++S)
 	{
 		// Pressure builds in a second or two and bleeds away over about 20 s once nothing drives it.
@@ -329,6 +402,15 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		CabinAltFt += CabinRateFpm * Dt / 60.0;
 		Outflow = FMath::Clamp(0.3 + CabinRateFpm / 6000.0, 0.0, 1.0);
 	}
+	// A decompression: the cabin climbs to the outside air in well under a minute. The passengers'
+	// masks drop at 14,000 ft and stay down until the aircraft is back on the ground.
+	if (Failed[FailDecomp] && In.bAirborne)
+	{
+		CabinRateFpm = FMath::Max(0.0, (In.AltitudeFt - CabinAltFt) * 2.0);
+		CabinAltFt = FMath::Min(In.AltitudeFt, CabinAltFt + CabinRateFpm * Dt / 60.0);
+	}
+	bMasks = In.bAirborne && (bMasks || CabinAltFt > 14000.0);
+
 	// Zone temperatures: with a pack running each zone heads for its knob (trim air mixes in hot air
 	// zone by zone; without it every zone gets the packs' one temperature, the knobs' average, and
 	// more slowly). With no pack they drift towards the outside air.
@@ -358,7 +440,7 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		{
 			Caution(FString::Printf(TEXT("FUEL PRESS ENG %s"), Side[E]));
 		}
-		if (In.bRunning[E] && (!On(E == 0 ? GenL : GenR) || !On(E == 0 ? CbGenCtrlL : CbGenCtrlR)))
+		if (In.bRunning[E] && (!On(E == 0 ? GenL : GenR) || !On(E == 0 ? CbGenCtrlL : CbGenCtrlR) || Failed[FailGenL + E]))
 		{
 			Caution(FString::Printf(TEXT("ELEC GEN OFF %s"), Side[E]));
 		}
@@ -370,6 +452,38 @@ void FAircraftSystems::Tick(double Dt, const FInputs& In)
 		{
 			Caution(FString::Printf(TEXT("ENG %s START: NO BLEED AIR"), Side[E]));
 		}
+	}
+	// The failures' own alerts, fire first.
+	for (int32 F = 0; F < 3; ++F)
+	{
+		if (Failed[FireEngL + F])
+		{
+			Caution(F < 2 ? FString::Printf(TEXT("FIRE ENG %s"), Side[F]) : FString(TEXT("FIRE APU")));
+		}
+	}
+	for (int32 S = 0; S < 3; ++S)
+	{
+		if (Failed[FailHydL + S])
+		{
+			Caution(FString::Printf(TEXT("HYD QTY LOW %s"), S == 0 ? TEXT("L") : S == 1 ? TEXT("C") : TEXT("R")));
+		}
+	}
+	if (bMasks)
+	{
+		Memo(TEXT("PASS OXYGEN ON"));
+	}
+	if (Failed[FailAdiru])
+	{
+		Caution(TEXT("NAV ADIRU"));
+	}
+	if (bApuLimit)
+	{
+		Caution(TEXT("APU LIMIT"));
+	}
+	if (bLoadShed)
+	{
+		Caution(TEXT("ELEC UTIL BUS L"));
+		Caution(TEXT("ELEC UTIL BUS R"));
 	}
 	// Fuel: under a tonne in either main tank, the main tanks more than 1.5 t apart, or fuel left in
 	// the centre tank with both its pumps off.

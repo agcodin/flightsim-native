@@ -1196,6 +1196,22 @@ and the lit cabin windows now run the length of the cabin, from 7.9 to 64.5 m, a
 them. They skip all five door pairs (L1 at 6.74 m to L5 at 59.67 m) and follow the fuselage in
 where it narrows to the tail.
 
+### The 737 and A320 overheads
+
+The 737's and A320's overheads are working system panels, laid out like the real ones and
+labelled as each type labels them. The 737 has landing, turnoff and taxi lights, the APU and
+engine start, the exterior lights, electrical (BAT, GRD PWR, GEN 1, APU GEN, GEN 2), six fuel
+pumps and crossfeed, wipers and signs, hydraulics (ENG 1, ELEC 2, ELEC 1, ENG 2), packs and
+bleeds, anti-ice and the landing altitude, and on the aft overhead the IRS, EEC and emergency
+lights. The A320 has EXT LT, APU MASTER SW and signs, wipers and anti-ice, ADIRS and oxygen,
+ELEC, AIR COND and cabin pressurization, HYD (ENG 1 PUMP, ENG 2 PUMP, BLUE and YELLOW ELEC PUMP),
+the six fuel pumps and X FEED, the engines, window heat, EVAC and CARGO SMOKE. The switches drive
+the same systems model as the 777's under these labels (`FAircraftSystems::Find` maps them), so
+the electrical, fuel, hydraulic, bleed and pressurization systems, their cautions and the failures
+work on both types. Turning GEN 1 and GEN 2 off on the 737 gives ELEC GEN OFF cautions, for
+example. A cold and dark start is still 777 only, because only its deck has the FUEL CONTROL
+switches the start sequence needs.
+
 ## Other aircraft
 
 `-Aircraft=777`, `737`, `A320` or `C172` (or the row of choices at the top of the start menu) picks

@@ -399,11 +399,13 @@ void AAircraftPawn::BeginPlay()
 		UE_LOG(LogAircraft, Display, TEXT("Route: %s"), *Names);
 	}
 
-	// The 777's overhead has the battery, APU, fuel and engine start switches. With them the
-	// switches run the engines; -ColdDark (from a gate) starts with everything off, on ground power.
+	// The 777's, 737's and A320's overheads have the battery, APU, fuel and engine start switches. With
+	// them the switches run the systems; -ColdDark (from a gate) starts with everything off, on ground power.
 	bSystems = !GetType().bPiston && FDM->EngineCommands.Num() == 2 && Cockpit->GetControls().ContainsByPredicate(
-		[](const FCockpitControlTag& T) { return T.Name == TEXT("BATTERY"); });
-	const bool bColdDark = bSystems && FParse::Param(FCommandLine::Get(), TEXT("ColdDark")) && FCString::Stristr(FCommandLine::Get(), TEXT("-Gate="));
+		[](const FCockpitControlTag& T) { return FAircraftSystems::Find(T.Name) == FAircraftSystems::Battery; });
+	// A cold and dark start needs the FUEL CONTROL switches, which only the 777's deck has.
+	const bool bColdDark = bSystems && FParse::Param(FCommandLine::Get(), TEXT("ColdDark")) && FCString::Stristr(FCommandLine::Get(), TEXT("-Gate="))
+		&& Cockpit->GetControls().ContainsByPredicate([](const FCockpitControlTag& T) { return T.Name == TEXT("FUEL CONTROL L"); });
 	if (bSystems)
 	{
 		Systems.Init(bColdDark);

@@ -99,7 +99,25 @@ namespace
 
 int32 FAircraftSystems::Find(const FString& ControlName)
 {
-	return Defs().IndexOfByPredicate([&](const FSwitchDef& D) { return ControlName == D.Name; });
+	// The 737's and A320's overhead labels for the same switches.
+	static const TMap<FString, FString> Alias = {
+		{ TEXT("BAT"), TEXT("BATTERY") }, { TEXT("BAT 1"), TEXT("BATTERY") }, { TEXT("GRD PWR"), TEXT("EXT PWR PRI") }, { TEXT("EXT PWR"), TEXT("EXT PWR PRI") },
+		{ TEXT("GEN 1"), TEXT("GEN CTRL L") }, { TEXT("GEN 2"), TEXT("GEN CTRL R") }, { TEXT("BUS TIE"), TEXT("BUS TIE L") },
+		{ TEXT("APU MASTER SW"), TEXT("APU") }, { TEXT("IRS"), TEXT("ADIRU") }, { TEXT("ADIRS"), TEXT("ADIRU") },
+		{ TEXT("L FWD"), TEXT("FWD PUMP L") }, { TEXT("L AFT"), TEXT("AFT PUMP L") }, { TEXT("R FWD"), TEXT("FWD PUMP R") }, { TEXT("R AFT"), TEXT("AFT PUMP R") },
+		{ TEXT("CTR L"), TEXT("CTR PUMP L") }, { TEXT("CTR R"), TEXT("CTR PUMP R") }, { TEXT("CROSSFEED"), TEXT("XFEED FWD") },
+		{ TEXT("L TK PUMP 1"), TEXT("FWD PUMP L") }, { TEXT("L TK PUMP 2"), TEXT("AFT PUMP L") }, { TEXT("R TK PUMP 1"), TEXT("FWD PUMP R") }, { TEXT("R TK PUMP 2"), TEXT("AFT PUMP R") },
+		{ TEXT("CTR TK PUMP 1"), TEXT("CTR PUMP L") }, { TEXT("CTR TK PUMP 2"), TEXT("CTR PUMP R") }, { TEXT("X FEED"), TEXT("XFEED FWD") },
+		{ TEXT("BLEED 1"), TEXT("ENG BLEED L") }, { TEXT("BLEED 2"), TEXT("ENG BLEED R") }, { TEXT("ENG 1 BLEED"), TEXT("ENG BLEED L") }, { TEXT("ENG 2 BLEED"), TEXT("ENG BLEED R") },
+		{ TEXT("PACK 1"), TEXT("PACK L") }, { TEXT("PACK 2"), TEXT("PACK R") },
+		{ TEXT("ENG START 1"), TEXT("START L") }, { TEXT("ENG START 2"), TEXT("START R") },
+		{ TEXT("ENG 1 HYD"), TEXT("ENG PUMP L") }, { TEXT("ENG 2 HYD"), TEXT("ENG PUMP R") }, { TEXT("ELEC 1 HYD"), TEXT("ELEC PUMP C1") }, { TEXT("ELEC 2 HYD"), TEXT("ELEC PUMP C2") },
+		{ TEXT("ENG 1 PUMP"), TEXT("ENG PUMP L") }, { TEXT("ENG 2 PUMP"), TEXT("ENG PUMP R") }, { TEXT("BLUE ELEC PUMP"), TEXT("ELEC PUMP C1") }, { TEXT("YELLOW ELEC PUMP"), TEXT("ELEC PUMP C2") },
+		{ TEXT("ANTI COLLISION"), TEXT("BEACON") }, { TEXT("POSITION"), TEXT("NAV") }, { TEXT("NAV & LOGO"), TEXT("NAV") },
+		{ TEXT("RWY TURN OFF"), TEXT("TURNOFF L") }, { TEXT("LAND L"), TEXT("LANDING L") }, { TEXT("LAND R"), TEXT("LANDING R") }, { TEXT("NOSE"), TEXT("TAXI") } };
+	const FString* To = Alias.Find(ControlName);
+	const FString& Name = To ? *To : ControlName;
+	return Defs().IndexOfByPredicate([&](const FSwitchDef& D) { return Name == D.Name; });
 }
 
 TArrayView<const TCHAR* const> FAircraftSystems::Positions(int32 Switch)

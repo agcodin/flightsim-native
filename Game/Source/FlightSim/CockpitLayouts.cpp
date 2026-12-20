@@ -70,6 +70,31 @@ void Overhead(const FCockpitKit& K, const FEye& E, TArrayView<const FVector2D> E
 	}
 }
 
+void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double U1, double V1, const TCHAR* Name, const TCHAR* Rows, const FLinearColor& Col);
+/** A system panel on an overhead: which segment of the edge chain, where along it (V, as a fraction from its forward end) and across (U), its title and its controls. */
+struct FOverheadPanel { int32 Seg; double V0, V1, U0, U1; const TCHAR* Name; const TCHAR* Rows; };
+
+/** An overhead of working system panels along a chain of (x, z) edge points running aft, HalfW either side of the centre. */
+void SystemOverhead(const FCockpitKit& K, const FEye& E, TArrayView<const FVector2D> Edge, double HalfW, const FLinearColor& Col, TArrayView<const FOverheadPanel> Panels)
+{
+	const FVector Eye = E(0, 0, 0);
+	for (int32 S = 0; S + 1 < Edge.Num(); ++S)
+	{
+		const FVector A = E(Edge[S].X, E.C, Edge[S].Y), B = E(Edge[S + 1].X, E.C, Edge[S + 1].Y);
+		// Up runs aft, so the lettering reads the right way up to a pilot looking up at it.
+		const FFace F = FFace::Axes((A + B) / 2, FVector(0, 1, 0), B - A, Eye);
+		const double L = (A - B).Size() / 2;
+		F.Rect(K.Body, -HalfW - 0.02, -L, HalfW + 0.02, L, -0.002, Col * 0.7f);
+		for (const FOverheadPanel& P : Panels)
+		{
+			if (P.Seg == S)
+			{
+				SubPanel(K, F, P.U0 + 0.004, -L + 2 * L * P.V0 + 0.004, P.U1 - 0.004, -L + 2 * L * P.V1 - 0.004, P.Name, P.Rows, Col);
+			}
+		}
+	}
+}
+
 /** A glareshield hood: the face towards the pilots at AftX from Z0 up to Z1, the top running forward to FwdX, clipped to the fuselage. */
 FFace Glareshield(const FCockpitKit& K, const FEye& E, double AftX, double FwdX, double Z0, double Z1, double HalfW, double PanelX, double& OutHalfW)
 {
@@ -502,8 +527,38 @@ void BuildBoeingDeck(const FCockpitKit& K, bool b777)
 	}
 	else
 	{
+		// The 737's forward overhead, from the windshield back: the exterior lights along the front
+		// edge, then electrical, fuel and the signs, then hydraulics, air conditioning and anti-ice,
+		// and on the aft overhead the IRS, the engine controls and the emergency lights. The
+		// switches work the same systems as the 777's, under the 737's labels.
 		const FVector2D Edge[] = { { 0.34, 0.155 }, { -0.27, 0.455 }, { -0.62, 0.56 } };
-		Overhead(K, E, Edge, 0.335, Grey, 511);
+		const double Cl = -0.335, C0 = -0.115, C1 = 0.115, Cr = 0.335;
+		const FOverheadPanel Panels[] = {
+			{ 0, 0.0, 0.2, Cl, C0, TEXT("LANDING   RUNWAY TURNOFF   TAXI"),
+				TEXT("Y LANDING L: left landing lights;Y LANDING R: right landing lights|Y TURNOFF L: left runway turnoff light;Y TURNOFF R: right runway turnoff light;Y TAXI: nose gear taxi light") },
+			{ 0, 0.0, 0.2, C0, C1, TEXT("APU   ENGINE START"),
+				TEXT("L APU: APU switch, OFF, ON or START|L ENG START 1: left engine start switch, NORM or START;L IGNITION: igniters 1, 2 or BOTH;L ENG START 2: right engine start switch, NORM or START") },
+			{ 0, 0.0, 0.2, C1, Cr, TEXT("LOGO   POSITION   ANTI COLLISION   WING"),
+				TEXT("Y LOGO: tail logo lights;Y POSITION: navigation lights;Y STROBE: white strobes|Y ANTI COLLISION: red anti-collision beacons;Y WING: wing illumination lights") },
+			{ 0, 0.2, 0.55, Cl, C0, TEXT("ELECTRICAL"),
+				TEXT("P BAT: connects the battery;P GRD PWR: connects ground power|P GEN 1: left engine generator;P APU GEN: APU generator;P GEN 2: right engine generator") },
+			{ 0, 0.2, 0.55, C0, C1, TEXT("FUEL"),
+				TEXT("P L FWD: left forward fuel pump;P L AFT: left aft fuel pump;P CTR L: centre tank left pump;P CTR R: centre tank right pump;P R FWD: right forward fuel pump;P R AFT: right aft fuel pump|P CROSSFEED: crossfeed valve") },
+			{ 0, 0.2, 0.55, C1, Cr, TEXT("WIPERS   PASS SIGNS   WINDOW HEAT"),
+				TEXT("K WIPER L: captain's windshield wiper, OFF, INT, LOW or HIGH;K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH|"
+					 "K NO SMOKING: no smoking signs, OFF, AUTO or ON;K SEATBELTS: seatbelt signs, OFF, AUTO or ON|P WDO HEAT L FWD: heats the captain's windshield;P WDO HEAT R FWD: heats the first officer's windshield") },
+			{ 0, 0.55, 1.0, Cl, C0, TEXT("HYDRAULICS"),
+				TEXT("P ENG 1 HYD: system A engine-driven pump;P ELEC 2 HYD: system A electric pump|P ELEC 1 HYD: system B electric pump;P ENG 2 HYD: system B engine-driven pump") },
+			{ 0, 0.55, 1.0, C0, C1, TEXT("AIR CONDITIONING   BLEED"),
+				TEXT("P PACK L: left air conditioning pack;P PACK R: right air conditioning pack|P BLEED 1: engine 1 bleed valve;P APU BLEED: APU bleed valve;P BLEED 2: engine 2 bleed valve") },
+			{ 0, 0.55, 1.0, C1, Cr, TEXT("ANTI-ICE   PRESSURIZATION"),
+				TEXT("K ENG ANTI-ICE L: engine 1 anti-ice, OFF, AUTO or ON;K WING ANTI-ICE: wing anti-ice, OFF, AUTO or ON;K ENG ANTI-ICE R: engine 2 anti-ice, OFF, AUTO or ON|"
+					 "K LANDING ALT: the landing altitude the cabin is brought down to, AUTO, 0, 1000, 2000, 3000, 4000, 5000, 6000 or 8000") },
+			{ 1, 0.0, 1.0, Cl, C0, TEXT("IRS"), TEXT("P IRS: powers the inertial reference system") },
+			{ 1, 0.0, 1.0, C0, C1, TEXT("EEC"), TEXT("P EEC MODE L: left engine control, NORM or ALTN;P EEC MODE R: right engine control, NORM or ALTN") },
+			{ 1, 0.0, 1.0, C1, Cr, TEXT("EMER EXIT LIGHTS   PASS OXYGEN"), TEXT("G EMER LIGHTS: emergency lights, OFF, ARMED or ON|G PASS OXYGEN: drops the cabin oxygen masks") },
+		};
+		SystemOverhead(K, E, Edge, 0.335, Grey, Panels);
 	}
 
 	// Pedestal, front to back.
@@ -772,6 +827,7 @@ void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double
 		}
 	}
 }
+
 
 /**
  * Push buttons with their legends on the caps, Cols to a row on face F from the top-left corner
@@ -1731,8 +1787,39 @@ void BuildAirbusDeck(const FCockpitKit& K)
 	}
 
 	// Overhead: three columns of sub-panels, sloping up aft, then the circuit breakers behind.
+	// The A320's overhead from the windshield back: exterior lights, the APU and signs, wipers and
+	// anti-ice; the ADIRS, electrics and air conditioning; hydraulics, fuel and the engines; window
+	// heat, the evacuation panel and cargo smoke. They work the same systems as the 777's switches.
 	const FVector2D Edge[] = { { 0.40, 0.30 }, { -0.55, 0.62 } };
-	Overhead(K, E, Edge, 0.325, Blue, 701);
+	{
+		const double Cl = -0.325, C0 = -0.11, C1 = 0.11, Cr = 0.325;
+		const FOverheadPanel Panels[] = {
+			{ 0, 0.0, 0.18, Cl, C0, TEXT("EXT LT"),
+				TEXT("Y STROBE: white strobes;Y BEACON: red beacons;Y WING: wing lights;Y NAV & LOGO: navigation and logo lights|Y RWY TURN OFF: runway turnoff lights;Y LAND L: left landing light;Y LAND R: right landing light;Y NOSE: nose taxi light") },
+			{ 0, 0.0, 0.18, C0, C1, TEXT("APU   SIGNS"),
+				TEXT("L APU MASTER SW: APU master switch and start, OFF, ON or START|K SEATBELTS: seatbelt signs, OFF, AUTO or ON;K NO SMOKING: no smoking signs, OFF, AUTO or ON") },
+			{ 0, 0.0, 0.18, C1, Cr, TEXT("WIPER   ANTI ICE"),
+				TEXT("K WIPER L: captain's windshield wiper, OFF, INT, LOW or HIGH;K WIPER R: first officer's windshield wiper, OFF, INT, LOW or HIGH|"
+					 "K ENG ANTI-ICE L: engine 1 anti-ice, OFF, AUTO or ON;K WING ANTI-ICE: wing anti-ice, OFF, AUTO or ON;K ENG ANTI-ICE R: engine 2 anti-ice, OFF, AUTO or ON") },
+			{ 0, 0.18, 0.45, Cl, C0, TEXT("ADIRS   EMER EXIT LT   OXYGEN"),
+				TEXT("P ADIRS: powers the air data and inertial reference system|G EMER LIGHTS: emergency lights, OFF, ARMED or ON;G PASS OXYGEN: drops the cabin oxygen masks") },
+			{ 0, 0.18, 0.45, C0, C1, TEXT("ELEC"),
+				TEXT("P BAT 1: connects the batteries;P EXT PWR: connects ground power|P GEN 1: engine 1 generator;P APU GEN: APU generator;P GEN 2: engine 2 generator|P BUS TIE: bus tie contactors, ISLN or AUTO") },
+			{ 0, 0.18, 0.45, C1, Cr, TEXT("AIR COND   CABIN PRESSURIZATION"),
+				TEXT("P PACK 1: pack 1;P PACK 2: pack 2|P ENG 1 BLEED: engine 1 bleed valve;P APU BLEED: APU bleed valve;P ENG 2 BLEED: engine 2 bleed valve|"
+					 "K LANDING ALT: the landing altitude the cabin is brought down to, AUTO, 0, 1000, 2000, 3000, 4000, 5000, 6000 or 8000") },
+			{ 0, 0.45, 0.72, Cl, C0, TEXT("HYD"),
+				TEXT("P ENG 1 PUMP: green system engine pump;P ENG 2 PUMP: yellow system engine pump|P BLUE ELEC PUMP: blue system electric pump;P YELLOW ELEC PUMP: yellow system electric pump") },
+			{ 0, 0.45, 0.72, C0, C1, TEXT("FUEL"),
+				TEXT("P L TK PUMP 1: left tank pump 1;P L TK PUMP 2: left tank pump 2;P CTR TK PUMP 1: centre tank pump 1;P CTR TK PUMP 2: centre tank pump 2;P R TK PUMP 1: right tank pump 1;P R TK PUMP 2: right tank pump 2|P X FEED: crossfeed valve") },
+			{ 0, 0.45, 0.72, C1, Cr, TEXT("ENG"),
+				TEXT("P EEC MODE L: engine 1 FADEC, NORM or ALTN;P EEC MODE R: engine 2 FADEC, NORM or ALTN|L ENG START 1: engine 1 start, NORM or START;L IGNITION: igniters 1, 2 or BOTH;L ENG START 2: engine 2 start, NORM or START") },
+			{ 0, 0.72, 1.0, Cl, C0, TEXT("WINDOW HEAT"), TEXT("P WDO HEAT L FWD: heats the captain's windshield;P WDO HEAT R FWD: heats the first officer's windshield") },
+			{ 0, 0.72, 1.0, C0, C1, TEXT("EVAC"), TEXT("P EVAC COMMAND: sounds the evacuation alarm in the cabin;P EVAC HORN: silences the evacuation horn") },
+			{ 0, 0.72, 1.0, C1, Cr, TEXT("CARGO SMOKE"), TEXT("G CARGO FIRE FWD: arms the forward cargo fire bottle;P CARGO DISCH: discharges the armed cargo fire bottle;G CARGO FIRE AFT: arms the aft cargo fire bottle") },
+		};
+		SystemOverhead(K, E, Edge, 0.325, Blue, Panels);
+	}
 	{
 		const FFace Cb = FFace::Axes(E(-0.85, C, 0.64), FVector(0, 1, 0), FVector(-1, 0, 0), E(0, 0, 0));
 		Cb.Rect(K.Body, -0.325, -0.175, 0.325, 0.175, 0.0, Blue * 0.7f);

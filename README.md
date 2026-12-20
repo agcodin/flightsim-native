@@ -1295,6 +1295,56 @@ approach with the gear going down, and a 400 fpm touchdown with reversers) to
 400-1000 and 1000-4000 Hz) read 0, -9, -19 and -21 dB at light-off against 0, -8, -21 and -27 dB in a
 recording, and 0, -8, -14 and -20 dB for the cabin take-off against 0, -5, -15 and -22 dB.
 
+## Runway condition, seasons, low fog, obstacles and landmarks
+
+**Wet, snow and ice.** The runways' condition comes from the weather. Rain, drizzle, showers or
+thunderstorms in `-Precip=` (the live METAR fills it) make them wet. Snow, snow grains or ice
+pellets cover them, and freezing rain or drizzle glazes them with ice. `-RunwayCondition=dry|wet|snow|ice`
+sets it directly. JSBSim's ground friction factor drops to 0.6 when wet, 0.35 on snow and 0.15
+on ice, and snow also doubles the rolling drag. In the rejected take-off test the 777 stopped in
+1,142 m dry, 1,352 m wet and 1,578 m on snow. The ATIS adds "runway condition wet, braking action
+good to medium", and the landing clearance passes on the braking action. The pavement material
+has `Wet` and `Snow` parameters. Wet pavement is darker and glossy, with shinier puddles, and
+snow covers it in patches. `Game/Scripts/make_pavement_material.py` makes the material. These
+parameters have not been seen on screen yet, because the Metal toolchain is missing.
+
+**Seasons.** The broadleaf trees take their colour from the date and the departure airport's
+latitude. They are spring green, summer green, autumn colours or bare brown branches, and the
+change comes about two days earlier in autumn (and later in spring) for each degree further
+north. The southern hemisphere runs half a year apart. The tropics stay green, and 25 to 45
+degrees turn part way. With snow falling the trees, conifers included, are dusted white. The log
+line `CITY trees:` gives the season picked.
+
+**Low fog.** `-GroundFog=D` lays a fog layer D metres deep at the runway's height. It grows
+denser below that height, so the bay and the low valleys fill first. The live METAR sets it for
+shallow, patchy or partial fog (MIFG, BCFG, PRFG, 30 m) and for mist (BR, 80 m). It also comes by
+itself on about one calm, clear morning in three, between 4 and 9 local time, the same for a
+given airport and day. `-NoGroundFog` turns that off.
+
+**AI traffic lights.** The AI aircraft have nav lights, red beacons from start-up to parking,
+and strobes on the runway and in the air, at the same rates as the player's aircraft. At night
+their cabin windows are lit as well.
+
+**Apron traffic.** Tugs with baggage carts, fuel and catering trucks drive the service road in
+front of the stands. They go from each stand to a neighbouring one, sometimes stopping a while,
+and wait when the player's aircraft is in the way. KSFO gets five of them. `-NoApronTraffic`
+leaves them out. Every stand, the vector tile stand-ins included, has its lead-in line and stop
+bars, and the log counts them.
+
+**Obstacles.** Radio masts, communication towers, chimneys and wind turbines within 15 km of the
+departure airport come from OpenStreetMap and are cached under `Saved/OsmCache/Obstacles`. Each
+is built at its tagged height. Without a height tag, a guyed lattice mast is taken as 100 m, other
+radio masts as 35 m and chimneys as 40 m. Floodlight masts are left out. Anything over 60 m is
+banded orange and white, and anything over 45 m has a steady red light on top at night. From
+150 m the top light flashes 30 times a minute and there is a steady light half way up, and wind
+turbines all flash together. KSFO has 56 of them. `-NoObstacles` leaves them out.
+
+**Landmarks.** The Golden Gate Bridge is built from boxes at its real size, with the tower and
+anchorage positions taken from OpenStreetMap. It has 227 m towers 1,283 m apart, the deck 67 m
+above the water, the main cables, a suspender every 15 m and red lights on the tower tops at
+night, all in International Orange. It appears when the flight starts within 100 km of it.
+`-NoLandmarks` leaves it out.
+
 ## AI traffic
 
 `ATrafficActor` (`Game/Source/FlightSim/Traffic.*`) runs AI aircraft at the departure airport. Each

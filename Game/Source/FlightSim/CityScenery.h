@@ -27,6 +27,8 @@ class FLIGHTSIM_API ACityScenery : public AActor
 public:
 	ACityScenery();
 	void Init(TSharedPtr<FOpenTerrainServer> InTerrain);
+	/** The broadleaf trees' colour for the season at this latitude and day of the year (snow-dusted with bSnow), and its name for the log. */
+	static FLinearColor SeasonLeafColour(double Lat, int32 DayOfYear, bool bSnow, FString& Season);
 	/** The game mode's light brightness: about 400 by day, 2.5 at night. */
 	void SetLightBrightness(double Brightness);
 	virtual void Tick(float DeltaSeconds) override;

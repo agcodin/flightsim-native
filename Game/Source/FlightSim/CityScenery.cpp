@@ -1,5 +1,7 @@
 #include "CityScenery.h"
 #include "VectorTiles.h"
+#include "AircraftPawn.h"
+#include "FlightSimGameMode.h"
 
 #include "CesiumGeoreference.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -127,15 +129,67 @@ void ACityScenery::Init(TSharedPtr<FOpenTerrainServer> InTerrain)
 	}
 	if (UMaterialInterface* M = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Foliage.M_Foliage")))
 	{
+		// The season where the flight starts: spring green, summer, autumn colours or bare
+		// branches, and snow on everything when it is snowing.
+		FString Dep, Rwy, Season;
+		double Lat = 0, Lon = 0;
+		if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
+		{
+			Mode->GetDeparture(Dep, Rwy, Lat, Lon);
+		}
+		const bool bSnow = AAircraftPawn::GetRunwayCondition() == 2;
+		const FLinearColor Leaf = SeasonLeafColour(Lat, FDateTime::UtcNow().GetDayOfYear(), bSnow, Season);
 		LeafMaterial = UMaterialInstanceDynamic::Create(M, this);
-		LeafMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.085f, 0.13f, 0.045f));
+		LeafMaterial->SetVectorParameterValue(TEXT("Colour"), Leaf);
 		NeedleMaterial = UMaterialInstanceDynamic::Create(M, this);
-		NeedleMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.045f, 0.08f, 0.045f));
+		NeedleMaterial->SetVectorParameterValue(TEXT("Colour"), bSnow ? FLinearColor(0.32f, 0.35f, 0.36f) : FLinearColor(0.045f, 0.08f, 0.045f));
+		UE_LOG(LogTemp, Log, TEXT("CITY trees: %s at %.1f %s, day %d (leaves %.3f, %.3f, %.3f)"), *Season, FMath::Abs(Lat), Lat >= 0 ? TEXT("N") : TEXT("S"),
+			FDateTime::UtcNow().GetDayOfYear(), Leaf.R, Leaf.G, Leaf.B);
 		BarkMaterial = UMaterialInstanceDynamic::Create(M, this);
 		BarkMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.055f, 0.04f, 0.028f));
 	}
 	SetLightBrightness(400);
 	ReadIndex();
+}
+
+FLinearColor ACityScenery::SeasonLeafColour(double Lat, int32 DayOfYear, bool bSnow, FString& Season)
+{
+	const FLinearColor Summer(0.085f, 0.13f, 0.045f), Spring(0.11f, 0.17f, 0.05f), Autumn(0.20f, 0.10f, 0.03f), Bare(0.06f, 0.05f, 0.04f);
+	// How seasonal the trees are: none in the tropics, fully from 45 degrees (mild coasts at 35
+	// to 40 keep many evergreens, so they turn about half way).
+	const double Strength = FMath::Clamp((FMath::Abs(Lat) - 25.0) / 20.0, 0.0, 1.0);
+	// The day counted from the start of the northern year; the southern seasons are half a year on.
+	const int32 D = Lat >= 0 ? DayOfYear : (DayOfYear + 182) % 365;
+	// Further north it all comes earlier in autumn and later in spring, about 2 days a degree.
+	const int32 Shift = FMath::RoundToInt((FMath::Abs(Lat) - 45.0) * 2.0);
+	FLinearColor C = Summer;
+	Season = TEXT("summer leaves");
+	if (D < 95 + Shift || D > 330 - Shift)
+	{
+		C = Bare;
+		Season = TEXT("bare winter branches");
+	}
+	else if (D < 135 + Shift)
+	{
+		C = Spring;
+		Season = TEXT("spring green");
+	}
+	else if (D > 275 - Shift)
+	{
+		C = Autumn;
+		Season = TEXT("autumn colours");
+	}
+	C = FLinearColor::LerpUsingHSV(Summer, C, float(Strength));
+	if (Strength <= 0.0)
+	{
+		Season = TEXT("evergreen (tropics)");
+	}
+	if (bSnow)
+	{
+		C = FMath::Lerp(C, FLinearColor(0.35f, 0.37f, 0.38f), 0.6f);
+		Season += TEXT(", snow on the trees");
+	}
+	return C;
 }
 
 void ACityScenery::SetLightBrightness(double Brightness)

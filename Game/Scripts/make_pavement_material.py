@@ -7,6 +7,8 @@ vertex colour with detail drawn in world space so a big apron isn't one flat gre
                scattered over it
   asphalt      (the runways and taxiways) a faint darker band down every 7.5 m, the paving
                lanes, and the same mottling
+Wet (0 to 1, set from the runway condition) darkens the surface and makes it glossy, with shinier
+puddles in the low spots. Snow (0 to 1) covers it in patchy white, with drifts and bare patches.
 The slab grid runs along GridYaw (radians, the airport's longest runway in world axes, set by
 AAirportActor), so the joints line up with the airfield. Joints and lanes fade out where they
 would be under a pixel wide, so the grid doesn't shimmer in the distance.
@@ -80,20 +82,30 @@ else
 """
 
 OUTPUTS = {
-    'Base': (unreal.CustomMaterialOutputType.CMOT_FLOAT3, 'return c * shade;'),
-    'Rough': (unreal.CustomMaterialOutputType.CMOT_FLOAT1, 'return lerp(0.92, 0.78, saturate((1.0 - shade) * 3.0));'),
+    'Base': (unreal.CustomMaterialOutputType.CMOT_FLOAT3,
+             'float puddle = smoothstep(0.55, 0.8, N.Noise(p / 6.0 + 3.0));\n'
+             'float3 wet = c * shade * lerp(1.0, 0.55 - 0.1 * puddle, Wet);\n'
+             'float cover = Snow * saturate(0.35 + 1.2 * (N.Noise(p / 4.0 + 9.0) - 0.5) + 0.4 * (N.Noise(p / 0.7) - 0.5));\n'
+             'return lerp(wet, float3(0.80, 0.82, 0.86), saturate(cover));'),
+    'Rough': (unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+              'float dry = lerp(0.92, 0.78, saturate((1.0 - shade) * 3.0));\n'
+              'float puddle = smoothstep(0.55, 0.8, N.Noise(p / 6.0 + 3.0));\n'
+              'float r = lerp(dry, lerp(0.32, 0.08, puddle), Wet);\n'
+              'return lerp(r, 0.65, saturate(Snow));'),
 }
 PROPERTY = {'Base': unreal.MaterialProperty.MP_BASE_COLOR, 'Rough': unreal.MaterialProperty.MP_ROUGHNESS}
 
 colour = node(unreal.MaterialExpressionVertexColor, -1100, 0)
 pos = node(unreal.MaterialExpressionWorldPosition, -1100, 250)
 yaw = node(unreal.MaterialExpressionScalarParameter, -1100, 450, parameter_name='GridYaw', default_value=0.0)
+wetp = node(unreal.MaterialExpressionScalarParameter, -1100, 600, parameter_name='Wet', default_value=0.0)
+snowp = node(unreal.MaterialExpressionScalarParameter, -1100, 750, parameter_name='Snow', default_value=0.0)
 for row, (name, (kind, tail)) in enumerate(OUTPUTS.items()):
     custom = node(unreal.MaterialExpressionCustom, -500, row * 250)
     custom.set_editor_property('output_type', kind)
     custom.set_editor_property('description', name)
     inputs = []
-    for n in ('C', 'Pos', 'Yaw'):
+    for n in ('C', 'Pos', 'Yaw', 'Wet', 'Snow'):
         ci = unreal.CustomInput()
         ci.set_editor_property('input_name', n)
         inputs.append(ci)
@@ -102,6 +114,8 @@ for row, (name, (kind, tail)) in enumerate(OUTPUTS.items()):
     link(colour, custom, 'C')
     link(pos, custom, 'Pos')
     link(yaw, custom, 'Yaw')
+    link(wetp, custom, 'Wet')
+    link(snowp, custom, 'Snow')
     if not lib.connect_material_property(custom, '', PROPERTY[name]):
         raise RuntimeError(f'could not connect {name}')
 lib.recompile_material(mat)

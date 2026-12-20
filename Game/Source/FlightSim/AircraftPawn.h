@@ -343,6 +343,11 @@ public:
 	/** The transponder's code, and setting it (the ATC panel, for decks without the knobs). */
 	int32 GetSquawk() const { return XpdrCode; }
 	void SetSquawk(int32 Code) { XpdrCode = Code; }
+	/** The runways' condition from the weather (-RunwayCondition=dry|wet|snow|ice, else -Precip=): 0 dry, 1 wet, 2 snow, 3 ice. */
+	static int32 GetRunwayCondition();
+	/** "wet", "snow" or "ice" (empty when dry), and the braking action a controller would report. */
+	static FString RunwayConditionText();
+	static FString BrakingActionText();
 	/** A go-around: off the approach, climbing straight ahead to 3,000 ft above the field; a planned flight is vectored round again. */
 	void GoAround();
 	/** Requests for ATC from the ATC panel: another runway, or a visual approach. */
@@ -758,6 +763,10 @@ private:
 	void EngageAutopilot();
 	void UpdateAutopilot(float DeltaSeconds);
 	void UpdateWind(float DeltaSeconds);
+	/** The runway's friction for the weather: wet, snow or ice brake less well (JSBSim's ground friction factors). */
+	void UpdateRunwayCondition(float DeltaSeconds);
+	double SurfaceClock = 0;
+	int32 SurfaceApplied = -1;
 
 	/** The main gear's position in the approach runway's frame: metres past the threshold, right of the centreline, above the surface. */
 	struct FRunwayPosition { double Along, Cross, Height; };

@@ -9,6 +9,9 @@
 #include "Animation/AnimSequence.h"
 #include "CesiumGeoreference.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "FlightSimGameMode.h"
 #include "GeoData.h"
 #include "JSBSimMovementComponent.h"
@@ -229,7 +232,148 @@ ATrafficActor::FPlane* ATrafficActor::NewPlane(const FAircraftType& Type)
 	}
 	Meshes.Add(M);
 	Pl.Mesh = M;
+	AddLights(Pl);
 	return &Pl;
+}
+
+void ATrafficActor::AddLights(FPlane& Pl)
+{
+	if (LightMats.IsEmpty())
+	{
+		if (const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>())
+		{
+			LightLevel = Mode->GetLightBrightness();
+		}
+		if (UMaterialInterface* Glow = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_AirportLight.M_AirportLight")))
+		{
+			// The same linear colours as the player's aircraft: aviation red, green, white and a bluer strobe white.
+			for (const FLinearColor& C : { FLinearColor(1.0f, 0.03f, 0.02f), FLinearColor(0.05f, 1.0f, 0.3f), FLinearColor(1.0f, 0.85f, 0.65f), FLinearColor(0.85f, 0.9f, 1.0f) })
+			{
+				UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(Glow, this);
+				Mid->SetVectorParameterValue(TEXT("Colour"), C);
+				LightMats.Add(Mid);
+			}
+		}
+		if (UMaterialInterface* Plain = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Emissive.M_Emissive")))
+		{
+			WindowMat = UMaterialInstanceDynamic::Create(Plain, this);
+			WindowMat->SetVectorParameterValue(TEXT("Colour"), FLinearColor(1.0f, 0.72f, 0.4f));
+		}
+		SetLightBrightness(LightLevel);
+	}
+	const FAircraftType& T = *Pl.Type;
+	UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	auto At = [](const FVector& V) { return FVector(-V.X * 100.0, V.Y * 100.0, V.Z * 100.0); };
+	static const int32 MatFor[] = { 0, 1, 2, 3, 3, 3, 0, 0 };
+	for (int32 K = 0; K < T.Lights.Num() && K < 8 && Sphere; ++K)
+	{
+		UStaticMeshComponent* L = NewObject<UStaticMeshComponent>(this);
+		L->SetupAttachment(Pl.Mesh);
+		L->SetStaticMesh(Sphere);
+		L->SetRelativeLocation(At(T.Lights[K]) + (K == 7 ? FVector(0, 0, -30) : FVector::ZeroVector));
+		L->SetRelativeScale3D(FVector(T.bPiston ? 0.12 : 0.22));
+		L->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		L->SetCastShadow(false);
+		L->SetCachedMaxDrawDistance(2500000.0f);
+		if (LightMats.IsValidIndex(MatFor[K]))
+		{
+			L->SetMaterial(0, LightMats[MatFor[K]]);
+		}
+		L->RegisterComponent();
+		Pl.Lights.Add(L);
+	}
+	if (Cube && T.WindowX1 > T.WindowX0 && !T.Cockpit.bLight)
+	{
+		UInstancedStaticMeshComponent* W = NewObject<UInstancedStaticMeshComponent>(this);
+		W->SetupAttachment(Pl.Mesh);
+		W->SetStaticMesh(Cube);
+		W->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		W->SetCastShadow(false);
+		W->SetCachedMaxDrawDistance(600000.0f);
+		if (WindowMat)
+		{
+			W->SetMaterial(0, WindowMat);
+		}
+		for (double X = T.WindowX0; X < T.WindowX1 + 0.01; X += T.WindowPitch)
+		{
+			if (T.WindowGaps.ContainsByPredicate([&T, X](double G) { return FMath::Abs(X - G) < T.WindowGapHalf; }))
+			{
+				continue;
+			}
+			for (const double Side : { -1.0, 1.0 })
+			{
+				W->AddInstance(FTransform(FRotator::ZeroRotator, At(FVector(X, Side * T.WindowY, T.WindowZ)), FVector(T.WindowW, 0.02, T.WindowH)));
+			}
+		}
+		W->RegisterComponent();
+		W->SetVisibility(LightLevel < 280.0);
+		Pl.Windows = W;
+	}
+	Pl.LightPhase = Rng.FRand();
+	UE_LOG(LogTraffic, Log, TEXT("%s: %d lights, %d cabin windows"), *Pl.Callsign, Pl.Lights.Num(), Pl.Windows ? Pl.Windows->GetInstanceCount() : 0);
+}
+
+void ATrafficActor::UpdateLights(FPlane& Pl)
+{
+	if (Pl.Lights.Num() < 8)
+	{
+		return;
+	}
+	// The beacon from start-up to parking, the strobes on the runway and in the air (the same
+	// timing as the player's aircraft), each aircraft at its own phase.
+	const bool bRunning = Pl.Phase != EPhase::AtGate && Pl.Phase != EPhase::Parked;
+	const bool bStrobes = Pl.Phase == EPhase::LineUp || Pl.Phase == EPhase::TakeoffRoll || Pl.Phase == EPhase::Climb || Pl.Phase == EPhase::Final || Pl.Phase == EPhase::Rollout;
+	const double S = FMath::Fmod(LightClock + Pl.LightPhase, 1.2), B = FMath::Fmod(LightClock + Pl.LightPhase, 1.0);
+	const bool bStrobeNow = bStrobes && (S < 0.06 || (S > 0.16 && S < 0.22));
+	for (int32 K = 0; K < 3; ++K)
+	{
+		Pl.Lights[K]->SetVisibility(bRunning || LightLevel < 280.0);
+	}
+	for (int32 K = 3; K < 6; ++K)
+	{
+		Pl.Lights[K]->SetVisibility(bStrobeNow);
+	}
+	Pl.Lights[6]->SetVisibility(bRunning && B < 0.12);
+	Pl.Lights[7]->SetVisibility(bRunning && B > 0.5 && B < 0.62);
+}
+
+void ATrafficActor::RemoveLights(FPlane& Pl)
+{
+	for (UStaticMeshComponent* L : Pl.Lights)
+	{
+		if (L)
+		{
+			L->DestroyComponent();
+		}
+	}
+	Pl.Lights.Reset();
+	if (Pl.Windows)
+	{
+		Pl.Windows->DestroyComponent();
+		Pl.Windows = nullptr;
+	}
+}
+
+void ATrafficActor::SetLightBrightness(double Brightness)
+{
+	LightLevel = Brightness;
+	const double Night = FMath::Clamp((400.0 - Brightness) / (400.0 - 2.5), 0.0, 1.0);
+	for (int32 K = 0; K < LightMats.Num(); ++K)
+	{
+		LightMats[K]->SetScalarParameterValue(TEXT("Brightness"), float(Brightness * (K == 3 ? 4.0 : 1.0)));
+	}
+	if (WindowMat)
+	{
+		WindowMat->SetScalarParameterValue(TEXT("Brightness"), float(0.12 * Night));
+	}
+	for (FPlane& Pl : Planes)
+	{
+		if (Pl.Windows)
+		{
+			Pl.Windows->SetVisibility(Night > 0.3);
+		}
+	}
 }
 
 int32 ATrafficActor::PickFreeStand() const
@@ -483,6 +627,7 @@ bool ATrafficActor::IsBlocked(const FPlane& Me) const
 void ATrafficActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	LightClock += DeltaSeconds;
 	if (!bReady)
 	{
 		bReady = SetUp();
@@ -557,6 +702,7 @@ void ATrafficActor::Tick(float DeltaSeconds)
 	{
 		if (Planes[K].Stand == -2)   // finished
 		{
+			RemoveLights(Planes[K]);
 			if (Planes[K].Mesh)
 			{
 				Meshes.Remove(Planes[K].Mesh);
@@ -854,6 +1000,7 @@ void ATrafficActor::Step(FPlane& Pl, double Dt)
 	if (Pl.Stand != -2)
 	{
 		Place(Pl);
+		UpdateLights(Pl);
 	}
 }
 

@@ -244,6 +244,19 @@ private:
 		uint32 Item = 0;   // the EService part it belongs to
 	};
 	TArray<FMover> Movers;
+	/** Apron traffic: tugs with baggage carts, fuel and catering trucks driving the service road in front of the stands, stand to neighbouring stand. */
+	struct FRoamer
+	{
+		TObjectPtr<UProceduralMeshComponent> Mesh;
+		int32 From = -1, To = -1, Prev = -1;
+		double S = 0, Wait = 0, Speed = 6.0;
+	};
+	TArray<FRoamer> Roamers;
+	/** Each stand's neighbours along the service road, and its point on the road. */
+	TArray<TArray<int32>> RoadNext;
+	TArray<FVector2D> RoadPoint;
+	void SetUpApronTraffic();
+	void StepApronTraffic(double Dt);
 	void BuildBridgeSection(FBridge& Br);
 	void StepTurnarounds(double Dt);
 	int32 PlayerStand = -1;

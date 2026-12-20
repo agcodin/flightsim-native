@@ -2356,6 +2356,7 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 			UpdateFlightTest(SliceDt);
 		}
 		UpdateWind(SliceDt);
+		UpdateRunwayCondition(SliceDt);
 		UpdateFlight(SliceDt);
 		UpdateAutopilot(SliceDt);
 		UpdatePushback(SliceDt);
@@ -3556,6 +3557,69 @@ void AAircraftPawn::UpdateHold()
 		HoldPhase = 0;
 		UE_LOG(LogAircraft, Display, TEXT("HOLD: inbound to %s%s"), *Fix.Name, Fix.bHold ? TEXT("") : TEXT(", leaving the hold at the fix"));
 	}
+}
+
+int32 AAircraftPawn::GetRunwayCondition()
+{
+	static const int32 Condition = []
+	{
+		FString C, P;
+		if (FParse::Value(FCommandLine::Get(), TEXT("RunwayCondition="), C))
+		{
+			C = C.ToLower();
+			return C == TEXT("wet") ? 1 : C == TEXT("snow") ? 2 : C == TEXT("ice") ? 3 : 0;
+		}
+		FParse::Value(FCommandLine::Get(), TEXT("Precip="), P, false);
+		P = P.ToUpper();
+		// Freezing rain or drizzle glazes the runway; snow, snow grains and ice pellets cover it.
+		if (P.Contains(TEXT("FZ")))
+		{
+			return 3;
+		}
+		if (P.Contains(TEXT("SN")) || P.Contains(TEXT("SG")) || P.Contains(TEXT("PL")))
+		{
+			return 2;
+		}
+		return P.Contains(TEXT("RA")) || P.Contains(TEXT("DZ")) || P.Contains(TEXT("TS")) || P.Contains(TEXT("SH")) ? 1 : 0;
+	}();
+	return Condition;
+}
+
+FString AAircraftPawn::RunwayConditionText()
+{
+	static const TCHAR* Names[] = { TEXT(""), TEXT("wet"), TEXT("snow"), TEXT("ice") };
+	return Names[GetRunwayCondition()];
+}
+
+FString AAircraftPawn::BrakingActionText()
+{
+	static const TCHAR* Names[] = { TEXT("good"), TEXT("good to medium"), TEXT("medium to poor"), TEXT("poor") };
+	return Names[GetRunwayCondition()];
+}
+
+void AAircraftPawn::UpdateRunwayCondition(float DeltaSeconds)
+{
+	// Applied at the start and every 5 s after, in case JSBSim's ground model is reset.
+	if ((SurfaceClock -= DeltaSeconds) > 0 && SurfaceApplied == GetRunwayCondition())
+	{
+		return;
+	}
+	SurfaceClock = 5.0;
+	const int32 C = GetRunwayCondition();
+	// Friction against dry pavement, from the braking-action bands airports report (a wet runway
+	// gives about 60% of the dry friction, compacted snow about 35%, ice about 15%); snow also
+	// drags on the wheels.
+	static const double Static[] = { 1.0, 0.6, 0.35, 0.15 };
+	static const double Rolling[] = { 1.0, 1.0, 2.0, 1.0 };
+	FString Out;
+	FDM->CommandConsole(TEXT("ground/static-friction-factor"), FString::SanitizeFloat(Static[C]), Out);
+	FDM->CommandConsole(TEXT("ground/rolling_friction-factor"), FString::SanitizeFloat(Rolling[C]), Out);
+	if (SurfaceApplied != C)
+	{
+		UE_LOG(LogAircraft, Display, TEXT("Runway condition %s: friction factor %.2f, rolling %.1f (read back %.2f)"), C ? *RunwayConditionText() : TEXT("dry"), Static[C], Rolling[C],
+			ReadProperty(TEXT("ground/static-friction-factor")));
+	}
+	SurfaceApplied = C;
 }
 
 void AAircraftPawn::GoAround()

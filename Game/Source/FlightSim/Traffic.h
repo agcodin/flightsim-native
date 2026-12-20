@@ -48,6 +48,8 @@ public:
 	FString GetRunwayIdent() const { return RunwayIdent; }
 	const FString& GetIcao() const { return Icao; }
 	bool IsRunwayBusy() const;
+	/** The light level (400 by day, 2.5 at night): the lights' glow and whether the cabin windows show. */
+	void SetLightBrightness(double Brightness);
 	/** The AI aircraft on final or rolling out on the player's departure runway end, if any, for "traffic landing" calls. */
 	FString TrafficLandingOn(const FString& Ident) const;
 
@@ -87,6 +89,10 @@ private:
 		bool bTouchAndGo = false;
 		FVector2D Pos = FVector2D::ZeroVector;
 		double Heading = 0;   // true, degrees
+		/** Its lights: nav left, right, tail, strobes left, right, tail, beacons top, bottom (the type's Lights order), and the lit cabin windows. */
+		TArray<TObjectPtr<class UStaticMeshComponent>> Lights;
+		TObjectPtr<class UInstancedStaticMeshComponent> Windows;
+		double LightPhase = 0;
 	};
 	TArray<FPlane> Planes;
 
@@ -130,4 +136,13 @@ private:
 	TArray<TObjectPtr<UAnimSequence>> GearClips;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USkeletalMeshComponent>> Meshes;
+	/** The lights' materials (red, green, white, strobe) and the cabin windows'. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UMaterialInstanceDynamic>> LightMats;
+	UPROPERTY(Transient)
+	TObjectPtr<class UMaterialInstanceDynamic> WindowMat;
+	double LightLevel = 400, LightClock = 0;
+	void AddLights(FPlane& Pl);
+	void UpdateLights(FPlane& Pl);
+	void RemoveLights(FPlane& Pl);
 };

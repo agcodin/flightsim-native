@@ -72,6 +72,8 @@ public:
 	void RequestCityTile(int32 LatI, int32 LonI, bool bGreeneryOnly, TFunction<void(FString&&)> Done);
 	/** The lit roads (motorways down to residential streets) in one city tile, as Overpass JSON cached under Saved/OsmCache/Roads. */
 	void RequestRoads(int32 LatI, int32 LonI, TFunction<void(FString&&)> Done);
+	/** Masts, towers, chimneys and wind turbines within RadiusM of a point, as Overpass JSON cached under Saved/OsmCache/Obstacles. */
+	void RequestObstacles(const FString& Icao, double Lat, double Lon, double RadiusM, TFunction<void(FString&&)> Done);
 	/** Fetches the zoom 12 terrain over a box, so GroundHeightNow is exact there, then calls Done on the game thread. */
 	void RequestTerrain(double South, double West, double North, double East, TFunction<void()> Done, int32 Zoom = 12);
 

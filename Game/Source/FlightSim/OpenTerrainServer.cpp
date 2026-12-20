@@ -1286,6 +1286,18 @@ void FOpenTerrainServer::RequestRoads(int32 LatI, int32 LonI, TFunction<void(FSt
 	GetOsm(File, Query, FString::Printf(TEXT("roads %d,%d"), LatI, LonI), 3, MoveTemp(Done));
 }
 
+void FOpenTerrainServer::RequestObstacles(const FString& Icao, double Lat, double Lon, double RadiusM, TFunction<void(FString&&)> Done)
+{
+	const FString Around = FString::Printf(TEXT("around:%.0f,%.6f,%.6f"), RadiusM, Lat, Lon);
+	const FString Query = FString::Printf(TEXT("[out:json][timeout:60];("
+		"node[\"man_made\"~\"^(mast|tower|chimney)$\"](%s);"
+		"way[\"man_made\"~\"^(tower|chimney)$\"](%s);"
+		"node[\"power\"=\"generator\"][\"generator:source\"=\"wind\"](%s);"
+		");out center tags qt;"), *Around, *Around, *Around);
+	const FString File = FPaths::ProjectSavedDir() / TEXT("OsmCache") / TEXT("Obstacles") / (Icao + TEXT(".json"));
+	GetOsm(File, Query, TEXT("obstacles ") + Icao, 4, MoveTemp(Done));
+}
+
 void FOpenTerrainServer::RequestTerrain(double South, double West, double North, double East, TFunction<void()> Done, int32 Zoom)
 {
 	const TArray<uint64> Keys = TerrariumKeys(Zoom, South, West, North, East);

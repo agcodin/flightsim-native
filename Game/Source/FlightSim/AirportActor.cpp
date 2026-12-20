@@ -1530,6 +1530,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		Lines.Band(At - H.Back * (Letter / 2 + 0.6), At + H.Back * (Letter / 2 + 0.6), Wide / 2, -0.038, StandRed);
 		PaintText(H.Name, At, -H.Back, Letter, 0.3, RoadWhite, -0.034);
 	}
+	int32 PaintedStands = 0;
 	for (int32 K = 0; K < StandInfo.Num(); ++K)
 	{
 		const FStandInfo& S = StandInfo[K];
@@ -1538,6 +1539,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		{
 			continue;
 		}
+		++PaintedStands;
 		const FVector2D F = S.Fwd, R(F.Y, -F.X);
 		auto P = [&](double X, double Y) { return S.Nose - F * X + R * Y; };
 		const double CL = FStand::CodeLengthM(S.Code), CS = FStand::CodeSpanM(S.Code);
@@ -1795,6 +1797,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 		UE_LOG(LogTemp, Log, TEXT("%s: %d stands, code A %d, C %d, D %d, E %d, F %d; %d jet bridges"), *Icao, StandInfo.Num(), Codes[0], Codes[2], Codes[3], Codes[4], Codes[5], JetBridges.Num());
 	}
+	SetUpApronTraffic();
+	UE_LOG(LogTemp, Log, TEXT("%s: lead-in lines and stop bars on %d of %d stands%s"), *Icao, PaintedStands, StandInfo.Num(), Airport.bVectorPavements ? TEXT(" (vector tile stand-in)") : TEXT(""));
 
 	// Runway distance remaining signs on the runways jets use: every 1,000 ft on the left of a pilot
 	// rolling from end 0, white numbers on black giving the thousands of feet left, with the back
@@ -2525,6 +2529,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			const FVector D = World(RunwayAxes[Longest].Value, 0.0) - World(RunwayAxes[Longest].Key, 0.0);
 			Pave->SetScalarParameterValue(TEXT("GridYaw"), float(FMath::Atan2(D.Y, D.X)));
 		}
+		// Wet or snow-covered for the runway condition (ice shows as a wet glaze).
+		const int32 Cond = AAircraftPawn::GetRunwayCondition();
+		Pave->SetScalarParameterValue(TEXT("Wet"), Cond == 1 ? 1.0f : Cond == 3 ? 0.7f : Cond == 2 ? 0.3f : 0.0f);
+		Pave->SetScalarParameterValue(TEXT("Snow"), Cond == 2 ? 0.85f : Cond == 3 ? 0.15f : 0.0f);
 		Mesh->SetMaterial(0, Pave);
 		Mesh->SetMaterial(2, Pave);
 	}
@@ -2799,8 +2807,128 @@ void AAirportActor::ServeItems(int32 StandIndex, const FAircraftType& Type, uint
 	}
 }
 
+void AAirportActor::SetUpApronTraffic()
+{
+	for (FRoamer& Ro : Roamers)
+	{
+		if (Ro.Mesh)
+		{
+			Ro.Mesh->DestroyComponent();
+		}
+	}
+	Roamers.Reset();
+	RoadNext.Reset();
+	RoadPoint.Reset();
+	if (StandInfo.Num() < 6 || FParse::Param(FCommandLine::Get(), TEXT("NoApronTraffic")))
+	{
+		return;
+	}
+	// The road runs 12 m ahead of each stand's nose, between the parked aircraft and the
+	// terminal. Neighbours are stands facing the same way whose road points are within 100 m and
+	// roughly side by side (not one behind the other).
+	for (const FStandInfo& S : StandInfo)
+	{
+		RoadPoint.Add(S.Nose + S.Fwd * 12.0);
+	}
+	RoadNext.SetNum(StandInfo.Num());
+	int32 Links = 0;
+	for (int32 A = 0; A < StandInfo.Num(); ++A)
+	{
+		for (int32 B = 0; B < StandInfo.Num(); ++B)
+		{
+			const FVector2D D = RoadPoint[B] - RoadPoint[A];
+			const double L = D.Size();
+			if (A == B || L < 15.0 || L > 100.0 || FVector2D::DotProduct(StandInfo[A].Fwd, StandInfo[B].Fwd) < 0.8
+				|| FMath::Abs(FVector2D::DotProduct(D / L, StandInfo[A].Fwd)) > 0.35 || StandInfo[A].bOrphan || StandInfo[B].bOrphan)
+			{
+				continue;
+			}
+			RoadNext[A].Add(B);
+			++Links;
+		}
+	}
+	// A vehicle for every eight stands with a neighbour, up to five, of the kinds that drive about.
+	TArray<int32> Starts;
+	for (int32 K = 0; K < RoadNext.Num(); ++K)
+	{
+		if (!RoadNext[K].IsEmpty())
+		{
+			Starts.Add(K);
+		}
+	}
+	FRandomStream R(FCrc::StrCrc32(*Icao));
+	static const FlightGse::EKind Kinds[] = { FlightGse::EKind::CartTrain, FlightGse::EKind::Fuel, FlightGse::EKind::Catering, FlightGse::EKind::Tug, FlightGse::EKind::CartTrain };
+	const int32 Count = FMath::Min(5, Starts.Num() / 8 + (Starts.Num() >= 2 ? 1 : 0));
+	for (int32 K = 0; K < Count; ++K)
+	{
+		FRoamer& Ro = Roamers.AddDefaulted_GetRef();
+		Ro.From = Starts[R.RandRange(0, Starts.Num() - 1)];
+		Ro.To = RoadNext[Ro.From][R.RandRange(0, RoadNext[Ro.From].Num() - 1)];
+		Ro.S = R.FRandRange(0.0, 20.0);
+		Ro.Speed = R.FRandRange(4.5, 7.5);
+		Ro.Mesh = MakeVehicle(this, Mesh, uint8(Kinds[K % UE_ARRAY_COUNT(Kinds)]), 0.0);
+	}
+	UE_LOG(LogTemp, Log, TEXT("%s: apron traffic, %d vehicles on %d service road links"), *Icao, Roamers.Num(), Links);
+}
+
+void AAirportActor::StepApronTraffic(double Dt)
+{
+	for (FRoamer& Ro : Roamers)
+	{
+		if (!Ro.Mesh || !RoadPoint.IsValidIndex(Ro.From) || !RoadPoint.IsValidIndex(Ro.To))
+		{
+			continue;
+		}
+		if (Ro.Wait > 0.0)
+		{
+			Ro.Wait -= Dt;
+			continue;
+		}
+		const FVector2D A = RoadPoint[Ro.From], B = RoadPoint[Ro.To];
+		const double L = FVector2D::Distance(A, B);
+		// It waits while the player's aircraft is within 35 m of the road 15 m ahead of it.
+		const FVector2D Dir = (B - A).GetSafeNormal();
+		const FVector2D Pos = A + Dir * FMath::Min(Ro.S, L);
+		bool bBlocked = false;
+		if (const APlayerController* PC = GetWorld()->GetFirstPlayerController())
+		{
+			if (const APawn* P = PC->GetPawn())
+			{
+				const FStandInfo& Si = StandInfo[Ro.From];
+				const FVector Here = Si.Frame.At(Pos + Dir * 15.0, 0.0) + GetActorLocation();
+				bBlocked = FVector::Dist(P->GetActorLocation(), Here) < 3500.0;
+			}
+		}
+		if (!bBlocked)
+		{
+			Ro.S += Ro.Speed * Dt;
+		}
+		if (Ro.S >= L)
+		{
+			// On to a neighbour, not straight back unless it's the end of the road; a pause now and
+			// then, as if dropping something off.
+			TArray<int32> Next = RoadNext[Ro.To];
+			if (Next.Num() > 1)
+			{
+				Next.Remove(Ro.From);
+			}
+			Ro.Prev = Ro.From;
+			Ro.From = Ro.To;
+			Ro.To = Next.IsEmpty() ? Ro.Prev : Next[FMath::RandRange(0, Next.Num() - 1)];
+			Ro.S = 0;
+			Ro.Wait = FMath::FRand() < 0.25 ? FMath::FRandRange(5.0, 25.0) : 0.0;
+		}
+		// Keep right: drive 3 m to the right of the road's middle.
+		const FVector2D Right(Dir.Y, -Dir.X);
+		const FStandInfo& Si = StandInfo[Ro.From];
+		const FVector Fwd = (Si.Frame.East * Dir.X + Si.Frame.North * Dir.Y).GetSafeNormal();
+		Ro.Mesh->SetRelativeLocationAndRotation(Si.Frame.At(Pos + Right * 3.0, 0.0), FRotationMatrix::MakeFromXZ(Fwd, Si.Frame.Up).Rotator());
+	}
+}
+
 void AAirportActor::StepTurnarounds(double Dt)
 {
+	StepApronTraffic(Dt);
 	for (FBridge& Br : JetBridges)
 	{
 		if (Br.T != Br.Target)

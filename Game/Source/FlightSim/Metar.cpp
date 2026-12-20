@@ -350,6 +350,17 @@ void LiveWeather::ApplyToCommandLine(const FString& Icao)
 	{
 		Add(TEXT("Precip"), FString::Join(M.Weather, TEXT(",")));
 	}
+	// Shallow, patchy or partial fog, or mist, lies low over the ground and water: a layer about
+	// 30 m deep for MIFG, BCFG and PRFG and 80 m of thinner mist for BR.
+	const FString Wx = FString::Join(M.Weather, TEXT(","));
+	if (Wx.Contains(TEXT("MIFG")) || Wx.Contains(TEXT("BCFG")) || Wx.Contains(TEXT("PRFG")))
+	{
+		Add(TEXT("GroundFog"), TEXT("30"));
+	}
+	else if (Wx.Contains(TEXT("BR")))
+	{
+		Add(TEXT("GroundFog"), TEXT("80"));
+	}
 	if (OriginalCommandLine.IsEmpty())
 	{
 		OriginalCommandLine = FCommandLine::Get();

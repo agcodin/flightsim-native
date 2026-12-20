@@ -68,6 +68,8 @@ public:
 	bool IsMenuShown() const { return Menu.IsValid(); }
 	/** Starts again with this setup: the command line takes its flags and the level reloads. */
 	void Fly(const struct FFlightSetup& Setup);
+	/** The light level now: 400 by day, 2.5 at night. */
+	double GetLightBrightness() const { return LightBrightness; }
 	/** Starts a new flight with these setup flags (a training scenario, a resumed flight or a replay) on the game's own command line. */
 	void FlyWith(const FString& SetupArgs);
 	/** The setup flags in a command line: what a replay or a saved flight needs to start the same way. */
@@ -145,5 +147,7 @@ private:
 	/** The departure runway end, which taxi routes lead to. */
 	FString DepartureIcao, DepartureIdent;
 	double DepartureLat = 0, DepartureLon = 0;
+	/** The low fog layer's depth in metres, 0 without one. */
+	double GroundFogDepthM = 0;
 	double ExposureMin = 12, ExposureMax = 15;   // EV100 for auto exposure
 };

@@ -9,6 +9,8 @@
 #include "AircraftTypes.h"
 #include "AirportActor.h"
 #include "Traffic.h"
+#include "Obstacles.h"
+#include "Landmarks.h"
 #include "CruiseTraffic.h"
 #include "StartMenu.h"
 #include "FlightPanels.h"
@@ -95,7 +97,7 @@ namespace
 		static const TCHAR* Flags[] = { TEXT("-Aircraft="), TEXT("-Airport="), TEXT("-Runway="), TEXT("-Gate="), TEXT("-Approach="), TEXT("-Time="), TEXT("-Wind="),
 			TEXT("-Gust="), TEXT("-Clouds="), TEXT("-Visibility="), TEXT("-Route="), TEXT("-Cruise="), TEXT("-NoTraffic"), TEXT("-NoParked"), TEXT("-ColdDark"),
 			TEXT("-LiveWeather"), TEXT("-Altimeter="), TEXT("-Temperature="), TEXT("-Precip="), TEXT("-Fail="), TEXT("-FailAfter="), TEXT("-Windshear"),
-			TEXT("-TcasTest"), TEXT("-RandomFailures="), TEXT("-ApproachOffset="), TEXT("-Turbulence=") };
+			TEXT("-TcasTest"), TEXT("-RandomFailures="), TEXT("-RunwayCondition="), TEXT("-GroundFog="), TEXT("-ApproachOffset="), TEXT("-Turbulence=") };
 		static const TCHAR* Session[] = { TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly"), TEXT("-FlightReplay="), TEXT("-Resume="), TEXT("-Scenario=") };
 		for (const TCHAR* F : Flags)
 		{
@@ -570,6 +572,20 @@ void AFlightSimGameMode::SetUpWorld()
 		ACityScenery* City = World->SpawnActor<ACityScenery>();
 		City->Init(Terrain);
 		City->SetLightBrightness(LightBrightness);
+	}
+	// Masts, towers, chimneys and wind turbines round the departure airport (-NoObstacles leaves them out).
+	if (bServing && !FParse::Param(FCommandLine::Get(), TEXT("NoObstacles")))
+	{
+		AObstacleActor* Obs = World->SpawnActor<AObstacleActor>();
+		Obs->Init(Terrain, *Airport);
+		Obs->SetLightBrightness(LightBrightness);
+	}
+	// Landmarks near the start (-NoLandmarks leaves them out).
+	if (!FParse::Param(FCommandLine::Get(), TEXT("NoLandmarks")))
+	{
+		ALandmarkActor* Marks = World->SpawnActor<ALandmarkActor>();
+		Marks->Init(Start.Lat, Start.Lon);
+		Marks->SetLightBrightness(LightBrightness);
 	}
 	// Street lights and the far lights of towns at night (-NoNightLights leaves them out).
 	if (bServing && !FParse::Param(FCommandLine::Get(), TEXT("NoNightLights")))
@@ -1117,6 +1133,18 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 	{
 		It->SetLightBrightness(LightBrightness);
 	}
+	for (TActorIterator<ATrafficActor> It(World); It; ++It)
+	{
+		It->SetLightBrightness(LightBrightness);
+	}
+	for (TActorIterator<AObstacleActor> It(World); It; ++It)
+	{
+		It->SetLightBrightness(LightBrightness);
+	}
+	for (TActorIterator<ALandmarkActor> It(World); It; ++It)
+	{
+		It->SetLightBrightness(LightBrightness);
+	}
 }
 
 void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
@@ -1198,6 +1226,56 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 		F->SetFogMaxOpacity(1.0f);
 		F->SetStartDistance(0.0f);
 		UE_LOG(LogFlightSimWorld, Log, TEXT("Fog: visibility %.0f m"), Visibility);
+	}
+	// Low fog in the valleys and over the water: -GroundFog=D (metres deep; the live METAR's
+	// shallow fog or mist sets it), or on its own on some calm, clear early mornings (between 4
+	// and 9 local, under 6 kt, no cloud below 5,000 ft; about one morning in three, the same for
+	// a given airport and day). It is a second fog layer at the runway's height that thickens
+	// below it, so the bay and low valleys fill first, and it thins to a twentieth D metres up.
+	{
+		double Depth = 0;
+		FParse::Value(FCommandLine::Get(), TEXT("GroundFog="), Depth);
+		FString WindFlag, CloudFlag, Precip;
+		FParse::Value(FCommandLine::Get(), TEXT("Wind="), WindFlag);
+		FParse::Value(FCommandLine::Get(), TEXT("Clouds="), CloudFlag);
+		FParse::Value(FCommandLine::Get(), TEXT("Precip="), Precip, false);
+		FString From, Kts;
+		const double WindKts = WindFlag.Split(TEXT("/"), &From, &Kts) ? FCString::Atod(*Kts) : 0.0;
+		const int32 BaseFt = CloudFlag.Len() > 3 ? FCString::Atoi(*CloudFlag.Mid(3)) * 100 : 99999;
+		const double Local = LocalSolarHours(DepartureLon);
+		const uint32 Roll = FCrc::StrCrc32(*(DepartureIcao + FDateTime::UtcNow().ToString(TEXT("%Y%m%d")))) % 100;
+		if (Depth <= 0 && !FParse::Param(FCommandLine::Get(), TEXT("NoGroundFog")) && Local >= 4.0 && Local <= 9.0 && WindKts < 6.0
+			&& BaseFt >= 5000 && Precip.IsEmpty() && Visibility <= 0 && Roll < 33)
+		{
+			Depth = 50.0;
+		}
+		if (Depth > 0)
+		{
+			AExponentialHeightFog* Fog = nullptr;
+			for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
+			{
+				Fog = *It;
+			}
+			if (!Fog)
+			{
+				Fog = World->SpawnActor<AExponentialHeightFog>();
+				UExponentialHeightFogComponent* F0 = Fog->GetComponent();
+				F0->SetFogDensity(0.0005f);
+				F0->SetFogHeightFalloff(0.2f);
+				F0->SetFogInscatteringColor(FLinearColor::Black);
+				F0->SetSkyAtmosphereAmbientContributionColorScale(FLinearColor(1.4f, 1.0f, 0.65f));
+				F0->SetFogMaxOpacity(1.0f);
+				F0->SetStartDistance(0.0f);
+			}
+			// About 400 m visibility in it at the runway's height, thinning to a twentieth D metres up.
+			FExponentialHeightFogData Layer;
+			Layer.FogDensity = float(39.12 / 400.0);
+			Layer.FogHeightFalloff = float(30.0 / FMath::Max(10.0, Depth));
+			Layer.FogHeightOffset = 0.0f;
+			Fog->GetComponent()->SetSecondFogData(Layer);
+			GroundFogDepthM = Depth;
+			UE_LOG(LogFlightSimWorld, Log, TEXT("Fog: ground fog %.0f m deep over the low ground and water (local %.1f h, wind %.0f kt)"), Depth, Local, WindKts);
+		}
 	}
 
 	// A light grade over everything. Cesium's photo terrain already has the sun's light in it and

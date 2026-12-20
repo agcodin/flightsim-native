@@ -943,6 +943,9 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		}
 		return FString::Printf(TEXT(", with information %s"), *InfoWord(AtisHeard));
 	};
+	// On a contaminated runway the landing clearance passes on the braking action.
+	const FString Braking = AAircraftPawn::GetRunwayCondition() == 0 ? FString()
+		: FString::Printf(TEXT(", braking action %s reported"), *AAircraftPawn::BrakingActionText());
 	const auto TakeoffClearance = [&]()
 	{
 		bAtcTakeoff = true;
@@ -1075,8 +1078,8 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			bAtcLand = true;
 			Pilot(FString::Printf(TEXT("%s tower, %s, ILS runway %s."), *AppIcao, CallsignText, *AppIdent),
 				FString::Printf(TEXT("%s tower, %s, I L S runway %s."), *AppIcao, Callsign, *Digits(AppIdent)));
-			Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), CallsignText, *WindText, *AppIdent),
-				FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), Callsign, *WindSpoken, *Digits(AppIdent)));
+			Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, %s, runway %s, cleared to land%s."), CallsignText, *WindText, *AppIdent, *Braking),
+				FString::Printf(TEXT("%s, %s, runway %s, cleared to land%s."), Callsign, *WindSpoken, *Digits(AppIdent), *Braking));
 			Pilot(FString::Printf(TEXT("Cleared to land %s, %s."), *AppIdent, CallsignText), FString::Printf(TEXT("Cleared to land %s, %s."), *Digits(AppIdent), Callsign));
 			break;
 		case EReq::Gate:
@@ -1384,8 +1387,8 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		bAtcLand = true;
 		Pilot(FString::Printf(TEXT("%s tower, %s, ILS runway %s."), *AppIcao, CallsignText, *AppIdent),
 			FString::Printf(TEXT("%s tower, %s, I L S runway %s."), *AppIcao, Callsign, *Digits(AppIdent)));
-		Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), CallsignText, *WindText, *AppIdent),
-			FString::Printf(TEXT("%s, %s, runway %s, cleared to land."), Callsign, *WindSpoken, *Digits(AppIdent)), 4.0);
+		Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, %s, runway %s, cleared to land%s."), CallsignText, *WindText, *AppIdent, *Braking),
+			FString::Printf(TEXT("%s, %s, runway %s, cleared to land%s."), Callsign, *WindSpoken, *Digits(AppIdent), *Braking), 4.0);
 		Pilot(FString::Printf(TEXT("Cleared to land %s, %s."), *AppIdent, CallsignText), FString::Printf(TEXT("Cleared to land %s, %s."), *Digits(AppIdent), Callsign));
 	}
 	if (bLanded && !bAtcVacate && bGround && St.GroundSpeedKts < 40.0)
@@ -1452,11 +1455,13 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 			}
 			const FString Place = Near->City.IsEmpty() ? Near->Name : Near->City;
 			const FString Time = Utc.ToString(TEXT("%H%M"));
+			const FString Condition = AAircraftPawn::GetRunwayCondition() == 0 ? FString()
+				: FString::Printf(TEXT(" Runway condition %s, braking action %s."), *AAircraftPawn::RunwayConditionText(), *AAircraftPawn::BrakingActionText());
 			Transmit(Near->Icao + TEXT(" ATIS"),
-				FString::Printf(TEXT("%s information %s, %sZ. %s, visibility %s, %s, %saltimeter %s. Landing and departing runway %s. Advise you have %s."),
-					*Place, *Info, *Time, *(WindText.Left(1).ToUpper() + WindText.Mid(1)), *VisText, *SkyText, *TempText, *AltText, *Rwy, *Info),
-				FString::Printf(TEXT("%s information %s, %s zulu. %s, visibility %s, %s, %saltimeter %s. Landing and departing runway %s. Advise on initial contact you have information %s."),
-					*Place, *Info, *Digits(Time), *WindSpoken, *(VisSm >= 10.0 ? FString(TEXT("one zero")) : VisText), *SkySpoken, *TempText, *Digits(AltText), *Digits(Rwy), *Info));
+				FString::Printf(TEXT("%s information %s, %sZ. %s, visibility %s, %s, %saltimeter %s. Landing and departing runway %s.%s Advise you have %s."),
+					*Place, *Info, *Time, *(WindText.Left(1).ToUpper() + WindText.Mid(1)), *VisText, *SkyText, *TempText, *AltText, *Rwy, *Condition, *Info),
+				FString::Printf(TEXT("%s information %s, %s zulu. %s, visibility %s, %s, %saltimeter %s. Landing and departing runway %s.%s Advise on initial contact you have information %s."),
+					*Place, *Info, *Digits(Time), *WindSpoken, *(VisSm >= 10.0 ? FString(TEXT("one zero")) : VisText), *SkySpoken, *TempText, *Digits(AltText), *Digits(Rwy), *Condition, *Info));
 		}
 	}
 

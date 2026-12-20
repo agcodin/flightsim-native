@@ -110,6 +110,8 @@ CASES = [
      grep_check(r"KN51: \d+ white", "airport lights line")),
     ("door", 120, "-Airport=KATL -Gate=B10 -OverpassOfflineFor=99999 -LowerPage=DOOR -Cockpit -FlightTest -FlightTestParked -FlightTestSeconds=50",
      grep_check(r"DOOR page: open ENTRY 1L", "open 1L")),
+    ("rtowet", 160, "-NullRHI -FlightTest -FlightTestRTO -FlightTestSeconds=80 -RunwayCondition=wet",
+     grep_check(r"RTO stopped [\d.]+ s after the abort, 1[2-7]\d\d m from brake release", "longer wet stop")),
     ("debrief", 260, "-NullRHI -FlightTest -Aircraft=737 -Approach=5 -FlightTestSeconds=150",
      grep_check(r"Debrief: Landing score \d+ of 100, grade [A-F]", "landing score")),
     ("tcas", 260, "-NullRHI -FlightTest -TcasTest -FlightTestSeconds=200",

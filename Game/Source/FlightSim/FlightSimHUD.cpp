@@ -1764,6 +1764,7 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 		Warning = TEXT("GLIDESLOPE");   // well below the glideslope: a caution, in amber
 	}
 	Plane->SetWarningTones(Warning == TEXT("STALL"), Warning == TEXT("OVERSPEED"));
+	Plane->NoteWarning(Warning);
 	const FVector2D At(Canvas->ClipX / 2, 92 * S);
 	if (!Warning.IsEmpty())
 	{

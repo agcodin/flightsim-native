@@ -532,6 +532,51 @@ frame after contact, when the gear has already slowed it, so it shows less than 
 
 ![The landing rate after an autoland on 28L](docs/screens/touchdown_rate.png)
 
+## Session: recorder, replay, score, debrief, logbook, saving, training
+
+The Session panel (the last button on the left) gathers what happens around a flight.
+
+- **Recorder.** Every flight is recorded twice a second: position, height, attitude, speeds,
+  gear, flaps and thrust. The recording goes to `Game/Saved/Flights/Last.fsrec`, with a dated
+  copy, after the landing and again when the flight ends. It is plain CSV whose first line holds
+  the setup flags.
+- **Replay.** "Replay last flight" restarts with the recording's setup and flies it back. The
+  flight model is stopped, and the aircraft, the instruments and the gear and flaps follow the
+  file. The sim rate keys speed it up, pause holds it, and -30 s and +30 s move through it. From
+  the command line `-FlightReplay=path` does the same.
+- **Landing score.** Each landing is scored out of 100. The sink rate is worth 40 points (full
+  marks to 150 fpm, none at 700). Where it touched down is worth 30 (150 to 550 m past the
+  threshold is ideal). The centreline is worth 20, and the speed against the type's approach
+  speed is worth 10 (3 kt slow to 8 kt fast is ideal). A landing off the runway scores 0. The
+  grades are A from 90, B from 80, C from 65 and D from 50.
+- **Debrief.** Once the aircraft has landed and slowed below 30 kt, the panel shows the flight
+  time and airborne time, the fuel used, the load factor range and steepest bank. It also lists
+  the alerts that sounded, with counts, and the touchdown, score and notes. The same lines go
+  to the log as `Debrief:` lines.
+- **Logbook.** Each landed flight adds a row to `Game/Saved/Logbook.csv` with the date,
+  aircraft, from, to, block and air time, fuel, landing rate, score and grade. The panel shows the
+  last six and the total hours. The flight tests write to `LogbookTest.csv` instead.
+- **Save and resume.** "Save flight" writes the setup, position, heading, speed, vertical speed,
+  fuel, flaps, gear, thrust and autopilot targets to `Game/Saved/Flights/Saved.flight`. "Resume
+  saved" restarts there, in the air or on the ground. JSBSim trims for the saved speed and
+  climb or descent, and the autopilot comes back with its targets. An armed approach is not
+  restored, so it has to be armed again.
+- **Training.** Seven scenarios each start a set-up flight with one thing to practise:
+  - an engine failure near V1 in the 737
+  - an engine fire on the take-off roll in the 777, for a rejected take-off
+  - a gusty crosswind landing
+  - a low-visibility autoland (300 m, overcast at 200 ft)
+  - a microburst on final
+  - a TCAS resolution advisory in the climb
+  - a night landing in the Cessna in gusty air
+
+  Each one also adds the debrief and the score to the logbook.
+
+In a test on a 5 nm final the 737's autoland scored 82 (B). It touched down at 366 fpm and 140 kt,
+463 m past the threshold and 0.6 m right of the centreline. A replay of that flight followed the
+recording to five decimal places of latitude. A flight saved at 3,200 ft on approach resumed at
+the same spot and trimmed at 143 kt.
+
 | Taxi map and route at SFO's B12 | LNAV turning onto the second leg |
 | --- | --- |
 | ![](docs/screens/ksfo_taxi_map.png) | ![](docs/screens/lnav_route.png) |

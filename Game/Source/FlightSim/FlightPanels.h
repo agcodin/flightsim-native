@@ -30,7 +30,7 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
-	enum class EPanel : int32 { Atc, Flight, Nav, Autopilot, Aircraft, Ground, Failures, Location, Map, Controls, Options, Count, None = -1 };
+	enum class EPanel : int32 { Atc, Flight, Nav, Autopilot, Aircraft, Ground, Failures, Location, Map, Controls, Options, Session, Count, None = -1 };
 	/** Opens a panel, or closes it if it is open (None closes whichever is). */
 	void Toggle(EPanel Panel);
 	EPanel GetOpen() const { return Open; }
@@ -62,5 +62,7 @@ private:
 	TSharedRef<SWidget> MakeMap();
 	TSharedRef<SWidget> MakeControls();
 	TSharedRef<SWidget> MakeOptions();
+	TSharedRef<SWidget> MakeSession();
+	FText SessionNote;
 	void Go();
 };

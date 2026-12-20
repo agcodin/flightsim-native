@@ -47,6 +47,7 @@ struct FApproachRunway
 	FVector Along = FVector::ForwardVector, Up = FVector::UpVector;
 	double HeadingDeg = 0;                     // true
 	double LengthM = 0;                        // from the threshold to the far end
+	double WidthM = 45;
 	FString Name;                              // "KSFO 28L"
 	bool bValid = false;
 	bool bRnav = false;                        // no ILS: an RNAV (GPS) approach to LNAV/VNAV minimums
@@ -483,6 +484,46 @@ public:
 		bool bOnRunway = false;
 	};
 	const FLanding& GetLastLanding() const { return LastLanding; }
+
+	// The session (FlightSession.cpp): the flight recorder and its replay, the landing's score,
+	// the debrief, the logbook, and saving the flight to carry on later.
+	struct FRecSample
+	{
+		float T = 0;
+		double Lat = 0, Lon = 0, HeightM = 0, AltFt = 0, AglFt = 0, Cas = 0, Gs = 0, VsFps = 0;
+		float Heading = 0, Pitch = 0, Roll = 0, Gear = 0, Throttle = 0, FlapPos = 0;
+		/** The attitude against the local east-south-up frame, so it replays the same anywhere. */
+		FQuat4f Local = FQuat4f::Identity;
+		int32 Flap = 0;
+	};
+	struct FLandingScore
+	{
+		int32 Total = -1, Sink = 0, Zone = 0, Centre = 0, Speed = 0;
+		FString Grade, Notes;
+	};
+	/** Scores the last landing out of 100: the sink rate (40), where it touched down (30), how near the centreline (20) and the speed against the approach speed (10). */
+	FLandingScore ScoreLanding() const;
+	/** After a landing, once the aircraft has slowed below 30 kt: the debrief is ready and the flight is in the logbook. */
+	bool IsDebriefReady() const { return bDebriefReady; }
+	/** The debrief's lines: times, fuel, the worst g and bank, the warnings heard, the landing and its score. */
+	TArray<FString> GetDebrief() const;
+	/** The logbook's last Max flights, newest first, and the total hours in it. */
+	static TArray<FString> ReadLogbook(int32 Max, double& TotalHours);
+	/** The HUD tells the session each new warning, for the debrief. */
+	void NoteWarning(const FString& Warning) const;
+	/** Saves the flight (setup, position, speed, fuel, configuration and autopilot) to Saved/Flights/Saved.flight; false if it couldn't. */
+	bool SaveFlight(FString& OutPath) const;
+	/** The recording so far, written to Saved/Flights/Last.fsrec (and a dated copy); false when there is nothing to write. */
+	bool WriteRecording(FString& OutPath) const;
+	/** Replaying a recording (-FlightReplay=path): the flight model is stopped and the aircraft follows the file. */
+	bool IsReplaying() const { return bReplaying; }
+	double GetReplayTime() const { return ReplayT; }
+	double GetReplayLength() const { return ReplayData.Num() ? ReplayData.Last().T : 0.0; }
+	void ReplaySeek(double Seconds) { ReplayT = FMath::Clamp(ReplayT + Seconds, 0.0, GetReplayLength()); }
+	/** A resumed flight (-Resume=path): the speed, flaps, gear, fuel and autopilot the game mode read from the file. */
+	void SetResumeStart(const TMap<FString, FString>& Saved);
+	/** Writes the recording when the flight ends (quitting, a new flight or the menu). */
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	/** Game time of the last tail strike, or -1. */
 	double GetTailStrikeTime() const { return TailStrikeTime; }
 	/** How many times I has asked for the ATIS; the HUD plays it when this changes. */
@@ -825,4 +866,18 @@ private:
 	double ApproachSpeedKts = 160;
 	bool bTouchedDown = false;
 	double TouchdownAlong = 0, MaxCross = 0, LandedTime = 0;
+
+	// The session's state.
+	void UpdateSession(float DeltaSeconds);
+	void UpdateReplay(float DeltaSeconds);
+	void LoadReplay(const FString& Path);
+	void WriteLogbook();
+	TArray<FRecSample> Recording, ReplayData;
+	double RecClock = 0, RecT = 0, ReplayT = 0;
+	bool bReplaying = false, bDebriefReady = false, bLogged = false;
+	double MaxG = 1, MinG = 1, SteepestBank = 0, FuelAtStart = -1, FirstMovedAt = -1, AirborneAt = -1, TouchdownAt = -1, StoppedAt = -1;
+	mutable TMap<FString, int32> WarningCounts;
+	mutable FString LastWarning;
+	/** -Resume: the saved values applied once the aircraft has begun play. */
+	TMap<FString, FString> Resume;
 };

@@ -477,6 +477,31 @@ void AAircraftPawn::BeginPlay()
 	// On an approach start JSBSim's trim has already set the thrust and flaps for the glide path.
 	FlapDetent = bApproach ? FlapDetentsDeg.Num() - 1 : 0;
 	Throttle = bApproach ? ReadProperty(TEXT("fcs/throttle-cmd-norm[0]")) : 0;
+	if (!Resume.IsEmpty())
+	{
+		// A resumed flight: its flaps, fuel and autopilot; JSBSim's trim has set the thrust.
+		auto D = [&](const TCHAR* K, double Def) { const FString* V = Resume.Find(K); return V ? FCString::Atod(**V) : Def; };
+		FlapDetent = FMath::Clamp(int32(D(TEXT("flap"), 0)), 0, FlapDetentsDeg.Num() - 1);
+		Throttle = D(TEXT("onground"), 0) > 0.5 ? 0.0 : ReadProperty(TEXT("fcs/throttle-cmd-norm[0]"));
+		if (const double Fuel = D(TEXT("fuel"), -1); Fuel >= 0)
+		{
+			SetFuelKg(Fuel);
+		}
+		AP.bOn = D(TEXT("ap"), 0) > 0.5;
+		AP.bAutoThrottle = D(TEXT("at"), 0) > 0.5;
+		AP.AltitudeFt = D(TEXT("ap_alt"), AP.AltitudeFt);
+		AP.HeadingDeg = D(TEXT("ap_hdg"), AP.HeadingDeg);
+		AP.SpeedKts = D(TEXT("ap_spd"), AP.SpeedKts);
+		AP.bLnav = D(TEXT("ap_lnav"), 0) > 0.5 && Route.Num() > 0;
+		AP.bVnav = D(TEXT("ap_vnav"), 0) > 0.5;
+		UE_LOG(LogAircraft, Display, TEXT("Resume: flaps %d, fuel %.0f kg, autopilot %s at %.0f ft, %.0f kt"), FlapDetent, GetFuelKg(), AP.bOn ? TEXT("on") : TEXT("off"), AP.AltitudeFt, AP.SpeedKts);
+	}
+	// -FlightReplay=file: the flight model stops and the aircraft follows the recording.
+	if (FString ReplayPath; FParse::Value(FCommandLine::Get(), TEXT("FlightReplay="), ReplayPath))
+	{
+		LoadReplay(ReplayPath);
+		FDM->bManualStep = bReplaying;
+	}
 	ThrottleHold = Throttle;
 }
 
@@ -2313,8 +2338,12 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	// slices of at most 0.1 s of flight, JSBSim and this aircraft's control updates in turn, and
 	// only the view, sound and lights update once a frame.
 	const bool bSlices = SimRate > 4.0;
-	FDM->bManualStep = bSlices;
-	const int32 Slices = bSlices ? FMath::Max(1, FMath::CeilToInt(DeltaSeconds / 0.1f)) : 1;
+	FDM->bManualStep = bSlices || bReplaying;
+	const int32 Slices = bReplaying ? 0 : bSlices ? FMath::Max(1, FMath::CeilToInt(DeltaSeconds / 0.1f)) : 1;
+	if (bReplaying)
+	{
+		UpdateReplay(DeltaSeconds);
+	}
 	const float SliceDt = DeltaSeconds / Slices;
 	for (int32 Slice = 0; Slice < Slices; ++Slice)
 	{
@@ -2332,11 +2361,18 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 		UpdatePushback(SliceDt);
 		UpdateControls(SliceDt);
 	}
-	UpdateTcas();
-	UpdateLoad(DeltaSeconds);
+	if (!bReplaying)
+	{
+		UpdateTcas();
+		UpdateLoad(DeltaSeconds);
+	}
 	UpdateAnimation(DeltaSeconds);
 	UpdateLights(DeltaSeconds);
-	UpdateFlightLog(DeltaSeconds);
+	if (!bReplaying)
+	{
+		UpdateFlightLog(DeltaSeconds);
+		UpdateSession(DeltaSeconds);
+	}
 	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
 	// -ShotCam=east,north,up,heading,pitch: for screenshots, the outside camera held still that
 	// many metres from where the aircraft started, looking along that heading and pitch.

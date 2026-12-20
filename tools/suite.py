@@ -110,6 +110,12 @@ CASES = [
      grep_check(r"KN51: \d+ white", "airport lights line")),
     ("door", 120, "-Airport=KATL -Gate=B10 -OverpassOfflineFor=99999 -LowerPage=DOOR -Cockpit -FlightTest -FlightTestParked -FlightTestSeconds=50",
      grep_check(r"DOOR page: open ENTRY 1L", "open 1L")),
+    ("debrief", 260, "-NullRHI -FlightTest -Aircraft=737 -Approach=5 -FlightTestSeconds=150",
+     grep_check(r"Debrief: Landing score \d+ of 100, grade [A-F]", "landing score")),
+    ("tcas", 260, "-NullRHI -FlightTest -TcasTest -FlightTestSeconds=200",
+     grep_check(r"TCAS RA: (CLIMB|DESCEND)", "resolution advisory")),
+    ("windshear", 280, "-NullRHI -FlightTest -Aircraft=737 -Approach=8 -Windshear -FlightTestSeconds=220",
+     grep_check(r"WINDSHEAR warning at \d+ ft", "windshear warning")),
 ]
 
 # Lines that fail any case.

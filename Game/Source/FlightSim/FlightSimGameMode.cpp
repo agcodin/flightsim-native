@@ -1,4 +1,6 @@
 #include "FlightSimGameMode.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Engine/StaticMeshActor.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Metar.h"
@@ -87,29 +89,101 @@ namespace
 	/** The command line the game started with, less every flag the menu sets. */
 	FString BaseCommandLine;
 	TOptional<FFlightSetup> LastSetup;
-	FString WithoutSetupFlags(const FString& Cmd)
+	/** The flags that say how a flight starts: the menu's, a training scenario's, a replay's or a resumed flight's. */
+	bool IsSetupFlag(const FString& P, bool bWithSession)
 	{
 		static const TCHAR* Flags[] = { TEXT("-Aircraft="), TEXT("-Airport="), TEXT("-Runway="), TEXT("-Gate="), TEXT("-Approach="), TEXT("-Time="), TEXT("-Wind="),
 			TEXT("-Gust="), TEXT("-Clouds="), TEXT("-Visibility="), TEXT("-Route="), TEXT("-Cruise="), TEXT("-NoTraffic"), TEXT("-NoParked"), TEXT("-ColdDark"),
-			TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly"),
-			TEXT("-LiveWeather"), TEXT("-Altimeter="), TEXT("-Temperature="), TEXT("-Precip=") };
+			TEXT("-LiveWeather"), TEXT("-Altimeter="), TEXT("-Temperature="), TEXT("-Precip="), TEXT("-Fail="), TEXT("-FailAfter="), TEXT("-Windshear"),
+			TEXT("-TcasTest"), TEXT("-RandomFailures="), TEXT("-ApproachOffset="), TEXT("-Turbulence=") };
+		static const TCHAR* Session[] = { TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly"), TEXT("-FlightReplay="), TEXT("-Resume="), TEXT("-Scenario=") };
+		for (const TCHAR* F : Flags)
+		{
+			if (P.StartsWith(F, ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+		}
+		for (const TCHAR* F : Session)
+		{
+			if (bWithSession && P.StartsWith(F, ESearchCase::IgnoreCase))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+	FString WithoutSetupFlags(const FString& Cmd)
+	{
 		TArray<FString> Parts;
 		Cmd.ParseIntoArray(Parts, TEXT(" "));
 		FString Out;
 		for (const FString& P : Parts)
 		{
-			bool bDrop = false;
-			for (const TCHAR* F : Flags)
-			{
-				bDrop |= P.StartsWith(F, ESearchCase::IgnoreCase);
-			}
-			if (!bDrop)
+			if (!IsSetupFlag(P, true))
 			{
 				Out += (Out.IsEmpty() ? TEXT("") : TEXT(" ")) + P;
 			}
 		}
 		return Out;
 	}
+}
+
+FString AFlightSimGameMode::SetupFlagsOf(const FString& Cmd)
+{
+	TArray<FString> Parts;
+	Cmd.ParseIntoArray(Parts, TEXT(" "));
+	FString Out;
+	for (const FString& P : Parts)
+	{
+		if (IsSetupFlag(P, false))
+		{
+			Out += TEXT(" ") + P;
+		}
+	}
+	return Out;
+}
+
+void AFlightSimGameMode::FlyWith(const FString& SetupArgs)
+{
+	if (BaseCommandLine.IsEmpty())
+	{
+		BaseCommandLine = WithoutSetupFlags(FCommandLine::Get());
+	}
+	const FString Cmd = BaseCommandLine + TEXT(" ") + SetupArgs.TrimStartAndEnd() + TEXT(" -MenuDone");
+	FCommandLine::Set(*Cmd);
+	UE_LOG(LogFlightSimWorld, Log, TEXT("Flying: %s"), *SetupArgs);
+	UGameplayStatics::SetGamePaused(this, false);
+	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this, true)));
+}
+
+bool AFlightSimGameMode::ResumeSavedFlight(const FString& Path)
+{
+	TArray<FString> Lines;
+	if (!FFileHelper::LoadFileToStringArray(Lines, *Path))
+	{
+		return false;
+	}
+	for (const FString& L : Lines)
+	{
+		if (L.StartsWith(TEXT("args=")))
+		{
+			FlyWith(L.Mid(5) + FString::Printf(TEXT(" -Resume=\"%s\""), *FPaths::ConvertRelativePathToFull(Path)));
+			return true;
+		}
+	}
+	return false;
+}
+
+bool AFlightSimGameMode::ReplayRecording(const FString& Path)
+{
+	TArray<FString> Lines;
+	if (!FFileHelper::LoadFileToStringArray(Lines, *Path) || Lines.IsEmpty() || !Lines[0].StartsWith(TEXT("#")))
+	{
+		return false;
+	}
+	FlyWith(Lines[0].Mid(1) + FString::Printf(TEXT(" -NoTraffic -NoCruiseTraffic -FlightReplay=\"%s\""), *FPaths::ConvertRelativePathToFull(Path)));
+	return true;
 }
 
 void AFlightSimGameMode::ShowMenu()
@@ -608,6 +682,42 @@ void AFlightSimGameMode::SetUpWorld()
 			UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft on %s runway %s (%.6f, %.6f, %.1f m), heading %.1f"), *Airport->Icao,
 				*Start.Ident, Start.Lat, Start.Lon, StartH, HeadingDeg);
 		}
+		// -Resume=file: a flight saved from the Session panel carries on where it was, at its
+		// speed, with its flaps, gear, fuel and autopilot. The route and weather come back through
+		// the saved setup flags.
+		if (FString ResumePath; FParse::Value(FCommandLine::Get(), TEXT("Resume="), ResumePath))
+		{
+			TArray<FString> Lines;
+			TMap<FString, FString> Saved;
+			FFileHelper::LoadFileToStringArray(Lines, *ResumePath);
+			for (const FString& L : Lines)
+			{
+				FString K, V;
+				if (L.Split(TEXT("="), &K, &V))
+				{
+					Saved.Add(K, V);
+				}
+			}
+			if (Saved.Contains(TEXT("lat")) && Saved.Contains(TEXT("lon")) && Saved.Contains(TEXT("height")))
+			{
+				const double Lat = FCString::Atod(*Saved[TEXT("lat")]), Lon = FCString::Atod(*Saved[TEXT("lon")]), H = FCString::Atod(*Saved[TEXT("height")]);
+				const double Hdg = Saved.Contains(TEXT("heading")) ? FCString::Atod(*Saved[TEXT("heading")]) : 0.0;
+				double AheadLat, AheadLon;
+				Geo::Offset(Lat, Lon, Hdg, 100.0, AheadLat, AheadLon);
+				const FVector At = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(Lon, Lat, H));
+				const FVector Ahead = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(AheadLon, AheadLat, H));
+				FRotator Rot = (Ahead - At).Rotation();
+				Rot.Pitch = 0;
+				Pawn->SetActorLocationAndRotation(At, Rot);
+				Pawn->SetResumeStart(Saved);
+				UE_LOG(LogFlightSimWorld, Log, TEXT("Resumed the flight saved %s at %.5f, %.5f, %.0f m, heading %.0f"),
+					Saved.Contains(TEXT("saved")) ? *Saved[TEXT("saved")] : TEXT("?"), Lat, Lon, H, Hdg);
+			}
+			else
+			{
+				UE_LOG(LogFlightSimWorld, Warning, TEXT("Resume: could not read %s"), *ResumePath);
+			}
+		}
 	}
 
 	GetWorldTimerManager().SetTimer(AirportTimer, this, &AFlightSimGameMode::UpdateAirports, 2.0f, true, 1.0f);
@@ -668,6 +778,7 @@ FApproachRunway AFlightSimGameMode::MakeApproach(const FAirport& Airport, const 
 	R.Up = (AAirportActor::RunwayPoint(Rwy, End, Thr, 0, 100, Geo) - R.Threshold).GetSafeNormal();
 	R.HeadingDeg = FMath::Fmod(Rwy.HeadingDeg() + (End ? 180.0 : 0.0) + 360.0, 360.0);
 	R.LengthM = Rwy.LengthM - Thr;
+	R.WidthM = Rwy.WidthM;
 	R.Name = Airport.Icao + TEXT(" ") + Rwy.Ends[End].Ident;
 	// The game has no approach procedure data. A towered airport's long paved runways are taken
 	// to have an ILS, and the rest an RNAV (GPS) approach flown to LNAV/VNAV minimums, whose

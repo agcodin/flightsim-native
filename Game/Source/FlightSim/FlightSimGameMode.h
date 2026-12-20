@@ -68,6 +68,14 @@ public:
 	bool IsMenuShown() const { return Menu.IsValid(); }
 	/** Starts again with this setup: the command line takes its flags and the level reloads. */
 	void Fly(const struct FFlightSetup& Setup);
+	/** Starts a new flight with these setup flags (a training scenario, a resumed flight or a replay) on the game's own command line. */
+	void FlyWith(const FString& SetupArgs);
+	/** The setup flags in a command line: what a replay or a saved flight needs to start the same way. */
+	static FString SetupFlagsOf(const FString& Cmd);
+	/** Carries on with a flight saved by the Session panel; false if the file can't be read. */
+	bool ResumeSavedFlight(const FString& Path);
+	/** Restarts with the recording's setup and replays it; false if it can't be read. */
+	bool ReplayRecording(const FString& Path);
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 protected:

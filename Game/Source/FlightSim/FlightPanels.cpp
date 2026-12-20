@@ -19,6 +19,7 @@
 #include "Widgets/Layout/SWidgetSwitcher.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Misc/Paths.h"
 
 #define LOCTEXT_NAMESPACE "FlightPanels"
 
@@ -141,7 +142,7 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 	FlightFrom = Now.Airport;
 	CruiseEdit = Now.Cruise;
 
-	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Flight"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Ground"), TEXT("Failures"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options") };
+	static const TCHAR* Names[] = { TEXT("ATC"), TEXT("Flight"), TEXT("Nav"), TEXT("Autopilot"), TEXT("Aircraft"), TEXT("Ground"), TEXT("Failures"), TEXT("Location"), TEXT("Map"), TEXT("Controls"), TEXT("Options"), TEXT("Session") };
 	TSharedRef<SVerticalBox> Bar = SNew(SVerticalBox);
 	for (int32 K = 0; K < int32(EPanel::Count); ++K)
 	{
@@ -184,6 +185,7 @@ void SFlightPanels::Construct(const FArguments& InArgs)
 			+ SWidgetSwitcher::Slot()[MakeMap()]
 			+ SWidgetSwitcher::Slot()[MakeControls()]
 			+ SWidgetSwitcher::Slot()[MakeOptions()]
+			+ SWidgetSwitcher::Slot()[MakeSession()]
 		]
 	];
 }
@@ -852,6 +854,109 @@ TSharedRef<SWidget> SFlightPanels::MakeOptions()
 		Btn(LOCTEXT("Menu", "Start menu (F10)"), [this] { OnMenu.ExecuteIfBound(); }, 150.0f) }));
 	Add(B, Label(LOCTEXT("OptionsHelp", "Hold the right mouse button to look around, and use the wheel to zoom."), 10, Dim));
 	return Panel(LOCTEXT("OptionsTitle", "Options"), B);
+}
+
+
+namespace
+{
+	/** The training scenarios: a setup and a failure or weather to practise against. */
+	struct FScenario { const TCHAR* Name; const TCHAR* Brief; const TCHAR* Args; };
+	const FScenario Scenarios[] = {
+		{ TEXT("Engine failure after V1"), TEXT("737 from KSFO 28L. The left engine fails near V1; keep straight with rudder, climb at V2 and come back."),
+			TEXT("-Aircraft=737 -Airport=KSFO -Runway=28L -Time=14 -Fail=ENG_FAIL_L -FailAfter=38") },
+		{ TEXT("Rejected take-off"), TEXT("777 from KSFO 28L. An engine fire warning on the roll at about 100 kt; stop on the runway and pull the handle."),
+			TEXT("-Aircraft=777 -Airport=KSFO -Runway=28L -Time=11 -Fail=FIRE_ENG_L -FailAfter=28") },
+		{ TEXT("Gusty crosswind"), TEXT("737 on a 6 nm final to KSFO 28L with the wind 190 at 22 gusting 32. Crab, then kick it straight."),
+			TEXT("-Aircraft=737 -Airport=KSFO -Runway=28L -Approach=6 -Wind=190/22 -Gust=32 -Turbulence=light") },
+		{ TEXT("Low-visibility autoland"), TEXT("777 on a 10 nm final to KSFO 28L, 300 m visibility under an overcast at 200 ft. Arm APP and let it land."),
+			TEXT("-Aircraft=777 -Airport=KSFO -Runway=28L -Approach=10 -Visibility=300 -Clouds=OVC002 -Time=6") },
+		{ TEXT("Windshear on final"), TEXT("737 on an 8 nm final in gusty weather. A microburst at 1,000 ft; on WINDSHEAR go to full thrust and pitch up."),
+			TEXT("-Aircraft=737 -Airport=KSFO -Runway=28L -Approach=8 -Wind=280/15 -Gust=25 -Windshear") },
+		{ TEXT("TCAS resolution advisory"), TEXT("777 from KSFO 28L. Traffic comes head on in the climb; follow the RA and return to your clearance."),
+			TEXT("-Aircraft=777 -Airport=KSFO -Runway=28L -Time=15 -TcasTest") },
+		{ TEXT("Night visual in the C172"), TEXT("C172 on a 3 nm final to KSFO 28L at night with a gusty wind and light turbulence."),
+			TEXT("-Aircraft=C172 -Airport=KSFO -Runway=28L -Approach=3 -Time=22 -Wind=250/12 -Gust=20 -Turbulence=light") },
+	};
+}
+
+TSharedRef<SWidget> SFlightPanels::MakeSession()
+{
+	TSharedRef<SVerticalBox> B = SNew(SVerticalBox);
+	auto Mode = [this]() { return World.IsValid() ? World->GetAuthGameMode<AFlightSimGameMode>() : nullptr; };
+	const FString Saved = FPaths::ProjectSavedDir() / TEXT("Flights/Saved.flight");
+	const FString Last = FPaths::ProjectSavedDir() / TEXT("Flights/Last.fsrec");
+	// Save and carry on later.
+	Add(B, Row({ Btn(LOCTEXT("SaveFlight", "Save flight"), [this]
+		{
+			FString Path;
+			const AAircraftPawn* P = Plane();
+			SessionNote = Txt(P && P->SaveFlight(Path) ? TEXT("Saved. Resume puts the aircraft back here.") : TEXT("Couldn't save the flight."));
+		}),
+		Btn(LOCTEXT("ResumeFlight", "Resume saved"), [this, Mode, Saved]
+		{
+			if (AFlightSimGameMode* M = Mode(); !M || !M->ResumeSavedFlight(Saved))
+			{
+				SessionNote = Txt(TEXT("No saved flight yet."));
+			}
+		}) }), 4);
+	// The recorder and replay.
+	Add(B, Row({ Btn(LOCTEXT("ReplayLast", "Replay last flight"), [this, Mode, Last]
+		{
+			FString Path;
+			if (const AAircraftPawn* P = Plane())
+			{
+				P->WriteRecording(Path);
+			}
+			if (AFlightSimGameMode* M = Mode(); !M || !M->ReplayRecording(Last))
+			{
+				SessionNote = Txt(TEXT("Nothing recorded yet."));
+			}
+		}),
+		Btn(LOCTEXT("ReplayBack", "-30 s"), [this] { if (AAircraftPawn* P = Plane()) { P->ReplaySeek(-30.0); } }, 60.0f),
+		Btn(LOCTEXT("ReplayFwd", "+30 s"), [this] { if (AAircraftPawn* P = Plane()) { P->ReplaySeek(30.0); } }, 60.0f) }), 4);
+	Add(B, Label(TAttribute<FText>::CreateLambda([this]
+	{
+		const AAircraftPawn* P = Plane();
+		if (P && P->IsReplaying())
+		{
+			const int32 T = FMath::RoundToInt(P->GetReplayTime()), L = FMath::RoundToInt(P->GetReplayLength());
+			return Txt(FString::Printf(TEXT("Replaying %d:%02d of %d:%02d. The sim rate keys speed it up; pause holds it."), T / 60, T % 60, L / 60, L % 60));
+		}
+		return SessionNote.IsEmpty() ? Txt(TEXT("The flight is recorded every half second and kept in Saved/Flights.")) : SessionNote;
+	}), 10, Dim), 12);
+	// The debrief, once landed and slowed down.
+	Add(B, Label(LOCTEXT("DebriefHead", "Debrief"), 10, Dim), 2);
+	Add(B, Label(TAttribute<FText>::CreateLambda([this]
+	{
+		const AAircraftPawn* P = Plane();
+		if (!P || !P->IsDebriefReady())
+		{
+			return Txt(TEXT("After the landing, once below 30 kt."));
+		}
+		return Txt(FString::Join(P->GetDebrief(), TEXT("\n")));
+	}), 10), 12);
+	// The logbook.
+	Add(B, Label(TAttribute<FText>::CreateLambda([]
+	{
+		double Hours = 0;
+		const TArray<FString> Rows = AAircraftPawn::ReadLogbook(6, Hours);
+		return Txt(FString::Printf(TEXT("Logbook, %.1f hours in all\n"), Hours) + (Rows.IsEmpty() ? FString(TEXT("No flights logged yet.")) : FString::Join(Rows, TEXT("\n"))));
+	}), 9), 12);
+	// Training scenarios.
+	Add(B, Label(LOCTEXT("TrainingHead", "Training"), 10, Dim), 2);
+	for (const FScenario& Sc : Scenarios)
+	{
+		Add(B, SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				Btn(Txt(Sc.Name), [Mode, Sc] { if (AFlightSimGameMode* M = Mode()) { M->FlyWith(FString(Sc.Args) + TEXT(" -Scenario=") + FString(Sc.Name).Replace(TEXT(" "), TEXT("_"))); } }, 170.0f)
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(6, 0, 0, 0).VAlign(VAlign_Center)
+			[
+				SNew(STextBlock).Text(Txt(Sc.Brief)).Font(Font(8)).ColorAndOpacity(Dim).AutoWrapText(true)
+			], 3);
+	}
+	return Panel(LOCTEXT("SessionTitle", "Session"), B, 470.0f);
 }
 
 #undef LOCTEXT_NAMESPACE

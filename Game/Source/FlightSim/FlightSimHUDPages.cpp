@@ -637,7 +637,7 @@ void AFlightSimHUD::DrawLowerPage(const AAircraftPawn* Plane, const FVector2D& S
 		Y = 70 * S;
 		const TPair<const TCHAR*, bool> Doors[] = {
 			{ TEXT("ENTRY 1L"), Plane->IsBridgeDocked(0) }, { TEXT("ENTRY 1R"), bCatering }, { TEXT("ENTRY 2L"), Plane->IsBridgeDocked(1) }, { TEXT("ENTRY 2R"), false },
-			{ TEXT("ENTRY 3L"), false }, { TEXT("ENTRY 3R"), false }, { TEXT("ENTRY 4L"), false }, { TEXT("ENTRY 4R"), bCatering },
+			{ TEXT("ENTRY 3L"), false }, { TEXT("ENTRY 3R"), false }, { TEXT("ENTRY 4L"), false }, { TEXT("ENTRY 4R"), bCatering }, { TEXT("ENTRY 5L"), false }, { TEXT("ENTRY 5R"), false },
 			{ TEXT("FWD CARGO"), bBaggage }, { TEXT("AFT CARGO"), bBaggage } };
 		FString OpenList;
 		for (const TPair<const TCHAR*, bool>& Door : Doors)
@@ -655,7 +655,7 @@ void AFlightSimHUD::DrawLowerPage(const AAircraftPawn* Plane, const FVector2D& S
 			const TCHAR* D = Door.Key;
 			const bool bOpen = Door.Value;
 			Row(60 * S, D, bOpen ? FString(TEXT("OPEN")) : FString(TEXT("CLOSED")), bOpen ? Amber : Green);
-			Y += 24 * S;
+			Y += 21 * S;   // twelve doors, the five pairs and the two holds
 		}
 		Y += 10 * S;
 		const FString Fd = Plane->GetCockpitPositionNameOn(TEXT("AFT BULKHEAD"), TEXT("FLIGHT DECK DOOR"));
@@ -731,23 +731,17 @@ void AFlightSimHUD::DrawLowerPage(const AAircraftPawn* Plane, const FVector2D& S
 	}
 	if (Page == TEXT("CHKL"))
 	{
-		// The before take-off checklist, ticked from the aircraft's state.
-		Text(TEXT("BEFORE TAKEOFF"), White, 300 * S, 50 * S, Small, true);
+		// The checklist for the phase of flight, ticked from the aircraft's state, as on the HUD.
+		TArray<TPair<FString, bool>> Lines;
+		const FString Title = PhaseChecklist(Plane, Lines);
+		Text(Title.IsEmpty() ? TEXT("NORMAL CHECKLISTS") : *Title, White, 300 * S, 50 * S, Small, true);
 		Y = 90 * S;
-		auto Item = [&](const TCHAR* L, bool bDone)
+		for (const TPair<FString, bool>& L : Lines)
 		{
-			Text(bDone ? TEXT("OK") : TEXT("--"), bDone ? Green : White, 50 * S, Y, Small);
-			Text(L, bDone ? Green : White, 100 * S, Y, Small);
+			Text(L.Value ? TEXT("OK") : TEXT("--"), L.Value ? Green : White, 50 * S, Y, Small);
+			Text(L.Key, L.Value ? Green : White, 100 * S, Y, Small);
 			Y += 26 * S;
-		};
-		Item(TEXT("FLAPS SET"), Plane->GetFlapDetent() > 0);
-		Item(TEXT("PARKING BRAKE RELEASED"), Plane->FDM->Commands.ParkingBrake < 0.5);
-		Item(TEXT("AUTOBRAKE SET"), Plane->GetAutobrake() != 0);
-		Item(TEXT("TRANSPONDER TA/RA"), Plane->GetCockpitPositionNameOn(TEXT("TRANSPONDER"), TEXT("XPDR MODE")) == TEXT("TA/RA"));
-		Item(TEXT("LANDING LIGHTS ON"), Sys->On(FS::LandingL) || Sys->On(FS::LandingR));
-		Item(TEXT("STROBE LIGHTS ON"), Sys->On(FS::Strobe));
-		Item(TEXT("SEATBELTS ON"), Plane->GetCockpitPositionNameOn(TEXT(""), TEXT("SEATBELTS")) == TEXT("ON"));
-		Item(TEXT("FLIGHT DECK DOOR LOCKED"), Plane->GetCockpitPositionNameOn(TEXT("AFT BULKHEAD"), TEXT("FLIGHT DECK DOOR")) != TEXT("UNLOCKED"));
+		}
 		return;
 	}
 	if (Page == TEXT("CAM"))

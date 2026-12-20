@@ -146,6 +146,7 @@ void AFlightSimHUD::DrawHUD()
 	DrawWarnings(Plane);
 	DrawAtc(Plane);
 	const bool bChecklist = DrawStartChecklist(Plane);
+	DrawPhaseChecklist(Plane, bChecklist);
 	// The keys, on H, and as a hint for the first 12 s.
 	const double Since = GetWorld()->GetTimeSeconds();
 	if (Plane->IsHelpShown())
@@ -2686,6 +2687,213 @@ void AFlightSimHUD::Frame(const FBox2D& Box, const FLinearColor& Fill)
 		DrawLine(A.X, B.Y, B.X, B.Y, Edge, 1.0f);
 		DrawLine(A.X, A.Y, A.X, B.Y, Edge, 1.0f);
 		DrawLine(B.X, A.Y, B.X, B.Y, Edge, 1.0f);
+	}
+}
+
+FString AFlightSimHUD::PhaseChecklist(const AAircraftPawn* Plane, TArray<TPair<FString, bool>>& Items) const
+{
+	using FS = FAircraftSystems;
+	const FAircraftSystems* Sys = Plane->GetSystems();
+	const UJSBSimMovementComponent* FDM = Plane->FDM;
+	const bool bJet = !Plane->GetType().bPiston;
+	const bool bGearDown = FDM->Commands.GearDown > 0.5, bFlapsUp = Plane->GetFlapDetent() == 0;
+	const bool bLanding = Plane->AreLandingLightsOn() || (Sys && (Sys->On(FS::LandingL) || Sys->On(FS::LandingR)));
+	const FString Xpdr = Plane->GetCockpitPositionNameOn(TEXT("TRANSPONDER"), TEXT("XPDR MODE"));
+	const FString Belts = Plane->GetCockpitPositionNameOn(TEXT(""), TEXT("SEATBELTS"));
+	auto Add = [&](const TCHAR* Line, bool bDone) { Items.Add({ Line, bDone }); };
+	switch (ChecklistPhase)
+	{
+	case 0:
+		Add(TEXT("PARKING BRAKE SET"), FDM->Commands.ParkingBrake > 0.5);
+		if (Sys)
+		{
+			Add(TEXT("BEACON ON"), Sys->On(FS::Beacon));
+			Add(TEXT("FUEL PUMPS ON"), Sys->On(FS::FwdPumpL) && Sys->On(FS::FwdPumpR));
+		}
+		Add(TEXT("JET BRIDGES CLEAR"), !Plane->IsBridgeDocked(0) && !Plane->IsBridgeDocked(1));
+		return TEXT("BEFORE START");
+	case 1:
+		Add(TEXT("FLAPS SET"), !bFlapsUp || !bJet);
+		if (bJet)
+		{
+			Add(TEXT("AUTOBRAKE RTO"), Plane->GetAutobrake() != 0);
+			Add(TEXT("SPEEDBRAKE ARMED"), Plane->IsSpeedbrakeArmed());
+		}
+		if (!Xpdr.IsEmpty())
+		{
+			Add(TEXT("TRANSPONDER TA/RA"), Xpdr == TEXT("TA/RA"));
+		}
+		Add(TEXT("LANDING LIGHTS ON"), bLanding);
+		if (Sys)
+		{
+			Add(TEXT("STROBES ON"), Sys->On(FS::Strobe));
+		}
+		if (!Belts.IsEmpty())
+		{
+			Add(TEXT("SEATBELTS ON"), Belts == TEXT("ON"));
+		}
+		Add(TEXT("PARKING BRAKE RELEASED"), FDM->Commands.ParkingBrake < 0.5);
+		return TEXT("BEFORE TAKEOFF");
+	case 2:
+		Add(TEXT("GEAR UP"), !bGearDown || !bJet);
+		Add(TEXT("FLAPS UP"), bFlapsUp);
+		if (bJet)
+		{
+			Add(TEXT("AUTOBRAKE OFF"), Plane->GetAutobrake() == 0);
+		}
+		return TEXT("AFTER TAKEOFF");
+	case 3:
+		Add(TEXT("ALTIMETERS SET QNH"), !Plane->IsBaroStd() && !Plane->IsBaroWrong());
+		if (bJet)
+		{
+			Add(TEXT("AUTOBRAKE SET"), Plane->GetAutobrake() != 0);
+		}
+		Add(TEXT("LANDING LIGHTS ON"), bLanding);
+		if (!Belts.IsEmpty())
+		{
+			Add(TEXT("SEATBELTS ON"), Belts == TEXT("ON"));
+		}
+		return TEXT("APPROACH");
+	case 4:
+		Add(TEXT("GEAR DOWN"), bGearDown);
+		Add(TEXT("FLAPS LANDING"), Plane->GetFlapLeverFraction() >= (bJet ? 0.83 : 0.66));
+		if (bJet)
+		{
+			Add(TEXT("SPEEDBRAKE ARMED"), Plane->IsSpeedbrakeArmed());
+		}
+		return TEXT("LANDING");
+	case 5:
+		Add(TEXT("FLAPS UP"), bFlapsUp);
+		if (bJet)
+		{
+			Add(TEXT("AUTOBRAKE OFF"), Plane->GetAutobrake() == 0);
+		}
+		if (Sys)
+		{
+			Add(TEXT("STROBES OFF"), !Sys->On(FS::Strobe));
+		}
+		if (!Xpdr.IsEmpty())
+		{
+			Add(TEXT("TRANSPONDER STBY"), Xpdr == TEXT("STBY") || Xpdr == TEXT("XPDR"));
+		}
+		Add(TEXT("LANDING LIGHTS OFF"), !bLanding);
+		return TEXT("AFTER LANDING");
+	default:
+		return FString();
+	}
+}
+
+AFlightSimHUD::AFlightSimHUD()
+{
+	PrimaryActorTick.bCanEverTick = true;
+}
+
+void AFlightSimHUD::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (const AAircraftPawn* Plane = Cast<AAircraftPawn>(GetOwningPawn()); Plane && Plane->FDM)
+	{
+		UpdatePhaseChecklist(Plane);
+	}
+}
+
+void AFlightSimHUD::UpdatePhaseChecklist(const AAircraftPawn* Plane)
+{
+	const FAircraftState& St = Plane->FDM->AircraftState;
+	const bool bGround = Plane->IsOnGroundForHud();
+	const double Agl = St.AltitudeAGLFt, Fpm = St.AltitudeRateFtps * 60.0;
+	const bool bRunning = Plane->FDM->EngineStates.Num() > 0 && Plane->FDM->EngineStates[0].Running;
+	// The phase from the aircraft's state: it only moves forward, apart from a go-around taking
+	// the landing list back to after take-off.
+	int32 Phase = ChecklistPhase;
+	if (bGround)
+	{
+		bClimbedOut = false;
+		Phase = bFlownThisFlight ? (St.GroundSpeedKts < 60.0 ? 5 : Phase) : bRunning ? 1 : (Plane->IsColdDarkStart() ? -1 : 0);
+	}
+	else
+	{
+		bFlownThisFlight = true;
+		bClimbedOut |= Agl > 2500.0;
+		const bool bFinal = bClimbedOut && Agl < 2000.0 && (Plane->GetAutopilot().bApproach || Plane->FDM->Commands.GearDown > 0.5) && Fpm < 200.0 && ChecklistPhase >= 2;
+		if (Phase < 2)
+		{
+			Phase = Agl < 2000.0 && Plane->FDM->Commands.GearDown > 0.5 && Fpm < -300.0 && ChecklistPhase < 1 ? 4 : 2;
+		}
+		if (bFinal)
+		{
+			Phase = 4;
+		}
+		else if (Phase == 4 && Fpm > 1000.0)
+		{
+			Phase = 2;   // a go-around
+		}
+		else if (Phase == 2 && bPhaseListDone && ((Agl < 12000.0 && Fpm < -500.0 && Agl > 2500.0) || Plane->GetAutopilot().bApproach))
+		{
+			Phase = 3;
+		}
+	}
+	if (Phase != ChecklistPhase)
+	{
+		ChecklistPhase = Phase;
+		bPhaseListDone = false;
+		PhaseListDoneAt = -1;
+	}
+	TArray<TPair<FString, bool>> Items;
+	const FString Title = PhaseChecklist(Plane, Items);
+	if (Title.IsEmpty() || Items.IsEmpty())
+	{
+		return;
+	}
+	const bool bAll = !Items.ContainsByPredicate([](const TPair<FString, bool>& I) { return !I.Value; });
+	if (bAll && !bPhaseListDone)
+	{
+		bPhaseListDone = true;
+		PhaseListDoneAt = GetWorld()->GetTimeSeconds();
+		UE_LOG(LogTemp, Log, TEXT("CHECKLIST %s complete"), *Title);
+	}
+	else if (!bAll && PhaseListShownFor != ChecklistPhase)
+	{
+		PhaseListShownFor = ChecklistPhase;
+		FString Open;
+		for (const TPair<FString, bool>& I : Items)
+		{
+			if (!I.Value)
+			{
+				Open += (Open.IsEmpty() ? TEXT("") : TEXT(", ")) + I.Key;
+			}
+		}
+		UE_LOG(LogTemp, Log, TEXT("CHECKLIST %s open items: %s"), *Title, *Open);
+	}
+}
+
+void AFlightSimHUD::DrawPhaseChecklist(const AAircraftPawn* Plane, bool bStartListShown)
+{
+	TArray<TPair<FString, bool>> Items;
+	const FString Title = PhaseChecklist(Plane, Items);
+	if (Title.IsEmpty() || Items.IsEmpty())
+	{
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	const bool bAll = !Items.ContainsByPredicate([](const TPair<FString, bool>& I) { return !I.Value; });
+	// Shown until done and for 6 s after, out of the way of the start checklist.
+	if (bStartListShown || FParse::Param(FCommandLine::Get(), TEXT("NoChecklists")) || (bPhaseListDone && Now - PhaseListDoneAt > 6.0))
+	{
+		return;
+	}
+	UFont* Small = GEngine->GetSmallFont();
+	const double LineH = 18 * S, W = 250 * S;
+	const FVector2D O(Canvas->ClipX - W - 24 * S, 150 * S);
+	Frame(FBox2D(O, O + FVector2D(W, 30 * S + LineH * Items.Num())), FLinearColor(0.015f, 0.022f, 0.035f, 0.78f));
+	const FLinearColor Tick(0.3f, 1.0f, 0.4f), Plain(0.9f, 0.92f, 0.95f);
+	Text(Title + (bAll ? TEXT("  COMPLETE") : TEXT("")), bAll ? Tick : FLinearColor(0.35f, 0.85f, 1.0f), O.X + 10 * S, O.Y + 6 * S, Small);
+	double Y = O.Y + 26 * S;
+	for (const TPair<FString, bool>& I : Items)
+	{
+		Text(I.Value ? TEXT("OK") : TEXT("--"), I.Value ? Tick : Plain, O.X + 10 * S, Y, Small);
+		Text(I.Key, I.Value ? Tick : Plain, O.X + 40 * S, Y, Small);
+		Y += LineH;
 	}
 }
 

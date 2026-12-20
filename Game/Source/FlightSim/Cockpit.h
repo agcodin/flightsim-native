@@ -197,4 +197,18 @@ private:
 	 *  up the glass, and where each is in its cycle (0 parked, 0.5 at the far end). */
 	FVector WiperAxisUe[2];
 	double WiperSign[2] = { 1, 1 }, WiperPhase[2] = { 0, 0 }, WiperWait[2] = { 0, 0 };
+	/** Rain on the windshield: drops over each wiper's sweep, placed by their distance out along
+	 *  the arm and their angle from the parked arm. They gather with the rain and the airspeed,
+	 *  run off across the glass in flight, and the blade clears them as it passes. */
+	struct FDrop { double R, Angle, Size; };
+	TArray<FDrop> Drops[2];
+	FVector WiperParkUe[2];
+	double WiperLengthM = 0, RainDue[2] = { 0, 0 }, RainRedraw = 0, RainLog = 3.0;
+	float RainRandom = 0.37f;
+	UPROPERTY(Transient)
+	TObjectPtr<class UInstancedStaticMeshComponent> RainDrops[2];
+	void UpdateRain(const AAircraftPawn* Plane, double Dt, const double BladeDeg[2]);
+public:
+	/** How many drops are on the glass, both sides together. */
+	int32 GetRainDropCount() const { return Drops[0].Num() + Drops[1].Num(); }
 };

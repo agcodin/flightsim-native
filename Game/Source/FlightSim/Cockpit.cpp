@@ -15,6 +15,8 @@
 #include "ProceduralMeshComponent.h"
 #include "CockpitLayouts.h"
 #include "AircraftSystems.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 
 namespace
 {
@@ -503,6 +505,23 @@ void UCockpitComponent::Build(const FCockpitSpec& Spec)
 			WiperAxisUe[W] = NormalToUe(Ax);
 			const FVector Up = NormalToUe(FVector(0, 0, 1)), Park = NormalToUe(Pk);
 			WiperSign[W] = FVector::DotProduct(FQuat(WiperAxisUe[W], 0.3).RotateVector(Park), Up) > FVector::DotProduct(Park, Up) ? 1.0 : -1.0;
+			// The rain drops sit on the glass under the blade, flattened discs a few millimetres across.
+			WiperParkUe[W] = Park;
+			WiperLengthM = Spec.WiperLength;
+			UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+			UMaterialInterface* Water = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_RainDrop.M_RainDrop"));
+			if (Sphere && Water)
+			{
+				UInstancedStaticMeshComponent* Ism = NewObject<UInstancedStaticMeshComponent>(this, *FString::Printf(TEXT("RainDrops%d"), W));
+				Ism->SetupAttachment(this);
+				Ism->SetRelativeLocation(ToUe(Pv - Ax * 0.026));
+				Ism->SetStaticMesh(Sphere);
+				Ism->SetMaterial(0, Water);
+				Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				Ism->SetCastShadow(false);
+				Ism->RegisterComponent();
+				RainDrops[W] = Ism;
+			}
 		}
 	}
 	switch (Spec.Layout)
@@ -695,6 +714,7 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 
 	// The wipers: LOW about 50 sweeps a minute, HIGH 70, INT one every 7 s. Turned OFF, a wiper
 	// finishes its sweep and parks.
+	double BladeDeg[2] = { -100.0, -100.0 };
 	if (Parts[WiperL] && Systems)
 	{
 		const double Dt = FMath::Min(double(Plane->GetWorld()->GetDeltaSeconds()), 0.1);
@@ -714,7 +734,9 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 			}
 			const double Deg = 82.0 * (0.5 - 0.5 * FMath::Cos(UE_TWO_PI * Ph));
 			Parts[W == 0 ? WiperL : WiperR]->SetRelativeRotation(FQuat(WiperAxisUe[W], WiperSign[W] * FMath::DegreesToRadians(Deg)));
+			BladeDeg[W] = Ph > 0 ? Deg : -100.0;
 		}
+		UpdateRain(Plane, Dt, BladeDeg);
 	}
 	if (Fill)
 	{
@@ -1472,4 +1494,85 @@ double UCockpitComponent::PointerDeg(const FCockpitControlTag& T, int32 K) const
 		return 45.0 * ((N - 1) / 2.0 - GenericPos[GenericOf[K]]);
 	}
 	return 0.0;
+}
+
+void UCockpitComponent::UpdateRain(const AAircraftPawn* Plane, double Dt, const double BladeDeg[2])
+{
+	if (!RainDrops[0] || !RainDrops[1])
+	{
+		return;
+	}
+	// How hard it rains from the weather group: + heavy, - light, drizzle lighter still. It falls
+	// below the clouds only, taken as the lowest 12,000 ft.
+	static const double Intensity = []
+	{
+		FString P;
+		FParse::Value(FCommandLine::Get(), TEXT("Precip="), P, false);
+		P = P.ToUpper();
+		const bool bWet = P.Contains(TEXT("RA")) || P.Contains(TEXT("DZ")) || P.Contains(TEXT("SH")) || P.Contains(TEXT("TS")) || P.Contains(TEXT("SN")) || P.Contains(TEXT("PL"));
+		if (!bWet)
+		{
+			return 0.0;
+		}
+		return (P.StartsWith(TEXT("+")) ? 1.0 : P.StartsWith(TEXT("-")) ? 0.35 : 0.65) * (P.Contains(TEXT("DZ")) && !P.Contains(TEXT("RA")) ? 0.5 : 1.0);
+	}();
+	const FAircraftState& St = Plane->FDM->AircraftState;
+	const double Kt = FMath::Max(0.0, St.CalibratedAirSpeedKts);
+	const double Rate = St.AltitudeAGLFt < 12000.0 ? Intensity * (6.0 + 0.35 * Kt) : 0.0;   // drops a second on each side
+	const int32 Most = 240;
+	for (int32 W = 0; W < 2; ++W)
+	{
+		TArray<FDrop>& D = Drops[W];
+		// The blade clears what it passes over, a few degrees either side of it.
+		if (BladeDeg[W] > -50.0)
+		{
+			D.RemoveAll([&](const FDrop& Q) { return FMath::Abs(Q.Angle - BladeDeg[W]) < 4.0; });
+		}
+		// In flight the airflow drives them across the glass, faster the faster it goes; they run
+		// off past the far side of the sweep.
+		const double Drift = Kt > 40.0 ? (Kt - 40.0) * 0.12 : 0.0;   // degrees a second
+		for (FDrop& Q : D)
+		{
+			Q.Angle += Drift * Dt * (0.6 + 0.4 * Q.Size / 0.006);
+		}
+		D.RemoveAll([](const FDrop& Q) { return Q.Angle > 86.0; });
+		RainDue[W] += Rate * Dt;
+		while (RainDue[W] >= 1.0)
+		{
+			RainDue[W] -= 1.0;
+			auto Next = [this] { RainRandom = FMath::Frac(RainRandom * 997.0f + 0.1234f); return double(RainRandom); };
+			const FDrop Q { WiperLengthM * (0.15 + 0.85 * FMath::Sqrt(Next())), 84.0 * Next(), 0.0025 + 0.0045 * Next() };
+			if (D.Num() >= Most)
+			{
+				D.RemoveAt(0, EAllowShrinking::No);
+			}
+			D.Add(Q);
+		}
+	}
+	if (Intensity > 0 && (RainLog -= Dt) <= 0)
+	{
+		RainLog = 10.0;
+		UE_LOG(LogTemp, Log, TEXT("RAIN: %d drops on the windshield at %.0f kt, wipers %s"), GetRainDropCount(), Kt, *GetPositionName(TEXT("WIPER L")));
+	}
+	// The instances, redrawn 20 times a second.
+	RainRedraw -= Dt;
+	if (RainRedraw > 0)
+	{
+		return;
+	}
+	RainRedraw = 0.05;
+	for (int32 W = 0; W < 2; ++W)
+	{
+		TArray<FTransform> At;
+		At.Reserve(Drops[W].Num());
+		const FQuat Flat = FRotationMatrix::MakeFromZ(WiperAxisUe[W]).ToQuat();
+		for (const FDrop& Q : Drops[W])
+		{
+			const FVector P = FQuat(WiperAxisUe[W], WiperSign[W] * FMath::DegreesToRadians(Q.Angle)).RotateVector(WiperParkUe[W]) * Q.R * 100.0;
+			// The engine sphere is 1 m across: scaled to the drop's size, and a third as deep.
+			At.Add(FTransform(Flat, P, FVector(Q.Size, Q.Size, Q.Size * 0.35)));
+		}
+		RainDrops[W]->ClearInstances();
+		RainDrops[W]->AddInstances(At, false);
+	}
 }

@@ -21,7 +21,9 @@ class FLIGHTSIM_API AFlightSimHUD : public AHUD
 	GENERATED_BODY()
 
 public:
+	AFlightSimHUD();
 	virtual void DrawHUD() override;
+	virtual void Tick(float DeltaSeconds) override;
 	/**
 	 * Draws one of the cockpit's screens onto Target (a render target's canvas of Size pixels) with
 	 * the same instruments the HUD shows: the primary flight display, the navigation display (the
@@ -91,6 +93,15 @@ private:
 	/** The cold and dark start's checklist, ticked off from the switches; false when not shown. */
 	bool DrawStartChecklist(const AAircraftPawn* Plane);
 	double ChecklistDoneAt = -1;
+	/** The checklist for the phase of flight, each line ticked from the aircraft's state. Returns its title, empty between phases. */
+	FString PhaseChecklist(const AAircraftPawn* Plane, TArray<TPair<FString, bool>>& Items) const;
+	/** Moves the phase on and shows its checklist in a corner until it is done. */
+	void DrawPhaseChecklist(const AAircraftPawn* Plane, bool bStartListShown);
+	void UpdatePhaseChecklist(const AAircraftPawn* Plane);
+	int32 ChecklistPhase = -1;    // 0 before start, 1 before take-off, 2 after take-off, 3 approach, 4 landing, 5 after landing
+	bool bFlownThisFlight = false, bPhaseListDone = false, bClimbedOut = false;
+	double PhaseListDoneAt = -1;
+	int32 PhaseListShownFor = -2;
 	/** The checklist steps done so far, one bit each. */
 	uint32 ChecklistLatched = 0;
 	/** Set while a cockpit screen is being drawn rather than the flat HUD. */

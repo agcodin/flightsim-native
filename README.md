@@ -1169,6 +1169,33 @@ when the headwind falls faster than 1.5 kt a second below 1,500 ft. `-Windshear`
 
 ![The Cessna's G1000 screens, 4:3 with softkey labels and the engine strip](docs/screens/cockpit_c172_g1000.png)
 
+
+### Rain on the windshield, normal checklists and the fifth door pair
+
+**Rain.** In rain, drizzle, showers, thunderstorms or snow (`-Precip=`, from the METAR) drops
+gather on the 777's windshield. They come faster the harder it rains (`+` heavy, `-` light) and
+the faster the aircraft goes. In flight the airflow drives them across the glass and off the
+far side. The wiper blade clears the drops it passes over, so they stay thin with the wipers on.
+They are flattened spheres in a clear, glossy material made by `Game/Scripts/make_rain_material.py`.
+In a heavy rain take-off test there were about 340 to 480 drops with the wipers off and 60 with
+them on HIGH. `-Wipers=INT|LOW|HIGH` sets both wiper knobs for tests.
+
+**Normal checklists.** Each phase of the flight has its checklist: before start, before take-off,
+after take-off, approach, landing and after landing. The lines tick themselves from the aircraft's
+state, such as the flaps set for take-off, the autobrake, the speedbrake armed, the transponder on
+TA/RA, the landing lights and the strobes, the seatbelt sign, the gear and flaps up after
+take-off, the altimeters on QNH for the approach, and the gear down and landing flaps on final.
+Lines a type doesn't have (an autobrake on the C172, the 777's switches on the others) are left
+out. The list shows at the top right until it is done and for 6 s after, and the 777's CHKL
+lower page shows the same list. A go-around takes the landing list back to after take-off. The
+log has `CHECKLIST <name> open items:` when a list comes up and `CHECKLIST <name> complete`.
+`-NoChecklists` hides them.
+
+**The 777-300ER's fifth door pair.** The DOOR page lists all five pairs of entry doors, 1L to 5R,
+and the lit cabin windows now run the length of the cabin, from 7.9 to 64.5 m, as the skin paints
+them. They skip all five door pairs (L1 at 6.74 m to L5 at 59.67 m) and follow the fuselage in
+where it narrows to the tail.
+
 ## Other aircraft
 
 `-Aircraft=777`, `737`, `A320` or `C172` (or the row of choices at the top of the start menu) picks

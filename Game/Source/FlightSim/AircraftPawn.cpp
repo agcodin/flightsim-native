@@ -200,16 +200,34 @@ AAircraftPawn::AAircraftPawn()
 	Windows->SetStaticMesh(Cube.Object);
 	Windows->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Windows->SetCastShadow(false);
-	// Cabin windows 0.56 m apart along the constant-section fuselage, skipping the doors.
-	for (double X = 10.2; X < 55.0; X += 0.56)
+	// Cabin windows 0.56 m apart from 7.9 to 64.5 m, as the skin paints them, skipping the five
+	// door pairs. Ahead of 10 m and behind 55 m the fuselage narrows, so the windows follow its
+	// side at the window line (worked out from the builder's fuselage profile).
+	static const double DoorX[] = { 6.74, 17.07, 32.92, 46.46, 59.67 };
+	static const double TaperX[] = { 7.9, 9.0, 10.0, 55.0, 56.0, 57.0, 58.0, 59.0, 60.0, 61.0, 62.0, 63.0, 64.0, 64.5 };
+	static const double TaperY[] = { 2.94, 3.06, 3.085, 3.085, 3.05, 3.01, 2.94, 2.85, 2.74, 2.61, 2.46, 2.28, 2.03, 1.88 };
+	for (double X = 7.9; X < 64.5; X += 0.56)
 	{
-		if (FMath::Abs(X - 17.07) < 0.8 || FMath::Abs(X - 32.92) < 0.8 || FMath::Abs(X - 46.46) < 0.8)
+		bool bDoor = false;
+		for (const double D : DoorX)
+		{
+			bDoor |= FMath::Abs(X - D) < 1.135;
+		}
+		if (bDoor)
 		{
 			continue;
 		}
+		int32 K = 0;
+		while (K < UE_ARRAY_COUNT(TaperX) - 2 && X > TaperX[K + 1])
+		{
+			++K;
+		}
+		const double Y = FMath::Lerp(TaperY[K], TaperY[K + 1], FMath::Clamp((X - TaperX[K]) / (TaperX[K + 1] - TaperX[K]), 0.0, 1.0));
+		// Along the taper the side turns in, by the slope of the half-width.
+		const double Yaw = FMath::RadiansToDegrees(FMath::Atan((TaperY[K + 1] - TaperY[K]) / (TaperX[K + 1] - TaperX[K])));
 		for (const double Side : { -1.0, 1.0 })
 		{
-			Windows->AddInstance(FTransform(FRotator::ZeroRotator, At(X, Side * 3.085, 6.15), FVector(0.25, 0.02, 0.38)));
+			Windows->AddInstance(FTransform(FRotator(0.0, -Side * Yaw, 0.0), At(X, Side * Y, 6.15), FVector(0.25, 0.02, 0.38)));
 		}
 	}
 
@@ -416,6 +434,13 @@ void AAircraftPawn::BeginPlay()
 		}
 	}
 	SetUpCockpitWiring();
+	// -Wipers=INT|LOW|HIGH (tests): both wiper knobs.
+	FString WiperSet;
+	if (Cockpit && FParse::Value(FCommandLine::Get(), TEXT("Wipers="), WiperSet))
+	{
+		Cockpit->SetPositionNamedOn(TEXT(""), TEXT("WIPER L"), WiperSet.ToUpper());
+		Cockpit->SetPositionNamedOn(TEXT(""), TEXT("WIPER R"), WiperSet.ToUpper());
+	}
 	// -CockpitDump (tests): every flight deck control and whether it works anything yet.
 	if (FParse::Param(FCommandLine::Get(), TEXT("CockpitDump")))
 	{

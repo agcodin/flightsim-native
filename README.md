@@ -262,6 +262,38 @@ the field. The log gets a `VNAV` line every 20 s.
 
 ![VNAV at 12,000 ft, with the top of descent on the map](docs/screens/vnav_top_of_descent.png)
 
+**Constraints, holds and direct-to.** A waypoint can carry more than an altitude. `@6000A` means
+at or above, which VNAV treats as a floor with no path down to it. `@6000B` means at or below, so a
+climb levels under it until the waypoint is passed. `/250` limits the speed until the waypoint, and
+VNAV also keeps to 250 kt below 10,000 ft. The autothrottle never goes under the minimum
+manoeuvring speed for the weight and flaps, so a clean, heavy 777 can't fly a 210 kt limit. `/H`
+holds at the waypoint, in a standard right-hand pattern with one-minute legs (1.5 minutes above
+14,000 ft). The ND draws the racetrack, and the Navigation panel's Hold button starts or ends a
+hold at the active waypoint. On `-Aircraft=737 -Route=OSI@6000B/210/H+SAU -Vnav` the autopilot test
+climbs at 210 kt, levels at 6,000 ft and enters the hold over Woodside.
+
+The Navigation panel's legs list shows each constraint. Its Direct field flies straight to a
+waypoint, either one already on the route (the legs before it are dropped) or any navaid or
+airport, which is put in ahead. `-DirectTo=OSI -DirectToAt=110` does this in a test. The Arrival
+runway field moves a planned flight to another runway at the destination, and approach control
+vectors to that runway from then on.
+
+**RNAV approaches.** The game has no approach procedure data. A runway at least 1,800 m long and
+paved, at an airport with a tower frequency, is taken to have an ILS. Every other runway gets an
+RNAV (GPS) approach with the same 3 degree path, which the PFD shows as LNAV and VNAV PTH instead of
+LOC and G/S. ATC clears "RNAV runway 13", and the minimums go from 200 to 250 ft, the usual
+LNAV/VNAV decision altitude.
+
+**Vertical situation display.** The Options panel turns on a side view along the track under
+the ND's map in MAP mode (`-Vsd` at the start). It shows the ground ahead (amber within 500 ft of
+the aircraft's height), the flight path, the selected altitude dashed in magenta, the route's
+altitude constraints with bars for at-or-above and at-or-below, and the 3 degree final path.
+
+**G1000 flight plan.** The Cessna's MFD has FPL, D->, CLR and ENT keys on its right bezel with the
+FMS knob under them. FPL shows the active flight plan (waypoint, desired track, distance and
+altitude, the active leg in magenta), the FMS knob moves the cursor, and D-> or ENT flies direct
+to the waypoint under it.
+
 Headings are magnetic. The game works out the magnetic variation where the aircraft is from NOAA's
 World Magnetic Model (`Game/Data/WMM2025.COF`, public domain) every 2 s, so at SFO the tape reads
 285 on a true heading of 298. The PFD, ND, MCP windows, ATC vectors and the winds in tower calls and

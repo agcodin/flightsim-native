@@ -1815,6 +1815,25 @@ void BuildG1000Deck(const FCockpitKit& K)
 		K.Label(Glass, U - 0.135, 0.17, TEXT("NAV"), 0.005);
 		K.Label(Glass, U + 0.135, 0.17, TEXT("COM"), 0.005);
 	}
+	// The MFD's flight plan keys, down its right bezel: direct-to, FPL, CLR and ENT, and the FMS
+	// knob under them that moves the cursor down the flight plan page.
+	{
+		const FFace Glass { F.P(0, 0, 0.0125), F.Right, F.Up, F.Normal };
+		const double Ku = 0.10 + 0.135;
+		const TCHAR* const Keys[] = { TEXT("D->"), TEXT("FPL"), TEXT("CLR"), TEXT("ENT") };
+		const TCHAR* const Does[] = { TEXT("direct-to: fly straight to the waypoint under the flight plan cursor"),
+			TEXT("flight plan page on the MFD, or back to the map"), TEXT("clear: back to the map"), TEXT("enter: direct to the waypoint under the cursor") };
+		for (int32 I = 0; I < 4; ++I)
+		{
+			const double V = 0.145 - 0.024 * I;
+			Glass.Block(K.Body, Ku - 0.012, V - 0.008, Ku + 0.012, V + 0.008, 0.004, Bezel * 2.0f);
+			K.Label(Glass, Ku, V, Keys[I], 0.004);
+			K.Control(TEXT("MFD"), Keys[I], ECockpitControl::Button, Glass.P(Ku, V, 0.005), 0.01, Does[I]);
+		}
+		K.Dial(Glass, Ku, 0.05, 0.011, Bezel * 3.0f);
+		K.Label(Glass, Ku, 0.03, TEXT("FMS"), 0.0045);
+		K.Control(TEXT("MFD"), TEXT("FMS"), ECockpitControl::Knob, Glass.P(Ku, 0.05, 0.012), 0.012, TEXT("flight management knob: moves the cursor on the flight plan page"));
+	}
 	F.Block(K.Body, -0.109, 0.027, -0.051, 0.223, 0.012, Bezel);   // GMA 1347 audio panel
 	K.Body.Buttons(K.Lit, F.P(-0.105, 0.04, 0.012), F.Right, F.Up, F.Normal, 2, 8, 0.024, 901);
 	// The pilot's switches: standby battery, master and avionics rockers, dimmers.

@@ -277,7 +277,7 @@ TSharedRef<SWidget> SFlightPanels::MakeFlight()
 TSharedRef<SWidget> SFlightPanels::MakeNav()
 {
 	TSharedRef<SVerticalBox> B = SNew(SVerticalBox);
-	Add(B, Field(LOCTEXT("Route", "Route (airports, navaids, lat,lon, with @feet)"), RouteEdit, LOCTEXT("RouteHint", "SAU@8000+PYE+OAK@4000+KOAK"), 330.0f));
+	Add(B, Field(LOCTEXT("Route", "Route (airports, navaids, lat,lon; @6000, @6000A or B, /250, /H)"), RouteEdit, LOCTEXT("RouteHint", "SAU@8000+PYE/H+OAK@4000B/210+KOAK"), 330.0f));
 	Add(B, Row({ Field(LOCTEXT("Cruise", "Cruise"), CruiseEdit, LOCTEXT("CruiseHint", "FL350"), 90.0f),
 		Btn(LOCTEXT("Load", "Load route"), [this]
 		{
@@ -315,12 +315,21 @@ TSharedRef<SWidget> SFlightPanels::MakeNav()
 			Total += AAircraftPawn::GreatCircle(Lat, Lon, W.Lat, W.Lon, Brg) / 1852.0;
 			Lat = W.Lat;
 			Lon = W.Lon;
+			const FString Con = AAircraftPawn::ConstraintText(W);
 			Out += FString::Printf(TEXT("%s %s   %.1f NM%s\n"), K == P->GetActiveWaypoint() ? TEXT(">") : TEXT("  "), *W.Name, Total,
-				W.AltitudeFt >= 0 ? *FString::Printf(TEXT("   at %.0f ft"), W.AltitudeFt) : TEXT(""));
+				Con.IsEmpty() ? TEXT("") : *(TEXT("   ") + Con));
 		}
 		if (P->GetAutopilot().bVnav && P->GetTopOfDescentM() > 0)
 		{
 			Out += FString::Printf(TEXT("\nTop of descent in %.0f NM"), P->GetTopOfDescentM() / 1852.0);
+		}
+		if (P->GetVnavSpeedLimitKts() > 0)
+		{
+			Out += FString::Printf(TEXT("\nSpeed limit %.0f kt"), P->GetVnavSpeedLimitKts());
+		}
+		if (P->IsHolding())
+		{
+			Out += TEXT("\nHolding");
 		}
 		return Txt(Out);
 	}), 11), 10);
@@ -336,10 +345,32 @@ TSharedRef<SWidget> SFlightPanels::MakeNav()
 		Btn(Mode([](const FAutopilot& A) { return A.bLnav; }, TEXT("LNAV")), [this] { if (AAircraftPawn* P = Plane()) { P->ToggleLnav(); } }, 100.0f),
 		Btn(Mode([](const FAutopilot& A) { return A.bVnav; }, TEXT("VNAV")), [this] { if (AAircraftPawn* P = Plane()) { P->ToggleVnav(); } }, 100.0f),
 		Btn(Mode([](const FAutopilot& A) { return A.bApproach; }, TEXT("APP")), [this] { if (AAircraftPawn* P = Plane()) { P->ToggleApproach(); } }, 100.0f) }));
+	Add(B, Row({ Field(LOCTEXT("DirectTo", "Direct to"), DirectEdit, LOCTEXT("DirectHint", "PYE"), 90.0f),
+		Btn(LOCTEXT("DirectGo", "Direct"), [this] { if (AAircraftPawn* P = Plane()) { P->DirectTo(DirectEdit); } }),
+		Btn(TAttribute<FText>::CreateLambda([this]
+		{
+			const AAircraftPawn* P = Plane();
+			const bool bHold = P && P->GetRoute().IsValidIndex(P->GetActiveWaypoint()) && P->GetRoute()[P->GetActiveWaypoint()].bHold;
+			return bHold ? LOCTEXT("ExitHold", "Exit hold") : LOCTEXT("HoldHere", "Hold at next");
+		}), [this]
+		{
+			if (AAircraftPawn* P = Plane())
+			{
+				const bool bHold = P->GetRoute().IsValidIndex(P->GetActiveWaypoint()) && P->GetRoute()[P->GetActiveWaypoint()].bHold;
+				P->SetHoldAtActive(!bHold);
+			}
+		}) }), 10);
+	Add(B, Row({ Field(LOCTEXT("ArrRunway", "Arrival runway"), ArrRunwayEdit, LOCTEXT("ArrRunwayHint", "28R"), 90.0f),
+		Btn(LOCTEXT("ArrRunwayGo", "Change"), [this] { if (AAircraftPawn* P = Plane()) { P->ChangeArrivalRunway(ArrRunwayEdit); } }) }), 10);
 	Add(B, Label(TAttribute<FText>::CreateLambda([this]
 	{
 		const AAircraftPawn* P = Plane();
-		return P && P->GetApproachRunway().bValid ? Txt(TEXT("ILS: ") + P->GetApproachRunway().Name) : FText::GetEmpty();
+		if (!P || !P->GetApproachRunway().bValid)
+		{
+			return FText::GetEmpty();
+		}
+		const FApproachRunway& R = P->GetApproachRunway();
+		return Txt(R.bRnav ? TEXT("RNAV (GPS) ") + R.Name + TEXT(", LNAV/VNAV minimums") : TEXT("ILS: ") + R.Name);
 	}), 10, Dim));
 	return Panel(LOCTEXT("NavTitle", "Navigation"), B);
 }
@@ -772,6 +803,11 @@ TSharedRef<SWidget> SFlightPanels::MakeOptions()
 			.Value_Lambda([this] { const AAircraftPawn* P = Plane(); return P ? P->GetDisplayBrightness() : 0.6f; })
 			.OnValueChanged_Lambda([this](float V) { if (AAircraftPawn* P = Plane()) { P->SetDisplayBrightness(V); } })
 		], 10);
+	Add(B, Btn(TAttribute<FText>::CreateLambda([this]
+	{
+		const AAircraftPawn* P = Plane();
+		return P && P->IsVsdShown() ? LOCTEXT("VsdOn", "Vertical situation display: on") : LOCTEXT("VsdOff", "Vertical situation display: off");
+	}), [this] { if (AAircraftPawn* P = Plane()) { P->ToggleVsd(); } }), 10);
 	// The day-night cycle: the clock runs with the sim rate unless frozen.
 	auto Mode = [this]() { return World.IsValid() ? World->GetAuthGameMode<AFlightSimGameMode>() : nullptr; };
 	Add(B, Row({

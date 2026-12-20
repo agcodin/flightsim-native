@@ -35,6 +35,9 @@ public:
 	bool FindApproachRunway(const FVector& Location, double HeadingDeg, struct FApproachRunway& Out) const;
 	/** That airport's runway end as an approach target; false until its runway heights are known. */
 	bool ApproachFor(const FString& Icao, int32 Runway, int32 End, struct FApproachRunway& Out) const;
+	/** True when the game takes a runway end to have no ILS, only an RNAV (GPS) approach (see MakeApproach). */
+	static bool IsRnavOnly(const struct FAirport& Airport, const struct FRunway& Rwy);
+
 	/** The airport whose stand an aircraft with its nose at Nose is parked on, and the stand; null if none. */
 	AAirportActor* StandUnder(const FVector& Nose, const FVector& Forward, int32& Stand) const;
 	/**

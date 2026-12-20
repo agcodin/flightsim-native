@@ -651,6 +651,11 @@ void AFlightSimGameMode::SetUpWorld()
 	}
 }
 
+bool AFlightSimGameMode::IsRnavOnly(const FAirport& Airport, const FRunway& Rwy)
+{
+	return !(Airport.FrequencyMhz(TEXT("TOWER")) > 0 && Rwy.LengthM >= 1800.0 && Rwy.Surface == FRunway::ESurface::Paved);
+}
+
 FApproachRunway AFlightSimGameMode::MakeApproach(const FAirport& Airport, const FRunway& Rwy, int32 End, const ACesiumGeoreference* Geo)
 {
 	FApproachRunway R;
@@ -661,6 +666,10 @@ FApproachRunway AFlightSimGameMode::MakeApproach(const FAirport& Airport, const 
 	R.HeadingDeg = FMath::Fmod(Rwy.HeadingDeg() + (End ? 180.0 : 0.0) + 360.0, 360.0);
 	R.LengthM = Rwy.LengthM - Thr;
 	R.Name = Airport.Icao + TEXT(" ") + Rwy.Ends[End].Ident;
+	// The game has no approach procedure data. A towered airport's long paved runways are taken
+	// to have an ILS, and the rest an RNAV (GPS) approach flown to LNAV/VNAV minimums, whose
+	// guidance (a 3 degree path from the threshold) the autopilot follows the same way.
+	R.bRnav = IsRnavOnly(Airport, Rwy);
 	R.bValid = true;
 	return R;
 }

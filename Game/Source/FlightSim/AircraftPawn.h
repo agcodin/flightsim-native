@@ -49,6 +49,7 @@ struct FApproachRunway
 	double LengthM = 0;                        // from the threshold to the far end
 	FString Name;                              // "KSFO 28L"
 	bool bValid = false;
+	bool bRnav = false;                        // no ILS: an RNAV (GPS) approach to LNAV/VNAV minimums
 };
 
 /** The autopilot's targets and modes, for the flight display. */
@@ -70,6 +71,9 @@ struct FWaypoint
 	FString Name;
 	double Lat = 0, Lon = 0;
 	double AltitudeFt = -1;   // the autopilot's altitude once this leg is active; -1 keeps it
+	char AltKind = 0;         // 0 at AltitudeFt, 'A' at or above it, 'B' at or below it
+	double SpeedKts = 0;      // a speed limit until the waypoint is passed; 0 none
+	bool bHold = false;       // LNAV holds here (right turns, 1 minute legs) until told to go on
 	bool bAirport = false;
 	double ElevationFt = 0;   // airports only
 };
@@ -321,6 +325,26 @@ public:
 	/** The route from -Route= and the waypoint LNAV is flying to (Route.Num() once it is done). */
 	const TArray<FWaypoint>& GetRoute() const { return Route; }
 	int32 GetActiveWaypoint() const { return ActiveWp; }
+	/** Direct to a waypoint: one on the route (the legs before it are dropped), or a navaid or airport put in ahead of the active one. */
+	bool DirectTo(const FString& Name);
+	/** Hold at the active waypoint (true), or go on along the route after the next pass of the fix (false). */
+	void SetHoldAtActive(bool bHold);
+	/** True while LNAV is flying a holding pattern. */
+	bool IsHolding() const { return HoldPhase > 0 || (Route.IsValidIndex(ActiveWp) && Route[ActiveWp].bHold && AP.bLnav); }
+	/** A new arrival runway at the destination of a planned flight (an ident such as 28R); false if it has none such. */
+	bool ChangeArrivalRunway(const FString& Ident);
+	/** "ILS" or "RNAV" for the planned flight's arrival runway, as ATC clears it. */
+	FString ArrivalApproachKind() const;
+	/** The speed VNAV allows now: the active waypoint's limit and 250 kt below 10,000 ft; 0 for none. */
+	double GetVnavSpeedLimitKts() const;
+	/** The vertical situation display under the ND's map: the Options panel, or -Vsd. */
+	bool IsVsdShown() const { return bVsd; }
+	/** The G1000 MFD's flight plan page, and its cursor (a route index). */
+	bool IsG1000FplShown() const { return bG1000Fpl; }
+	int32 GetFmsCursor() const { return FmsCursor; }
+	void ToggleVsd() { bVsd = !bVsd; }
+	/** A waypoint's constraint as the legs page writes it, such as "6000A /250"; empty for none. */
+	static FString ConstraintText(const FWaypoint& W);
 	/** The planned flight's departure and destination ICAO codes, empty without one. */
 	FString GetPlannedFrom() const;
 	FString GetPlannedTo() const;
@@ -651,6 +675,12 @@ private:
 	TArray<FWaypoint> Route;
 	int32 ActiveWp = 0;
 	double LegStartLat = 0, LegStartLon = 0;
+	/** The holding pattern: 0 not in one, 1 turning outbound, 2 outbound, 3 turning inbound. */
+	int32 HoldPhase = 0;
+	bool bVsd = false, bG1000Fpl = false;
+	int32 FmsCursor = 0;
+	double HoldInboundDeg = 0, HoldOutLat = 0, HoldOutLon = 0;
+	void UpdateHold();
 	void OnApHeading(const FInputActionValue& V) { ApHeadingInput = V.Get<float>(); }
 	void OnApAltitude(const FInputActionValue& V) { ApAltitudeInput = V.Get<float>(); }
 	void OnApSpeed(const FInputActionValue& V) { ApSpeedInput = V.Get<float>(); }

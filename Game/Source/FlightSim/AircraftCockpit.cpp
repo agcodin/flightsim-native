@@ -227,6 +227,19 @@ bool AAircraftPawn::WorkCockpitControl(const FCockpitControlTag& T, int32 Steps)
 			return true;
 		}
 	}
+	// The G1000 MFD's flight plan keys.
+	if (T.Panel == TEXT("MFD"))
+	{
+		if (N == TEXT("FPL")) { bG1000Fpl = !bG1000Fpl; FmsCursor = FMath::Max(0, ActiveWp); return true; }
+		if (N == TEXT("CLR")) { bG1000Fpl = false; return true; }
+		if (N == TEXT("FMS")) { FmsCursor = FMath::Clamp(FmsCursor + Steps, 0, FMath::Max(0, Route.Num() - 1)); bG1000Fpl = true; return true; }
+		if ((N == TEXT("D->") || N == TEXT("ENT")) && Route.IsValidIndex(FmsCursor))
+		{
+			DirectTo(Route[FmsCursor].Name);
+			return true;
+		}
+		return N == TEXT("D->") || N == TEXT("ENT");
+	}
 	if (N == TEXT("CANC")) { bCautionsCancelled = true; return true; }
 	if (N == TEXT("RCL")) { bCautionsCancelled = false; return true; }
 	if (N == TEXT("MASTER WARNING") || N == TEXT("MASTER CAUTION")) { ++MasterResets; return true; }

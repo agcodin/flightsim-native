@@ -346,6 +346,7 @@ void AAircraftPawn::BeginPlay()
 	bFlightTest = FParse::Param(FCommandLine::Get(), TEXT("FlightTest"));
 	FParse::Value(FCommandLine::Get(), TEXT("FlightTestSeconds="), TestDuration);
 	bTestShots = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestShots"));
+	bVsd = FParse::Param(FCommandLine::Get(), TEXT("Vsd"));
 	bTestRTO = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestRTO"));
 	bTestHandsOff = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestHandsOff"));
 	bTestTaxi = bFlightTest && FParse::Param(FCommandLine::Get(), TEXT("FlightTestTaxi"));
@@ -968,6 +969,14 @@ void AAircraftPawn::UpdateFailures(float DeltaSeconds)
 {
 	using FS = FAircraftSystems;
 	FailClock += DeltaSeconds;
+	// -DirectTo=PYE -DirectToAt=120 (seconds in), for tests of the FMC's direct-to.
+	static FString DirectName = [] { FString V; FParse::Value(FCommandLine::Get(), TEXT("DirectTo="), V); return V; }();
+	static const double DirectAt = [] { double V = 60.0; FParse::Value(FCommandLine::Get(), TEXT("DirectToAt="), V); return V; }();
+	if (!DirectName.IsEmpty() && FailClock >= DirectAt && AP.bLnav)
+	{
+		DirectTo(DirectName);
+		DirectName.Empty();
+	}
 	// -Fail=FIRE_ENG_L,GEN_R sets failures -FailAfter= seconds in (default 5), for tests.
 	static FString FailList = [] { FString V; FParse::Value(FCommandLine::Get(), TEXT("Fail="), V, false); return V; }();
 	static const double FailAfter = [] { double V = 5.0; FParse::Value(FCommandLine::Get(), TEXT("FailAfter="), V); return V; }();
@@ -3007,9 +3016,35 @@ TArray<FWaypoint> AAircraftPawn::ParseRoute(const FString& Text)
 	for (FString Part : Parts)
 	{
 		FWaypoint W;
+		// NAME@6000 crosses at 6,000 ft, @6000A at or above and @6000B at or below; /250 limits the
+		// speed to 250 kt until the waypoint, and /H holds there.
+		TArray<FString> Tags;
+		Part.ParseIntoArray(Tags, TEXT("/"));
+		if (Tags.IsEmpty())
+		{
+			continue;
+		}
+		Part = Tags[0];
+		for (int32 T = 1; T < Tags.Num(); ++T)
+		{
+			if (Tags[T].Equals(TEXT("H"), ESearchCase::IgnoreCase))
+			{
+				W.bHold = true;
+			}
+			else if (Tags[T].IsNumeric())
+			{
+				W.SpeedKts = FCString::Atod(*Tags[T]);
+			}
+		}
 		FString Alt;
 		if (Part.Split(TEXT("@"), &Part, &Alt))
 		{
+			Alt = Alt.ToUpper();
+			if (Alt.EndsWith(TEXT("A")) || Alt.EndsWith(TEXT("B")))
+			{
+				W.AltKind = Alt.EndsWith(TEXT("A")) ? 'A' : 'B';
+				Alt.LeftChopInline(1);
+			}
 			W.AltitudeFt = FCString::Atod(*Alt);
 		}
 		FString LatText, LonText;
@@ -3308,6 +3343,7 @@ void AAircraftPawn::UpdateVnav()
 	const double Lead = FMath::Max(S.GroundSpeedKts, 100.0) * 0.514444 * 10.0;
 	double Target = AP.CruiseFt;
 	double Tod = DBL_MAX;
+	double Floor = 0;
 	for (int32 K = ActiveWp; K < Route.Num(); ++K)
 	{
 		const FWaypoint& W = Route[K];
@@ -3316,6 +3352,15 @@ void AAircraftPawn::UpdateVnav()
 		if (At < 0)
 		{
 			continue;
+		}
+		if (W.AltKind == 'A')
+		{
+			Floor = FMath::Max(Floor, At);   // at or above: no path down to it, only a floor
+			continue;
+		}
+		if (W.AltKind == 'B' && K == ActiveWp)
+		{
+			Target = FMath::Min(Target, At);   // at or below: the climb stops under it until it is passed
 		}
 		const double D = DistanceAlongRouteM(K);
 		Target = FMath::Min(Target, At + FMath::Max(D - Lead, 0.0) * FtPerM);
@@ -3329,6 +3374,7 @@ void AAircraftPawn::UpdateVnav()
 			Target = FMath::Min(Target, At);
 		}
 	}
+	Target = FMath::Max(Target, FMath::Min(Floor, AP.CruiseFt));
 	TopOfDescentM = Tod < DBL_MAX ? Tod : -1;
 	static double NextVnavLog = 0;
 	if (GetWorld()->GetTimeSeconds() >= NextVnavLog)
@@ -3346,6 +3392,12 @@ void AAircraftPawn::UpdateLnav()
 	if (!Route.IsValidIndex(ActiveWp))
 	{
 		AP.bLnav = false;
+		HoldPhase = 0;
+		return;
+	}
+	if (HoldPhase > 0)
+	{
+		UpdateHold();
 		return;
 	}
 	const FAircraftState& S = FDM->AircraftState;
@@ -3386,6 +3438,18 @@ void AAircraftPawn::UpdateLnav()
 		// growing at 120 degrees and 8 km and the rest of the turn overshoots a little.
 		Lead = FMath::Max(Lead, FMath::Min(8000.0, 1.4 * Radius * FMath::Tan(FMath::DegreesToRadians(FMath::Min(Turn, 120.0) / 2.0))));
 	}
+	if (To.bHold)
+	{
+		Lead = 400.0;   // a hold starts over the fix
+	}
+	if (ToGo < Lead && To.bHold)
+	{
+		HoldInboundDeg = LegCrs;
+		HoldPhase = 1;
+		UE_LOG(LogAircraft, Display, TEXT("HOLD: entering at %s, inbound course %.0f, right turns"), *To.Name, HoldInboundDeg);
+		UpdateHold();
+		return;
+	}
 	if (ToGo < Lead)
 	{
 		LegStartLat = To.Lat;
@@ -3404,6 +3468,202 @@ void AAircraftPawn::UpdateLnav()
 		}
 		UE_LOG(LogAircraft, Display, TEXT("LNAV: passed %s, now to %s"), *To.Name, *Route[ActiveWp].Name);
 	}
+}
+
+void AAircraftPawn::UpdateHold()
+{
+	// A standard holding pattern flown as headings: a right turn to the outbound heading, a leg of
+	// one minute (1.5 above 14,000 ft) measured as distance at the present ground speed, a right turn
+	// back, then LNAV's leg guidance onto the inbound course to the fix, where it starts again.
+	const FAircraftState& S = FDM->AircraftState;
+	const double Heading = S.LocalEulerAngles.Yaw;
+	const double Out = FMath::Fmod(HoldInboundDeg + 180.0, 360.0);
+	const FWaypoint& Fix = Route[ActiveWp];
+	if (HoldPhase == 1)
+	{
+		// Turning outbound: through 90 degrees right first, so the 180 goes the right way.
+		const double Off = FMath::FindDeltaAngleDegrees(Heading, Out);
+		AP.HeadingDeg = FMath::Abs(Off) > 100.0 ? FMath::Fmod(HoldInboundDeg + 90.0, 360.0) : Out;
+		if (FMath::Abs(Off) < 5.0)
+		{
+			HoldPhase = 2;
+			HoldOutLat = S.Latitude;
+			HoldOutLon = S.Longitude;
+			UE_LOG(LogAircraft, Display, TEXT("HOLD: outbound %.0f"), Out);
+		}
+		return;
+	}
+	if (HoldPhase == 2)
+	{
+		AP.HeadingDeg = Out;
+		double Brg;
+		const double Leg = FMath::Max(S.GroundSpeedKts, 120.0) * 0.514444 * (S.AltitudeASLFt > 14000.0 ? 90.0 : 60.0);
+		if (GreatCircle(HoldOutLat, HoldOutLon, S.Latitude, S.Longitude, Brg) >= Leg)
+		{
+			HoldPhase = 3;
+		}
+		return;
+	}
+	// Turning inbound: right through the outbound heading's right side, then join the inbound leg,
+	// which starts 20 km out from the fix along the inbound course.
+	const double Off = FMath::FindDeltaAngleDegrees(Heading, HoldInboundDeg);
+	AP.HeadingDeg = FMath::Abs(Off) > 100.0 ? FMath::Fmod(HoldInboundDeg + 270.0, 360.0) : HoldInboundDeg;
+	if (FMath::Abs(Off) < 30.0)
+	{
+		const double Back = FMath::DegreesToRadians(HoldInboundDeg + 180.0);
+		LegStartLat = Fix.Lat + 20000.0 * FMath::Cos(Back) / 111320.0;
+		LegStartLon = Fix.Lon + 20000.0 * FMath::Sin(Back) / (111320.0 * FMath::Max(0.1, FMath::Cos(FMath::DegreesToRadians(Fix.Lat))));
+		HoldPhase = 0;
+		UE_LOG(LogAircraft, Display, TEXT("HOLD: inbound to %s%s"), *Fix.Name, Fix.bHold ? TEXT("") : TEXT(", leaving the hold at the fix"));
+	}
+}
+
+bool AAircraftPawn::DirectTo(const FString& NameIn)
+{
+	const FString Name = NameIn.TrimStartAndEnd().ToUpper();
+	if (Name.IsEmpty())
+	{
+		return false;
+	}
+	const FAircraftState& S = FDM->AircraftState;
+	int32 K = INDEX_NONE;
+	for (int32 J = FMath::Max(0, ActiveWp); J < Route.Num(); ++J)
+	{
+		if (Route[J].Name.Equals(Name, ESearchCase::IgnoreCase))
+		{
+			K = J;
+			break;
+		}
+	}
+	if (K == INDEX_NONE)
+	{
+		// Not on the route: the nearest navaid or airport of that name, put in ahead of the active waypoint.
+		FWaypoint W;
+		if (const FAirport* A = Name.Len() == 4 ? FAirportDatabase::Get().Find(Name) : nullptr)
+		{
+			W.Lat = A->Lat;
+			W.Lon = A->Lon;
+			W.Name = A->Icao;
+		}
+		else if (const FNavaid* N = FNavaidDatabase::Get().FindNearest(Name, S.Latitude, S.Longitude))
+		{
+			W.Lat = N->Lat;
+			W.Lon = N->Lon;
+			W.Name = N->Ident;
+		}
+		else
+		{
+			UE_LOG(LogAircraft, Display, TEXT("Direct to %s: no such waypoint, navaid or airport"), *Name);
+			return false;
+		}
+		K = FMath::Clamp(ActiveWp, 0, Route.Num());
+		Route.Insert(W, K);
+		if (Plan.IsValid() && Plan->ArrivalFix >= K)
+		{
+			++Plan->ArrivalFix;
+		}
+	}
+	ActiveWp = K;
+	LegStartLat = S.Latitude;
+	LegStartLon = S.Longitude;
+	HoldPhase = 0;
+	if (!AP.bLnav && AP.bOn)
+	{
+		AP.bLnav = true;
+		AP.bApproach = false;
+	}
+	UE_LOG(LogAircraft, Display, TEXT("Direct to %s"), *Route[K].Name);
+	return true;
+}
+
+void AAircraftPawn::SetHoldAtActive(bool bHold)
+{
+	if (Route.IsValidIndex(ActiveWp))
+	{
+		Route[ActiveWp].bHold = bHold;
+		UE_LOG(LogAircraft, Display, TEXT("HOLD: %s %s"), bHold ? TEXT("hold at") : TEXT("leave the hold at"), *Route[ActiveWp].Name);
+	}
+}
+
+bool AAircraftPawn::ChangeArrivalRunway(const FString& IdentIn)
+{
+	const FString Ident = IdentIn.TrimStartAndEnd().ToUpper();
+	const FAirport* A = Plan.IsValid() ? FAirportDatabase::Get().Find(Plan->To) : nullptr;
+	for (int32 R = 0; A && R < A->Runways.Num(); ++R)
+	{
+		for (int32 E = 0; E < 2; ++E)
+		{
+			const FRunway& Rwy = A->Runways[R];
+			if (!Rwy.Ends[E].Ident.Equals(Ident, ESearchCase::IgnoreCase))
+			{
+				continue;
+			}
+			Plan->ArrRunway = R;
+			Plan->ArrEnd = E;
+			Plan->ArrIdent = Rwy.Ends[E].Ident;
+			Plan->ThrLat = Rwy.Ends[E].Lat;
+			Plan->ThrLon = Rwy.Ends[E].Lon;
+			double Crs;
+			GreatCircle(Rwy.Ends[E].Lat, Rwy.Ends[E].Lon, Rwy.Ends[1 - E].Lat, Rwy.Ends[1 - E].Lon, Crs);
+			Plan->CourseDeg = Crs;
+			Approach.bValid = false;   // the approach is looked up again for the new runway
+			if (AP.bApproach && !AP.bGlideslope)
+			{
+				AP.bApproach = false;
+			}
+			UE_LOG(LogAircraft, Display, TEXT("Arrival runway now %s %s"), *Plan->To, *Plan->ArrIdent);
+			return true;
+		}
+	}
+	UE_LOG(LogAircraft, Display, TEXT("Arrival runway %s: not at the destination"), *Ident);
+	return false;
+}
+
+FString AAircraftPawn::ArrivalApproachKind() const
+{
+	const FAirport* A = Plan.IsValid() ? FAirportDatabase::Get().Find(Plan->To) : nullptr;
+	return A && A->Runways.IsValidIndex(Plan->ArrRunway) && AFlightSimGameMode::IsRnavOnly(*A, A->Runways[Plan->ArrRunway]) ? TEXT("RNAV") : TEXT("ILS");
+}
+
+double AAircraftPawn::GetVnavSpeedLimitKts() const
+{
+	if (!AP.bVnav || AP.bApproach || GetType().bPiston)
+	{
+		return 0.0;
+	}
+	double Limit = 0.0;
+	if (Route.IsValidIndex(ActiveWp) && Route[ActiveWp].SpeedKts > 0)
+	{
+		Limit = Route[ActiveWp].SpeedKts;
+	}
+	// 250 kt below 10,000 ft, the rule in most of the world.
+	if (GetIndicatedAltFt() < 10000.0)
+	{
+		Limit = Limit > 0 ? FMath::Min(Limit, 250.0) : 250.0;
+	}
+	return Limit;
+}
+
+FString AAircraftPawn::ConstraintText(const FWaypoint& W)
+{
+	FString Out;
+	if (W.AltitudeFt >= 0)
+	{
+		Out = W.AltitudeFt >= 18000.0 ? FString::Printf(TEXT("FL%03.0f"), W.AltitudeFt / 100.0) : FString::Printf(TEXT("%.0f"), W.AltitudeFt);
+		if (W.AltKind)
+		{
+			Out.AppendChar(TCHAR(W.AltKind));
+		}
+	}
+	if (W.SpeedKts > 0)
+	{
+		Out += FString::Printf(TEXT("%s/%.0f"), Out.IsEmpty() ? TEXT("") : TEXT(" "), W.SpeedKts);
+	}
+	if (W.bHold)
+	{
+		Out += Out.IsEmpty() ? TEXT("HOLD") : TEXT(" HOLD");
+	}
+	return Out;
 }
 
 void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
@@ -3554,7 +3814,9 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 	{
 		// Never below the minimum manoeuvring speed for the weight and flaps (off the glideslope),
 		// so a heavy aircraft isn't held near the stall at a speed picked for a light one.
-		const double TargetKts = AP.bGlideslope || AP.bFlare ? AP.SpeedKts : FMath::Max(AP.SpeedKts, GetMinManoeuvreKts());
+		const double VnavLimit = GetVnavSpeedLimitKts();
+		const double Wanted = VnavLimit > 0 ? FMath::Min(AP.SpeedKts, VnavLimit) : AP.SpeedKts;
+		const double TargetKts = AP.bGlideslope || AP.bFlare ? AP.SpeedKts : FMath::Max(Wanted, GetMinManoeuvreKts());
 		const double SpeedErr = TargetKts - S.CalibratedAirSpeedKts;
 		ThrottleHold = FMath::Clamp(ThrottleHold + 0.01 * SpeedErr * DeltaSeconds, 0.0, 1.0);
 		Throttle = AP.bFlare && P.Height < 6.0 ? 0.0 : FMath::Clamp(ThrottleHold + 0.05 * SpeedErr, 0.0, 1.0);

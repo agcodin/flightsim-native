@@ -129,9 +129,9 @@ FString AAircraftPawn::GetFlightStatus() const
 		return Route.IsValidIndex(ActiveWp) ? FString::Printf(TEXT("En route to %s, %.0f NM to go."), *Route[ActiveWp].Name,
 			DistanceAlongRouteM(Route.Num() - 1) / 1852.0) : FString(TEXT("En route."));
 	case EFlight::Vectors:
-		return FString::Printf(TEXT("Vectors to the ILS %s at %s."), *Plan->ArrIdent, *Plan->To);
+		return FString::Printf(TEXT("Vectors to the %s %s at %s."), *ArrivalApproachKind(), *Plan->ArrIdent, *Plan->To);
 	case EFlight::Final:
-		return FString::Printf(TEXT("On the ILS %s, cleared to land %s."), *Plan->ArrIdent, *Plan->To);
+		return FString::Printf(TEXT("On the %s %s, cleared to land %s."), *ArrivalApproachKind(), *Plan->ArrIdent, *Plan->To);
 	default:
 		return AP.bRollout ? TEXT("Landed.") : TEXT("Flight finished, the controls are yours.");
 	}
@@ -364,8 +364,8 @@ void AAircraftPawn::FlightVectors()
 		// Pick the side to join from: the one the aircraft is on, and the first leg.
 		VectorSide = Side >= 0.0 ? 1 : -1;
 		VectorStep = Out < Gate ? 1 : 2;
-		AtcCalls.Add({ Station, FString::Printf(TEXT("{CS}, %s approach, expect vectors ILS runway %s."), *Plan->To, *Plan->ArrIdent),
-			FString::Printf(TEXT("Expect vectors ILS %s, {CS}."), *Plan->ArrIdent) });
+		AtcCalls.Add({ Station, FString::Printf(TEXT("{CS}, %s approach, expect vectors %s runway %s."), *Plan->To, *ArrivalApproachKind(), *Plan->ArrIdent),
+			FString::Printf(TEXT("Expect vectors %s %s, {CS}."), *ArrivalApproachKind(), *Plan->ArrIdent) });
 	}
 	FVector2D Target;
 	double WantHdg;
@@ -424,9 +424,9 @@ void AAircraftPawn::FlightVectors()
 		bCleared = true;
 		LastVectorHdg = Rounded;
 		const double ToGate = FMath::Max(1.0, Out - (bPiston ? 4.0 : 8.0));
-		AtcCalls.Add({ Station, FString::Printf(TEXT("{CS}, %.0f miles from the final fix, turn %s heading %s, maintain %.0f until established, cleared ILS runway %s approach."),
-				ToGate, FMath::FindDeltaAngleDegrees(Now, Rounded) >= 0 ? TEXT("right") : TEXT("left"), *Hdg(RoundedMag <= 0.0 ? 360.0 : RoundedMag), Pattern, *Plan->ArrIdent),
-			FString::Printf(TEXT("Heading %s, %.0f until established, cleared ILS %s, {CS}."), *Hdg(RoundedMag <= 0.0 ? 360.0 : RoundedMag), Pattern, *Plan->ArrIdent) });
+		AtcCalls.Add({ Station, FString::Printf(TEXT("{CS}, %.0f miles from the final fix, turn %s heading %s, maintain %.0f until established, cleared %s runway %s approach."),
+				ToGate, FMath::FindDeltaAngleDegrees(Now, Rounded) >= 0 ? TEXT("right") : TEXT("left"), *Hdg(RoundedMag <= 0.0 ? 360.0 : RoundedMag), Pattern, *ArrivalApproachKind(), *Plan->ArrIdent),
+			FString::Printf(TEXT("Heading %s, %.0f until established, cleared %s %s, {CS}."), *Hdg(RoundedMag <= 0.0 ? 360.0 : RoundedMag), Pattern, *ArrivalApproachKind(), *Plan->ArrIdent) });
 		AP.AltitudeFt = FMath::Min(AP.AltitudeFt, Pattern);
 	}
 	static double NextVecLog = 0;
@@ -504,6 +504,12 @@ void AAircraftPawn::FlightVectors()
 			{
 				Approach = R;
 				ApproachSpeedKts = GetType().ApproachKts;
+				// LNAV/VNAV minimums are a decision altitude about 250 ft up, against 200 ft for a CAT I ILS.
+				if (R.bRnav && MinsFt == 200.0)
+				{
+					MinsFt = 250.0;
+				}
+				UE_LOG(LogTemp, Display, TEXT("Flight: %s approach %s, minimums %.0f ft"), R.bRnav ? TEXT("RNAV (GPS) LNAV/VNAV") : TEXT("ILS"), *R.Name, MinsFt);
 			}
 		}
 		double Loc, Gs;

@@ -47,7 +47,7 @@ private:
 
 	// Location's fields and the route's, kept between frames.
 	FString PaxEdit, CargoEdit, FuelEdit;
-	FString GoAirport, GoRunway, GoGate, GoTime, RouteEdit, CruiseEdit, FlightFrom, FlightTo, FlightCruise, RadioIcao;
+	FString GoAirport, GoRunway, GoGate, GoTime, RouteEdit, CruiseEdit, DirectEdit, ArrRunwayEdit, FlightFrom, FlightTo, FlightCruise, RadioIcao;
 	FText FlightError;
 	FText GoError;
 

@@ -403,7 +403,57 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 		}
 		const double Strip = Size.X * 0.2;
 		const FBox2D MapBox(FVector2D(Strip, Bar), FVector2D(Size.X, Size.Y - Bar));
-		DrawMap(Plane, &MapBox);
+		if (Plane->IsG1000FplShown())
+		{
+			// The active flight plan: waypoint, desired track, leg distance and altitude, the
+			// active leg in magenta and the FMS cursor boxed in cyan.
+			DrawRect(FLinearColor(0.01f, 0.01f, 0.015f), MapBox.Min.X, MapBox.Min.Y, MapBox.GetSize().X, MapBox.GetSize().Y);
+			const double L = MapBox.Min.X + 16 * S;
+			const double Cols[] = { L, L + 150 * S, L + 240 * S, L + 340 * S };
+			double Yr = MapBox.Min.Y + 12 * S;
+			Text(TEXT("ACTIVE FLIGHT PLAN"), Cyan, MapBox.GetCenter().X, Yr, Small, true);
+			Yr += 28 * S;
+			const TCHAR* const Heads[] = { TEXT("WPT"), TEXT("DTK"), TEXT("DIS"), TEXT("ALT") };
+			for (int32 Cx = 0; Cx < 4; ++Cx)
+			{
+				Text(Heads[Cx], White, Cols[Cx], Yr, Small);
+			}
+			Yr += 24 * S;
+			const TArray<FWaypoint>& R = Plane->GetRoute();
+			const FAircraftState& St = Plane->FDM->AircraftState;
+			if (R.IsEmpty())
+			{
+				Text(TEXT("NO FLIGHT PLAN"), White, MapBox.GetCenter().X, Yr, Small, true);
+			}
+			const int32 First = FMath::Clamp(Plane->GetFmsCursor() - 6, 0, FMath::Max(0, R.Num() - 12));
+			for (int32 K = First; K < R.Num() && K < First + 12; ++K)
+			{
+				double Dtk = 0, Dis = 0;
+				const double FromLat = K == Plane->GetActiveWaypoint() ? St.Latitude : K > 0 ? R[K - 1].Lat : St.Latitude;
+				const double FromLon = K == Plane->GetActiveWaypoint() ? St.Longitude : K > 0 ? R[K - 1].Lon : St.Longitude;
+				Dis = AAircraftPawn::GreatCircle(FromLat, FromLon, R[K].Lat, R[K].Lon, Dtk) / 1852.0;
+				const bool bActive = K == Plane->GetActiveWaypoint();
+				const FLinearColor Col = K < Plane->GetActiveWaypoint() ? FLinearColor(1, 1, 1, 0.45f) : bActive ? Magenta : White;
+				if (K == Plane->GetFmsCursor())
+				{
+					DrawRect(FLinearColor(0.3f, 0.85f, 1.0f, 0.25f), Cols[0] - 4 * S, Yr - 2 * S, 120 * S, 20 * S);
+				}
+				if (bActive)
+				{
+					Text(TEXT(">"), Magenta, Cols[0] - 14 * S, Yr, Small);
+				}
+				Text(R[K].Name, Col, Cols[0], Yr, Small);
+				Text(FString::Printf(TEXT("%03.0f"), Plane->ToRef(Dtk)), Col, Cols[1], Yr, Small);
+				Text(FString::Printf(TEXT("%.1f"), Dis), Col, Cols[2], Yr, Small);
+				const FString Con = AAircraftPawn::ConstraintText(R[K]);
+				Text(Con.IsEmpty() ? FString(TEXT("_____")) : Con, Col, Cols[3], Yr, Small);
+				Yr += 22 * S;
+			}
+		}
+		else
+		{
+			DrawMap(Plane, &MapBox);
+		}
 		DrawRect(FLinearColor(0.01f, 0.01f, 0.015f), 0, Bar, Strip, Size.Y - 2 * Bar);
 		DrawLine(Strip, Bar, Strip, Size.Y - Bar, Edge, 1.0f);
 		// The engine strip: rpm on a bar with its green arc and red line, then the values we have.
@@ -564,11 +614,13 @@ void AFlightSimHUD::DrawAutopilot(const AAircraftPawn* Plane, const FBox2D& Att)
 		const double Nm = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, Wp.Lat, Wp.Lon, Brg) / 1852.0;
 		LateralTarget = FString::Printf(TEXT("%s %.1f NM"), *Wp.Name, Nm);
 	}
-	Column(1, !AP.bOn ? FString() : AP.bRollout ? TEXT("ROLLOUT") : bLoc ? TEXT("LOC") : bLnav ? TEXT("LNAV") : TEXT("HDG"), FString(), LateralTarget);
-	Column(2, !AP.bOn ? FString() : AP.bFlare ? TEXT("FLARE") : AP.bGlideslope ? TEXT("G/S") : AP.bVnav && !AP.bApproach ? TEXT("VNAV") : TEXT("ALT"),
-		AP.bOn && AP.bApproach && !AP.bGlideslope ? TEXT("G/S") : FString(),
+	// An RNAV approach flies the same guidance, shown as LNAV and VNAV PTH on the final approach path.
+	const bool bRnav = Plane->GetApproachRunway().bValid && Plane->GetApproachRunway().bRnav;
+	Column(1, !AP.bOn ? FString() : AP.bRollout ? TEXT("ROLLOUT") : bLoc ? (bRnav ? TEXT("LNAV") : TEXT("LOC")) : bLnav ? TEXT("LNAV") : TEXT("HDG"), FString(), LateralTarget);
+	Column(2, !AP.bOn ? FString() : AP.bFlare ? TEXT("FLARE") : AP.bGlideslope ? (bRnav ? TEXT("VNAV PTH") : TEXT("G/S")) : AP.bVnav && !AP.bApproach ? TEXT("VNAV") : TEXT("ALT"),
+		AP.bOn && AP.bApproach && !AP.bGlideslope ? (bRnav ? TEXT("VNAV") : TEXT("G/S")) : FString(),
 		AP.bOn && !AP.bGlideslope ? FString::Printf(TEXT("%.0f FT"), AP.AltitudeFt) : FString());
-	Column(3, AP.bOn ? TEXT("AP") : FString(), FString(), AP.bOn && AP.bApproach ? Plane->GetApproachRunway().Name : FString());
+	Column(3, AP.bOn ? TEXT("AP") : FString(), FString(), AP.bOn && AP.bApproach ? (bRnav ? TEXT("RNAV ") : TEXT("")) + Plane->GetApproachRunway().Name : FString());
 }
 
 // The sound slider's volume, kept by DrawAtc each frame for the static callouts.
@@ -1748,9 +1800,39 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 			ClippedLine(P + FVector2D(0, 6) * S, P + FVector2D(-6, 0) * S, Box, RouteCol, 2.0f);
 			ClippedLine(P + FVector2D(-6, 0) * S, P + FVector2D(0, -6) * S, Box, RouteCol, 2.0f);
 			Text(Route[K].Name, RouteCol, P.X + 9 * S, P.Y - 7 * S, Tiny);
+			if (Route[K].bHold && K >= Plane->GetActiveWaypoint())
+			{
+				// The holding pattern: a racetrack on the outbound side of the fix, right turns.
+				double InCrs = 0;
+				if (Route.IsValidIndex(K - 1))
+				{
+					AAircraftPawn::GreatCircle(Route[K - 1].Lat, Route[K - 1].Lon, Route[K].Lat, Route[K].Lon, InCrs);
+				}
+				const double LegM = 4.0 * 1852.0, R = 1.5 * 1852.0;
+				auto Off = [&](double AlongM, double RightM)
+				{
+					const double C = FMath::DegreesToRadians(InCrs);
+					const double N = -AlongM * FMath::Cos(C) + RightM * FMath::Cos(C + HALF_PI);
+					const double E = -AlongM * FMath::Sin(C) + RightM * FMath::Sin(C + HALF_PI);
+					return ToScreen(Route[K].Lat + N / 111320.0, Route[K].Lon + E / (111320.0 * FMath::Max(0.1, FMath::Cos(FMath::DegreesToRadians(Route[K].Lat)))));
+				};
+				FVector2D Last = Off(0, 0);
+				for (int32 J = 1; J <= 40; ++J)
+				{
+					// 0-10 the inbound leg back to the fix reversed, 10-20 the far turn, 20-30 outbound, 30-40 the near turn.
+					FVector2D Pt;
+					if (J <= 10) Pt = Off(LegM * J / 10.0, 0);
+					else if (J <= 20) { const double A = PI * (J - 10) / 10.0; Pt = Off(LegM + R * FMath::Sin(A), R - R * FMath::Cos(A)); }
+					else if (J <= 30) Pt = Off(LegM * (1.0 - (J - 20) / 10.0), 2.0 * R);
+					else { const double A = PI * (J - 30) / 10.0; Pt = Off(-R * FMath::Sin(A), R + R * FMath::Cos(A)); }
+					ClippedLine(Last, Pt, Box, RouteCol, 1.5f);
+					Last = Pt;
+				}
+			}
 			if (O.bData && K >= Plane->GetActiveWaypoint())
 			{
-				FString Data = Route[K].AltitudeFt > 0 ? FString::Printf(TEXT("%.0f"), Route[K].AltitudeFt) : FString(TEXT("-----"));
+				FString Data = AAircraftPawn::ConstraintText(Route[K]);
+				Data = Data.IsEmpty() ? FString(TEXT("-----")) : Data;
 				if (St.GroundSpeedKts > 30.0)
 				{
 					const FDateTime Over = Utc + FTimespan::FromSeconds(AlongM / (St.GroundSpeedKts * 0.514444));
@@ -1825,8 +1907,135 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 	{
 		DrawNdOverlay(Plane, O, Side, Box, AcAt, Ring * 2.0, HdgDeg);
 	}
+	if (Plane->IsVsdShown() && O.Mode == TEXT("MAP") && !O.bCtr && !bBig && !bGround)
+	{
+		DrawVsd(Plane, Side, Box, RangeM);
+	}
 	FlushLines();
 	bBatchLines = false;
+}
+
+void AFlightSimHUD::DrawVsd(const AAircraftPawn* Plane, int32 Side, const FBox2D& Box, double RangeM)
+{
+	const FAircraftState& St = Plane->FDM->AircraftState;
+	const FAutopilot& AP = Plane->GetAutopilot();
+	// The bottom quarter of the map (behind the aircraft symbol) becomes the side view: distance
+	// along the track to the right, altitude up, the aircraft at the left edge.
+	const FBox2D V(FVector2D(Box.Min.X + 2 * S, Box.Max.Y - Box.GetSize().Y * 0.23), FVector2D(Box.Max.X - 2 * S, Box.Max.Y - 2 * S));
+	DrawRect(FLinearColor(0.01f, 0.015f, 0.03f, 0.94f), V.Min.X, V.Min.Y, V.GetSize().X, V.GetSize().Y);
+	const double X0 = V.Min.X + 34 * S, X1 = V.Max.X - 6 * S;
+	const double AltFt = Plane->GetIndicatedAltFt();
+	// The track over the ground (the heading with the drift), for the ground profile.
+	const FVector& Vel = St.VelocityNEDfps;
+	const double TrackDeg = Vel.Size2D() > 30.0 ? FMath::RadiansToDegrees(FMath::Atan2(Vel.Y, Vel.X)) : St.LocalEulerAngles.Yaw;
+	constexpr int32 N = 48;
+	FVsdCache& C = VsdCache[FMath::Clamp(Side, 0, 1)];
+	const double Now = GetWorld()->GetRealTimeSeconds();
+	if ((Now - C.Time > 1.0 || C.RangeM != RangeM) && Plane->FDM->FallbackGroundHeight)
+	{
+		C.Time = Now;
+		C.RangeM = RangeM;
+		C.GroundFt.SetNum(N + 1);
+		const double Tr = FMath::DegreesToRadians(TrackDeg);
+		for (int32 K = 0; K <= N; ++K)
+		{
+			const double D = RangeM * K / N;
+			const double Lat = St.Latitude + D * FMath::Cos(Tr) / 110540.0;
+			const double Lon = St.Longitude + D * FMath::Sin(Tr) / (111320.0 * FMath::Max(0.1, FMath::Cos(FMath::DegreesToRadians(St.Latitude))));
+			C.GroundFt[K] = (Plane->FDM->FallbackGroundHeight(Lat, Lon) - FGeoid::Height(Lat, Lon)) * 3.28084;
+		}
+	}
+	// The height scale: wide enough for a 3 degree path over the range, at least 3,000 ft, with the
+	// aircraft a little above the middle and the ground in view.
+	const double SpanFt = FMath::Clamp(RangeM / 1852.0 * 400.0, 3000.0, 24000.0);
+	double Low = AltFt - SpanFt * 0.6;
+	for (double G : C.GroundFt)
+	{
+		Low = FMath::Min(Low, G - 300.0);
+	}
+	Low = FMath::Max(Low, AltFt - SpanFt);
+	const double High = Low + SpanFt;
+	auto Y = [&](double Ft) { return V.Max.Y - (Ft - Low) / (High - Low) * V.GetSize().Y; };
+	auto X = [&](double M) { return X0 + M / RangeM * (X1 - X0); };
+	// The ground: brown columns, amber where it comes within 500 ft of the aircraft's height.
+	for (int32 K = 0; K < C.GroundFt.Num() - 1; ++K)
+	{
+		const double G = FMath::Max(C.GroundFt[K], C.GroundFt[K + 1]);
+		const double Xa = X(RangeM * K / N), Xb = X(RangeM * (K + 1) / N);
+		const double Top = FMath::Clamp(Y(G), V.Min.Y, V.Max.Y);
+		const FLinearColor Soil = G > AltFt - 500.0 ? FLinearColor(0.75f, 0.5f, 0.05f, 0.9f) : FLinearColor(0.38f, 0.25f, 0.12f, 0.9f);
+		DrawRect(Soil, Xa, Top, Xb - Xa + 0.5, V.Max.Y - Top);
+	}
+	// Altitude marks on the left: the scale in thousands.
+	UFont* Tiny = GEngine->GetTinyFont();
+	const double Step = SpanFt > 12000.0 ? 5000.0 : SpanFt > 6000.0 ? 2000.0 : 1000.0;
+	for (double Ft = FMath::CeilToDouble(Low / Step) * Step; Ft < High; Ft += Step)
+	{
+		ClippedLine(FVector2D(X0 - 6 * S, Y(Ft)), FVector2D(X0, Y(Ft)), V, FLinearColor(1, 1, 1, 0.7f), 1.0f);
+		Text(FString::Printf(TEXT("%.0f"), Ft / 100.0), FLinearColor(1, 1, 1, 0.7f), V.Min.X + 3 * S, Y(Ft) - 5 * S, Tiny);
+	}
+	// Distance ticks at a quarter, a half and three quarters of the range.
+	for (int32 K = 1; K < 4; ++K)
+	{
+		ClippedLine(FVector2D(X(RangeM * K / 4), V.Max.Y - 5 * S), FVector2D(X(RangeM * K / 4), V.Max.Y), V, FLinearColor(1, 1, 1, 0.5f), 1.0f);
+	}
+	// The selected altitude: a dashed magenta line.
+	const FLinearColor Pink(1.0f, 0.3f, 1.0f);
+	if (AP.bOn && AP.AltitudeFt > Low && AP.AltitudeFt < High)
+	{
+		for (double Xd = X0; Xd < X1; Xd += 12 * S)
+		{
+			ClippedLine(FVector2D(Xd, Y(AP.AltitudeFt)), FVector2D(FMath::Min(Xd + 7 * S, X1), Y(AP.AltitudeFt)), V, Pink, 1.5f);
+		}
+	}
+	// The route's altitude constraints ahead, where they fall along the track.
+	const TArray<FWaypoint>& Route = Plane->GetRoute();
+	double Along = 0, PLat = St.Latitude, PLon = St.Longitude;
+	for (int32 K = FMath::Max(0, Plane->GetActiveWaypoint()); K < Route.Num() && Along < RangeM; ++K)
+	{
+		double Brg;
+		Along += AAircraftPawn::GreatCircle(PLat, PLon, Route[K].Lat, Route[K].Lon, Brg);
+		PLat = Route[K].Lat;
+		PLon = Route[K].Lon;
+		if (Along > RangeM || Route[K].AltitudeFt < 0)
+		{
+			continue;
+		}
+		const FVector2D P(X(Along), Y(Route[K].AltitudeFt));
+		const FLinearColor Col = K == Plane->GetActiveWaypoint() ? Pink : FLinearColor::White;
+		ClippedLine(P + FVector2D(-5, 0) * S, P + FVector2D(5, 0) * S, V, Col, 1.5f);
+		if (Route[K].AltKind != 'A')
+		{
+			ClippedLine(P + FVector2D(-5, -5) * S, P + FVector2D(5, -5) * S, V, Col, 1.0f);   // a bar above: not higher
+		}
+		if (Route[K].AltKind != 'B')
+		{
+			ClippedLine(P + FVector2D(-5, 5) * S, P + FVector2D(5, 5) * S, V, Col, 1.0f);     // a bar below: not lower
+		}
+		Text(Route[K].Name, Col, P.X + 7 * S, P.Y - 12 * S, Tiny);
+	}
+	// The final approach path: 3 degrees up from the runway threshold, when it is ahead.
+	const FApproachRunway& Ap = Plane->GetApproachRunway();
+	if (Ap.bValid)
+	{
+		const FVector ToThr = Ap.Threshold - Plane->GetActorLocation();
+		const double ThrM = FVector::DotProduct(ToThr, Plane->GetActorForwardVector().GetSafeNormal2D()) / 100.0;
+		if (ThrM > 0 && ThrM < RangeM * 1.2)
+		{
+			// The threshold's height: the aircraft's less its height above the threshold's plane.
+			const double FieldFt = AltFt - (Plane->GetActorLocation() - Ap.Threshold).Dot(Ap.Up) / 30.48;
+			const double Out = FMath::Min(ThrM, 10.0 * 1852.0);   // tan 3 degrees is 0.0524
+			ClippedLine(FVector2D(X(ThrM), Y(FieldFt)), FVector2D(X(ThrM - Out), Y(FieldFt + Out * 0.0524 * 3.28084)), V, Pink, 1.5f);
+		}
+	}
+	// The aircraft, and the flight path vector: where it goes at its present climb or descent.
+	const double Gs = FMath::Max(St.GroundSpeedKts * 0.514444, 1.0);
+	const double FpaFt = St.AltitudeRateFtps / (Gs * 3.28084) * RangeM * 3.28084;   // feet gained over the range
+	ClippedLine(FVector2D(X0, Y(AltFt)), FVector2D(X1, Y(AltFt + FpaFt)), V, FLinearColor::White, 1.0f);
+	const FVector2D A(X0, Y(AltFt));
+	ClippedLine(A, A + FVector2D(-9, -5) * S, V, FLinearColor::White, 2.0f);
+	ClippedLine(A, A + FVector2D(-9, 5) * S, V, FLinearColor::White, 2.0f);
+	ClippedLine(A + FVector2D(-9, -5) * S, A + FVector2D(-9, 5) * S, V, FLinearColor::White, 2.0f);
 }
 
 void AFlightSimHUD::DrawIls(const AAircraftPawn* Plane, const FBox2D& Att)

@@ -77,6 +77,11 @@ private:
 	int32 PrintSeen = 0;
 	struct FTerrainCache { double At = -100; double Lat = 0, Lon = 0, RangeM = 0; TArray<FVector> Samples; };
 	FTerrainCache TerrainCache[2];
+	/** The VSD's ground profile along the track, sampled about once a second. */
+	struct FVsdCache { double Time = -1e9; TArray<double> GroundFt; double RangeM = 0; };
+	FVsdCache VsdCache[2];
+	/** The vertical situation display: a side view along the track under the ND's map (MAP mode). */
+	void DrawVsd(const AAircraftPawn* Plane, int32 Side, const FBox2D& Box, double RangeM);
 	/**
 	 * Cockpit warnings in red at the top (pull up, stall, sink rate, too low gear, overspeed, bank
 	 * angle) and the radio altitude callouts on the way down, spoken with macOS's text to speech

@@ -7,6 +7,7 @@
 #include "AircraftTypes.h"
 #include "AirportActor.h"
 #include "Traffic.h"
+#include "CruiseTraffic.h"
 #include "StartMenu.h"
 #include "FlightPanels.h"
 #include "Engine/GameViewportClient.h"
@@ -222,6 +223,8 @@ void AFlightSimGameMode::StartPlay()
 		// It waits for the departure airport's OpenStreetMap data before the first aircraft appears.
 		GetWorld()->SpawnActor<ATrafficActor>();
 	}
+	// The cruise traffic is cheap and only appears above 10,000 ft (or with -TcasTest).
+	GetWorld()->SpawnActor<ACruiseTrafficActor>();
 	Super::StartPlay();
 	// The menu comes up when nothing on the command line says how to start.
 	const TCHAR* Cmd = FCommandLine::Get();

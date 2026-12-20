@@ -29,6 +29,9 @@
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
 #include "FlightSimGameMode.h"
+#include "Traffic.h"
+#include "CruiseTraffic.h"
+#include "EngineUtils.h"
 #include "GeoReferencingSystem.h"
 #include "Camera/PlayerCameraManager.h"
 #include "FlightPlan.h"
@@ -2329,6 +2332,7 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 		UpdatePushback(SliceDt);
 		UpdateControls(SliceDt);
 	}
+	UpdateTcas();
 	UpdateLoad(DeltaSeconds);
 	UpdateAnimation(DeltaSeconds);
 	UpdateLights(DeltaSeconds);
@@ -3518,6 +3522,141 @@ void AAircraftPawn::UpdateHold()
 	}
 }
 
+void AAircraftPawn::GoAround()
+{
+	const FAircraftState& S = FDM->AircraftState;
+	const double FieldFt = GetIndicatedAltFt() - S.AltitudeAGLFt;
+	AP.bApproach = false;
+	AP.bGlideslope = false;
+	AP.bFlare = false;
+	AP.bLnav = false;
+	AP.HeadingDeg = FMath::RoundToDouble(FMath::Fmod(S.LocalEulerAngles.Yaw + 360.0, 360.0));
+	AP.AltitudeFt = FMath::RoundToDouble((FieldFt + 3000.0) / 100.0) * 100.0;
+	AP.SpeedKts = FMath::Max(AP.SpeedKts, GetType().ApproachKts + 20.0);
+	// One flap step up for the climb, as the go-around flaps.
+	FlapDetent = FMath::Max(0, FlapDetent - 1);
+	if (Plan.IsValid() && (Flight == EFlight::Final || Flight == EFlight::Vectors))
+	{
+		Flight = EFlight::Vectors;
+		VectorStep = 0;
+		LastVectorHdg = -1;
+	}
+	UE_LOG(LogAircraft, Display, TEXT("Go-around: heading %.0f, climbing to %.0f ft"), AP.HeadingDeg, AP.AltitudeFt);
+}
+
+TArray<FTrafficInfo> AAircraftPawn::GetAllTraffic() const
+{
+	TArray<FTrafficInfo> Out;
+	AAircraftPawn* Self = const_cast<AAircraftPawn*>(this);
+	if (!TcasTraffic.IsValid())
+	{
+		for (TActorIterator<ATrafficActor> It(GetWorld()); It; ++It)
+		{
+			Self->TcasTraffic = *It;
+		}
+	}
+	if (!TcasCruise.IsValid())
+	{
+		for (TActorIterator<ACruiseTrafficActor> It(GetWorld()); It; ++It)
+		{
+			Self->TcasCruise = *It;
+		}
+	}
+	if (TcasTraffic.IsValid())
+	{
+		Out = TcasTraffic->GetTraffic();
+	}
+	if (TcasCruise.IsValid())
+	{
+		Out.Append(TcasCruise->GetTraffic());
+	}
+	return Out;
+}
+
+void AAircraftPawn::UpdateTcas()
+{
+	// TCAS II, simplified: twice a second, the range and height of each intruder and how fast they
+	// close give tau, the time to the closest point. A traffic advisory comes with tau under 40 s and
+	// the heights at that point within 850 ft, a resolution advisory with tau under 25 s and 600 ft:
+	// climb if the intruder will be below, descend if above, at 1,500 fpm. Below 1,000 ft above the
+	// ground it gives traffic advisories only, and the transponder at TA ONLY gives no RAs.
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Now < TcasNext || GetType().bPiston)
+	{
+		return;
+	}
+	TcasNext = Now + 0.5;
+	const FAircraftState& S = FDM->AircraftState;
+	const FString Xpdr = GetCockpitPositionNameOn(TEXT("TRANSPONDER"), TEXT("XPDR MODE"));
+	const bool bOn = Xpdr.IsEmpty() || Xpdr.StartsWith(TEXT("TA"));
+	const bool bRaAllowed = bOn && Xpdr != TEXT("TA ONLY") && S.AltitudeAGLFt > 1000.0 && !IsOnGround();
+	const double MyFt = S.AltitudeASLFt - FGeoid::Height(S.Latitude, S.Longitude) * 3.28084;
+	const double MyVsFpm = S.AltitudeRateFtps * 60.0;
+	TMap<FString, FVector> Seen;
+	TcasLevels.Reset();
+	int32 Worst = 0;
+	double WorstAbove = 0;
+	FString WorstName;
+	for (const FTrafficInfo& T : GetAllTraffic())
+	{
+		if (!bOn || T.bOnGround || IsOnGround())
+		{
+			continue;
+		}
+		double Brg;
+		const double R = GreatCircle(S.Latitude, S.Longitude, T.Lat, T.Lon, Brg);
+		const double Above = T.AltitudeFt - MyFt;
+		Seen.Add(T.Callsign, FVector(R, T.AltitudeFt, Now));
+		const FVector* Prev = TcasPrev.Find(T.Callsign);
+		if (!Prev || R > 15.0 * 1852.0 || FMath::Abs(Above) > 3000.0)
+		{
+			continue;
+		}
+		const double Span = FMath::Max(Now - Prev->Z, 0.1);
+		const double RangeRate = (R - Prev->X) / Span;             // m/s, negative closing
+		const double TheirVs = (T.AltitudeFt - Prev->Y) / Span * 60.0;
+		const double Tau = RangeRate < -5.0 ? R / -RangeRate : (R < 900.0 ? 0.0 : 1e9);
+		const double AboveAtCpa = Above + (TheirVs - MyVsFpm) / 60.0 * FMath::Min(Tau, 60.0);
+		int32 Level = 0;
+		if (Tau < 40.0 && (FMath::Abs(AboveAtCpa) < 850.0 || FMath::Abs(Above) < 850.0))
+		{
+			Level = 1;
+			if (bRaAllowed && Tau < 25.0 && (FMath::Abs(AboveAtCpa) < 600.0 || FMath::Abs(Above) < 600.0))
+			{
+				Level = 2;
+			}
+		}
+		TcasLevels.Add(T.Callsign, Level);
+		if (Level > Worst)
+		{
+			Worst = Level;
+			WorstAbove = TcasRa != 0 ? -TcasRa : AboveAtCpa;   // an RA keeps its sense once given
+			WorstName = T.Callsign;
+		}
+	}
+	TcasPrev = MoveTemp(Seen);
+	const bool bTa = Worst >= 1;
+	if (bTa && !bTcasTa)
+	{
+		UE_LOG(LogAircraft, Display, TEXT("TCAS: TRAFFIC, %s"), *WorstName);
+	}
+	bTcasTa = bTa;
+	const int32 Ra = Worst == 2 ? (WorstAbove > 0 ? -1 : 1) : 0;
+	if (Ra != TcasRa)
+	{
+		if (Ra != 0)
+		{
+			UE_LOG(LogAircraft, Display, TEXT("TCAS RA: %s, %s at %.0f ft"), Ra > 0 ? TEXT("CLIMB") : TEXT("DESCEND"), *WorstName, MyFt);
+		}
+		else
+		{
+			TcasClearUntil = Now + 4.0;
+			UE_LOG(LogAircraft, Display, TEXT("TCAS: clear of conflict at %.0f ft"), MyFt);
+		}
+		TcasRa = Ra;
+	}
+}
+
 bool AAircraftPawn::DirectTo(const FString& NameIn)
 {
 	const FString Name = NameIn.TrimStartAndEnd().ToUpper();
@@ -3766,6 +3905,10 @@ void AAircraftPawn::UpdateAutopilot(float DeltaSeconds)
 	else if (AP.bGlideslope)
 	{
 		SinkCmd = FMath::Clamp(GroundSpeed * Tan3 - 0.15 * (PathHeight - P.Height), 0.0, 8.0);
+	}
+	else if (TcasRa != 0)
+	{
+		SinkCmd = -TcasRa * 1500.0 * 0.3048 / 60.0;   // TCAS RA mode: 1,500 fpm the way the advisory says
 	}
 	else
 	{

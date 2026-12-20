@@ -226,7 +226,30 @@ TSharedRef<SWidget> SFlightPanels::MakeAtc()
 	Add(B, Row({ Field(LOCTEXT("RadioAirport", "Airport"), RadioIcao, LOCTEXT("RadioAirportHint", "KBOS"), 80.0f),
 		Btn(LOCTEXT("RadioAuto", "Auto"), [this] { if (AFlightSimHUD* H = Hud()) { H->SetAutoTune(true); } }) }), 4);
 	auto Tune = [this](const TCHAR* Name) { return Btn(FText::FromString(Name), [this, Name] { if (AFlightSimHUD* H = Hud()) { H->TuneRadio(RadioIcao, Name); } }); };
-	Add(B, Row({ Tune(TEXT("Ground")), Tune(TEXT("Tower")), Tune(TEXT("Departure")), Tune(TEXT("Approach")) }));
+	Add(B, Row({ Tune(TEXT("Ground")), Tune(TEXT("Tower")), Tune(TEXT("Departure")), Tune(TEXT("Approach")) }), 12);
+	// The transponder code (the 777 also has the knobs), and requests for a runway or a visual.
+	Add(B, Row({ Field(LOCTEXT("Squawk", "Squawk"), SquawkEdit, LOCTEXT("SquawkHint", "4521"), 70.0f),
+		Btn(TAttribute<FText>::CreateLambda([this]
+		{
+			const AAircraftPawn* P = Plane();
+			return Txt(FString::Printf(TEXT("Set (now %04d)"), P ? P->GetSquawk() : 0));
+		}), [this]
+		{
+			// Four octal digits.
+			const FString C = SquawkEdit.TrimStartAndEnd();
+			bool bOk = C.Len() == 4;
+			for (const TCHAR Ch : C)
+			{
+				bOk &= Ch >= '0' && Ch <= '7';
+			}
+			if (AAircraftPawn* P = Plane(); P && bOk)
+			{
+				P->SetSquawk(FCString::Atoi(*C));
+			}
+		}) }), 4);
+	Add(B, Row({ Field(LOCTEXT("AtcRunway", "Runway"), AtcRunwayEdit, LOCTEXT("AtcRunwayHint", "28R"), 70.0f),
+		Btn(LOCTEXT("AtcRunwayGo", "Request runway"), [this] { if (AAircraftPawn* P = Plane()) { P->RequestRunway(AtcRunwayEdit); } }),
+		Btn(LOCTEXT("AtcVisual", "Request visual"), [this] { if (AAircraftPawn* P = Plane()) { P->RequestVisual(); } }) }));
 	return Panel(LOCTEXT("AtcTitle", "Radio"), B);
 }
 

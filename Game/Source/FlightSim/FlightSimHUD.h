@@ -125,6 +125,21 @@ private:
 	/** Two-way radio: requests answered, holds for traffic, stop bars switched off, deviations called. */
 	bool bCheckedIn = false, bTowerHandoff = false, bAtcGate = false, bHoldForTraffic = false, bStopBarsOff = false;
 	bool bDevRunway = false, bDevLanding = false, bLandedSeen = false;
+	/** The squawk the departure clearance gave (0 before it), and whether departure has checked it. */
+	int32 AssignedSquawk = 0;
+	bool bSquawkChecked = false;
+	/** Calls to the player made while VHF L was on another frequency: said again ("how do you read") once it is back. */
+	struct FMissedCall { FString Station, Msg, Spoken; };
+	TArray<FMissedCall> MissedCalls;
+	/** The ATIS letter the player last listened to (0 for none), and whether ground has checked it. */
+	TCHAR AtisHeard = 0;
+	bool bAtisChecked = false;
+	/** Tower's go-around for a runway that isn't clear, the approach speed restriction, a give-way on the taxiways. */
+	bool bGoAroundCalled = false, bSpeedCalled = false, bSpeedRepeated = false;
+	double SpeedCalledAt = 0;
+	FString GiveWayTo;
+	TSet<FString> GaveWay;
+	int32 RunwayReqSeen = 0, VisualReqSeen = 0;
 	int32 RadioSeen = 0;
 	double TakeoffClearedAt = -1, StartLat = 0, StartLon = 0, MovedM = 0;
 	bool bHaveStart = false;

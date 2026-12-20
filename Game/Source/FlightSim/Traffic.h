@@ -46,6 +46,7 @@ public:
 	TArray<FTrafficCall> TakeCalls();
 	/** The runway the traffic uses, as "28R", and whether an AI aircraft is on it or on short final. */
 	FString GetRunwayIdent() const { return RunwayIdent; }
+	const FString& GetIcao() const { return Icao; }
 	bool IsRunwayBusy() const;
 	/** The AI aircraft on final or rolling out on the player's departure runway end, if any, for "traffic landing" calls. */
 	FString TrafficLandingOn(const FString& Ident) const;

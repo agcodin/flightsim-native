@@ -479,6 +479,46 @@ ceiling broken 1500, altimeter 2992. Landing and departing runway 28L."
 
 ![Approach and tower on a 3 nm final](docs/screens/atc_cleared_to_land.png)
 
+The controllers also do the following:
+
+- **Clearance and squawk.** The first call to ground brings the departure clearance with a squawk
+  code. The 777's XPDR CODE knob or the Radio panel's Squawk field sets it. Departure checks the
+  code on check-in and calls "reset transponder, squawk 4521" if it is wrong, or that it isn't
+  receiving the transponder if the mode is STBY.
+- **ATIS letter.** After the ATIS has been played, the first calls end "with information Kilo". If
+  the player hasn't heard the current one (the letter moves on every hour), ground gives the
+  current letter and the altimeter.
+- **Missed calls.** A call to the player made while VHF L is on another frequency is said again,
+  starting "how do you read? I say again", once the radio is back on that station.
+- **Go-arounds.** If the AI traffic is still on the runway or on short final ahead when the
+  player is between 900 and 150 ft, tower sends the aircraft round: runway heading, 3,000 ft. With
+  the autopilot on, or on a planned flight, it flies the go-around, and approach vectors the
+  aircraft round again.
+- **Speed.** Inside 14 nm, an airliner over 200 kt is told to slow to 180 until a 5 mile final,
+  and gets a reminder if it is still fast a minute later.
+- **Giving way.** While taxiing, ground has the player hold for AI traffic crossing ahead within
+  220 m, then calls "continue taxi" once it has passed.
+- **Requests.** The Radio panel can request another runway (approach approves it and the ILS or RNAV
+  approach moves there) or a visual approach. A visual is granted within 25 nm when the visibility
+  is 8 km or more and there is no ceiling below 3,000 ft.
+
+**TCAS.** TCAS watches the AI traffic and the cruise traffic. A traffic advisory ("TRAFFIC,
+TRAFFIC", amber on the ND) comes when an aircraft is under 40 s from its closest point and will
+pass within 850 ft vertically. A resolution advisory ("CLIMB, CLIMB" or "DESCEND, DESCEND", red on
+the ND, with the vertical speed to fly in green at the top of the PFD) comes at under 25 s and 600
+ft. The advisory climbs if the intruder will pass below and descends if it will pass above, and it
+keeps that sense until clear of conflict. Below 1,000 ft above the ground, or with the transponder
+at TA ONLY, there are traffic advisories only. With the autopilot on, it flies the advisory at
+1,500 fpm (the TCAS mode that newer airliners have) and then returns to the selected altitude.
+The light aircraft have no TCAS.
+
+**Cruise traffic.** Above 10,000 ft an airliner appears every two or three minutes 25 to 40 nm
+ahead. It flies the other way 1,000 or 2,000 ft above or below and is gone once 60 nm off, so TCAS and
+the ND have traffic away from the airports. `-NoCruiseTraffic` turns it off. `-TcasTest` sends one
+head on 7 nm ahead once the aircraft is 3,000 ft above the ground, aimed at where the aircraft will
+be, which gives a TA, a CLIMB RA and "clear of conflict" on the hand-flown take-off test. The
+cruise traffic has no contrails yet.
+
 Every touchdown shows its landing rate at the top for 15 s, which is the sink rate in the last
 frame before the main gear touched. It is green below 360 fpm, amber below 600 and red above, with
 the speed and, on a runway, how far past the threshold and off the centreline the aircraft landed.

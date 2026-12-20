@@ -253,6 +253,14 @@ void AFlightSimHUD::DrawPfd(const AAircraftPawn* Plane, const FBox2D& Att)
 	// JSBSim's altitude is above the WGS84 ellipsoid; the geoid turns it into height above sea level.
 	DrawAltitudeTape(Plane->GetIndicatedAltFt(), St.AltitudeRateFtps * 60.0,
 		FBox2D(FVector2D(Att.Max.X + 12 * S, Att.Min.Y), FVector2D(Att.Max.X + 112 * S, Att.Max.Y)));
+	// A TCAS resolution advisory: the vertical speed to fly, in green, over the top of the attitude.
+	if (Plane->GetTcasRa() != 0)
+	{
+		const FString Ra = Plane->GetTcasRa() > 0 ? TEXT("TCAS  CLIMB  +1500") : TEXT("TCAS  DESCEND  -1500");
+		const FVector2D C(Att.GetCenter().X, Att.Min.Y + 14 * S);
+		Frame(FBox2D(C - FVector2D(90, 2) * S, C + FVector2D(90, 22) * S), FLinearColor(0.0f, 0.25f, 0.05f, 0.9f));
+		Text(Ra, FLinearColor(0.2f, 1.0f, 0.3f), C.X, C.Y + 2 * S, GEngine->GetSmallFont(), true);
+	}
 	// The baro setting under the tape, boxed in amber when it wants changing at the transition altitude.
 	{
 		const FString Baro = Plane->IsBaroStd() ? FString(TEXT("STD")) : FString::Printf(TEXT("%.2f IN"), Plane->GetBaroInHg());
@@ -675,6 +683,15 @@ namespace
 	using FlightRadio::Phonetic;
 	using FlightRadio::FrequencyText;
 	using FlightRadio::FrequencySpoken;
+
+	/** The ATIS letter now: it moves on every hour, as a new observation would bring. */
+	TCHAR CurrentAtisLetter() { return TCHAR('A' + FDateTime::UtcNow().GetHour() % 26); }
+	/** An ATIS letter as a word: "Kilo". */
+	FString InfoWord(TCHAR Letter)
+	{
+		FString W = Phonetic(FString::Chr(Letter));
+		return W.Left(1).ToUpper() + W.Mid(1);
+	}
 }
 
 void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
@@ -793,6 +810,11 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		if (const double Mhz = StationMhz(Station); !bAutoTune && RadioPlane && Mhz > 0 && FMath::Abs(RadioPlane->GetVhfActive(0) - Mhz) > 0.003)
 		{
 			UE_LOG(LogTemp, Log, TEXT("ATC on %.3f, not heard on VHF L %.3f: %s: %s"), Mhz, RadioPlane->GetVhfActive(0), *Station, *Msg);
+			// A call to the player is said again once VHF L comes back to the station.
+			if (Msg.StartsWith(CallsignText) && MissedCalls.Num() < 4)
+			{
+				MissedCalls.Add({ Station, Msg, Spoken });
+			}
 			return;
 		}
 		AtcMessages.Add({ Station, Msg, Spoken, Now + Delay });
@@ -912,6 +934,15 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		TEXT("check in with departure"), TEXT("request the ILS approach"), TEXT("call tower on final"), TEXT("request taxi to the gate") };
 	NextRequest = ReqNames[int32(Req)];
 
+	// ", with information Kilo" once the player has listened to the ATIS.
+	auto WithInfo = [&]()
+	{
+		if (!AtisHeard)
+		{
+			return FString();
+		}
+		return FString::Printf(TEXT(", with information %s"), *InfoWord(AtisHeard));
+	};
 	const auto TakeoffClearance = [&]()
 	{
 		bAtcTakeoff = true;
@@ -968,8 +999,8 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		{
 		case EReq::Push:
 			bAtcPush = true;
-			Pilot(FString::Printf(TEXT("%s ground, %s at gate %s, request pushback."), *Icao, CallsignText, *GateRef.ToUpper()),
-				FString::Printf(TEXT("%s ground, %s at gate %s, request pushback."), *Icao, Callsign, *Phonetic(GateRef)));
+			Pilot(FString::Printf(TEXT("%s ground, %s at gate %s%s, request pushback."), *Icao, CallsignText, *GateRef.ToUpper(), *WithInfo()),
+				FString::Printf(TEXT("%s ground, %s at gate %s%s, request pushback."), *Icao, Callsign, *Phonetic(GateRef), *WithInfo()));
 			Transmit(GroundStn, FString::Printf(TEXT("%s, pushback approved, expect runway %s."), CallsignText, *Ident),
 				FString::Printf(TEXT("%s, pushback approved, expect runway %s."), Callsign, *Digits(Ident)));
 			Pilot(FString::Printf(TEXT("Pushback approved, %s."), CallsignText), FString::Printf(TEXT("Pushback approved, %s."), Callsign));
@@ -978,7 +1009,7 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		{
 			TArray<FVector2D> Path;
 			FString Route;
-			Pilot(FString::Printf(TEXT("%s ground, %s, ready to taxi."), *Icao, CallsignText), FString::Printf(TEXT("%s ground, %s, ready to taxi."), *Icao, Callsign));
+			Pilot(FString::Printf(TEXT("%s ground, %s, ready to taxi%s."), *Icao, CallsignText, *WithInfo()), FString::Printf(TEXT("%s ground, %s, ready to taxi%s."), *Icao, Callsign, *WithInfo()));
 			if (Mode->PlanTaxi(St.Latitude, St.Longitude, Path, Route))
 			{
 				bAtcTaxi = true;
@@ -1077,6 +1108,209 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		}
 		case EReq::None:
 			break;
+		}
+	}
+
+	// The departure clearance with the first call to ground: a squawk code, and the ATIS check.
+	if ((bAtcPush || bAtcTaxi) && AssignedSquawk == 0)
+	{
+		// Four octal digits, none of the special codes (1200, 7500, 7600, 7700) or 2000.
+		do
+		{
+			AssignedSquawk = FMath::RandRange(2, 6) * 1000 + FMath::RandRange(0, 7) * 100 + FMath::RandRange(0, 7) * 10 + FMath::RandRange(0, 7);
+		} while (AssignedSquawk == 2000);
+		const FString Sq = FString::Printf(TEXT("%04d"), AssignedSquawk);
+		const FString Dep = Icao + TEXT(" DEPARTURE");
+		Transmit(GroundStn, FString::Printf(TEXT("%s, cleared as filed, climb and maintain 5000, departure frequency%s, squawk %s."), CallsignText, *ContactFreq(Dep, false), *Sq),
+			FString::Printf(TEXT("%s, cleared as filed, climb and maintain 5000, departure frequency%s, squawk %s."), Callsign, *ContactFreq(Dep, true), *Digits(Sq)), 1.0);
+		Pilot(FString::Printf(TEXT("Cleared as filed, 5000, squawk %s, %s."), *Sq, CallsignText), FString::Printf(TEXT("Cleared as filed, 5000, squawk %s, %s."), *Digits(Sq), Callsign));
+		UE_LOG(LogTemp, Display, TEXT("ATC: squawk %s assigned"), *Sq);
+		if (!bAtisChecked && AtisHeard != CurrentAtisLetter())
+		{
+			bAtisChecked = true;
+			double Altimeter = 29.92;
+			FParse::Value(FCommandLine::Get(), TEXT("Altimeter="), Altimeter);
+			const FString Info = InfoWord(CurrentAtisLetter());
+			const FString AltText = FString::Printf(TEXT("%04.0f"), Altimeter * 100.0);
+			Transmit(GroundStn, FString::Printf(TEXT("%s, information %s is current, altimeter %s."), CallsignText, *Info, *AltText),
+				FString::Printf(TEXT("%s, information %s is current, altimeter %s."), Callsign, *Info, *Digits(AltText)), 2.0);
+			UE_LOG(LogTemp, Display, TEXT("ATC: ATIS %c not heard (last %c)"), CurrentAtisLetter(), AtisHeard ? AtisHeard : TCHAR('-'));
+		}
+	}
+	// Departure checks the transponder once the aircraft is with it.
+	if (bCheckedIn && AssignedSquawk > 0 && !bSquawkChecked)
+	{
+		bSquawkChecked = true;
+		const FString Mode3 = Plane->GetCockpitPositionNameOn(TEXT("TRANSPONDER"), TEXT("XPDR MODE"));
+		const FString Sq = FString::Printf(TEXT("%04d"), AssignedSquawk);
+		const FString DepStn = Icao + TEXT(" DEPARTURE");
+		if (Mode3 == TEXT("STBY"))
+		{
+			Transmit(DepStn, FString::Printf(TEXT("%s, I'm not receiving your transponder. Check it's on, squawk %s."), CallsignText, *Sq),
+				FString::Printf(TEXT("%s, I'm not receiving your transponder. Check it's on, squawk %s."), Callsign, *Digits(Sq)), 3.0);
+		}
+		else if (Plane->GetSquawk() != AssignedSquawk)
+		{
+			Transmit(DepStn, FString::Printf(TEXT("%s, reset transponder, squawk %s."), CallsignText, *Sq),
+				FString::Printf(TEXT("%s, reset transponder, squawk %s."), Callsign, *Digits(Sq)), 3.0);
+			Pilot(FString::Printf(TEXT("Squawk %s, %s."), *Sq, CallsignText), FString::Printf(TEXT("Squawk %s, %s."), *Digits(Sq), Callsign));
+			UE_LOG(LogTemp, Display, TEXT("ATC: wrong squawk %04d, wanted %s"), Plane->GetSquawk(), *Sq);
+		}
+	}
+	// Missed calls, said again once VHF L is back on that station's frequency.
+	for (int32 K = MissedCalls.Num() - 1; K >= 0 && RadioPlane; --K)
+	{
+		const FMissedCall& M = MissedCalls[K];
+		const double Mhz = StationMhz(M.Station);
+		if (Mhz > 0 && FMath::Abs(RadioPlane->GetVhfActive(0) - Mhz) < 0.003)
+		{
+			const FString Body = M.Msg.RightChop(FCString::Strlen(CallsignText)).TrimStart().TrimChar(TEXT(','));
+			const FString BodySpoken = M.Spoken.RightChop(FCString::Strlen(Callsign)).TrimStart().TrimChar(TEXT(','));
+			const FMissedCall Copy = M;
+			MissedCalls.RemoveAt(K);
+			Transmit(Copy.Station, FString::Printf(TEXT("%s, how do you read? I say again,%s"), CallsignText, *Body),
+				FString::Printf(TEXT("%s, how do you read? I say again,%s"), Callsign, *BodySpoken), 1.5);
+		}
+	}
+	// The tower sends the aircraft round when the runway isn't clear in time.
+	if (bAtcLand && !bGoAroundCalled && !bGround && Radio > 150.0 && Radio < 900.0 && Traffic.IsValid()
+		&& Traffic->GetIcao().Equals(AppIcao) && Traffic->GetRunwayIdent().Equals(AppIdent) && Traffic->IsRunwayBusy())
+	{
+		bGoAroundCalled = true;
+		Transmit(AppIcao + TEXT(" TOWER"), FString::Printf(TEXT("%s, go around, traffic on the runway. Fly runway heading, climb and maintain 3000."), CallsignText),
+			FString::Printf(TEXT("%s, go around, traffic on the runway. Fly runway heading, climb and maintain three thousand."), Callsign));
+		Pilot(FString::Printf(TEXT("Going around, runway heading, 3000, %s."), CallsignText), FString::Printf(TEXT("Going around, runway heading, three thousand, %s."), Callsign));
+		if (Pawn && (Pawn->GetAutopilot().bOn || Pawn->IsOnFlight()))
+		{
+			Pawn->GoAround();
+		}
+		bAtcLand = false;
+		bTowerHandoff = false;
+		bAtcApproach = false;
+	}
+	// Approach's speed restriction on the way in, and a reminder if it is not flown.
+	const double ThrNm = App.bValid ? FVector::Dist(Plane->GetActorLocation(), App.Threshold) / 185200.0 : 1e9;
+	if (bAtcApproach && !bSpeedCalled && !bGround && ThrNm < 14.0 && ThrNm > 6.0 && St.CalibratedAirSpeedKts > 200.0 && !Plane->GetType().bPiston)
+	{
+		bSpeedCalled = true;
+		SpeedCalledAt = Now;
+		Transmit(AppIcao + TEXT(" APPROACH"), FString::Printf(TEXT("%s, reduce speed to 180, maintain 180 until 5 mile final."), CallsignText),
+			FString::Printf(TEXT("%s, reduce speed to one eight zero, maintain one eight zero until five mile final."), Callsign));
+		Pilot(FString::Printf(TEXT("180 until 5 mile final, %s."), CallsignText), FString::Printf(TEXT("One eight zero until five mile final, %s."), Callsign));
+	}
+	if (bSpeedCalled && !bSpeedRepeated && Now - SpeedCalledAt > 60.0 && ThrNm > 5.0 && St.CalibratedAirSpeedKts > 195.0)
+	{
+		bSpeedRepeated = true;
+		Transmit(AppIcao + TEXT(" APPROACH"), FString::Printf(TEXT("%s, I need you at 180 knots now, traffic behind you."), CallsignText),
+			FString::Printf(TEXT("%s, I need you at one eight zero knots now, traffic behind you."), Callsign));
+	}
+	// Ground has the aircraft give way to traffic crossing ahead on the taxiways.
+	if (bGround && bAtcTaxi && !bAtcTakeoff && Traffic.IsValid())
+	{
+		const double MyHdg = St.LocalEulerAngles.Yaw;
+		if (GiveWayTo.IsEmpty() && St.GroundSpeedKts > 3.0)
+		{
+			for (const FTrafficInfo& T : Traffic->GetTraffic())
+			{
+				double ToBrg;
+				const double D = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, T.Lat, T.Lon, ToBrg);
+				const double Off = FMath::FindDeltaAngleDegrees(MyHdg, ToBrg);
+				const double Cross = FMath::FindDeltaAngleDegrees(MyHdg, T.HeadingDeg);
+				// Ahead and within 220 m, moving across the path (50 to 130 degrees off) towards it.
+				if (!T.bOnGround || T.SpeedKts < 3.0 || D > 220.0 || FMath::Abs(Off) > 50.0 || FMath::Abs(Cross) < 50.0 || FMath::Abs(Cross) > 130.0
+					|| (Off > 0) == (Cross > 0) || GaveWay.Contains(T.Callsign))
+				{
+					continue;
+				}
+				GiveWayTo = T.Callsign;
+				GaveWay.Add(T.Callsign);
+				const TCHAR* Dir = Cross < 0 ? TEXT("right to left") : TEXT("left to right");
+				Transmit(GroundStn, FString::Printf(TEXT("%s, hold position, give way to %s crossing %s."), CallsignText, *T.Callsign, Dir),
+					FString::Printf(TEXT("%s, hold position, give way to %s crossing %s."), Callsign, *T.Callsign, Dir));
+				Pilot(FString::Printf(TEXT("Holding, giving way to %s, %s."), *T.Callsign, CallsignText), FString::Printf(TEXT("Holding, giving way, %s."), Callsign));
+				break;
+			}
+		}
+		else if (!GiveWayTo.IsEmpty())
+		{
+			bool bClear = true;
+			for (const FTrafficInfo& T : Traffic->GetTraffic())
+			{
+				double ToBrg;
+				if (T.Callsign == GiveWayTo && T.bOnGround)
+				{
+					const double D = AAircraftPawn::GreatCircle(St.Latitude, St.Longitude, T.Lat, T.Lon, ToBrg);
+					bClear = D > 150.0 && FMath::Abs(FMath::FindDeltaAngleDegrees(MyHdg, ToBrg)) > 70.0;
+				}
+			}
+			if (bClear)
+			{
+				GiveWayTo.Reset();
+				Transmit(GroundStn, FString::Printf(TEXT("%s, continue taxi."), CallsignText), FString::Printf(TEXT("%s, continue taxi."), Callsign));
+			}
+		}
+	}
+	// The ATC panel's requests: another runway, or a visual approach.
+	if (Plane->GetRunwayRequests() != RunwayReqSeen)
+	{
+		RunwayReqSeen = Plane->GetRunwayRequests();
+		const FString Want = Plane->GetRequestedRunway();
+		const FString Airport = AppIcao.IsEmpty() ? Icao : AppIcao;
+		const FAirport* A = FAirportDatabase::Get().Find(Airport);
+		bool bDone = false;
+		for (int32 R = 0; A && R < A->Runways.Num() && !bDone; ++R)
+		{
+			for (int32 E = 0; E < 2 && !bDone; ++E)
+			{
+				FApproachRunway New;
+				if (A->Runways[R].Ends[E].Ident.Equals(Want, ESearchCase::IgnoreCase) && Mode->ApproachFor(Airport, R, E, New) && Pawn)
+				{
+					bDone = true;
+					Pawn->SetApproachRunway(New);
+					if (Pawn->IsOnFlight())
+					{
+						Pawn->ChangeArrivalRunway(Want);
+					}
+					const TCHAR* Kind = New.bRnav ? TEXT("RNAV") : TEXT("ILS");
+					const FString Stn = Airport + (bGround ? TEXT(" GROUND") : TEXT(" APPROACH"));
+					Pilot(FString::Printf(TEXT("%s, request runway %s."), CallsignText, *Want), FString::Printf(TEXT("%s, request runway %s."), Callsign, *Digits(Want)));
+					Transmit(Stn, FString::Printf(TEXT("%s, runway %s approved, expect the %s runway %s."), CallsignText, *Want, Kind, *Want),
+						FString::Printf(TEXT("%s, runway %s approved, expect the %s runway %s."), Callsign, *Digits(Want), New.bRnav ? TEXT("RNAV") : TEXT("I L S"), *Digits(Want)), 1.0);
+					bAtcApproach = false;
+					bAtcLand = false;
+					bTowerHandoff = false;
+				}
+			}
+		}
+		if (!bDone)
+		{
+			Transmit(Airport + TEXT(" APPROACH"), FString::Printf(TEXT("%s, unable, no runway %s at %s."), CallsignText, *Want, *Airport),
+				FString::Printf(TEXT("%s, unable, no runway %s."), Callsign, *Digits(Want)), 1.0);
+		}
+	}
+	if (Plane->GetVisualRequests() != VisualReqSeen)
+	{
+		VisualReqSeen = Plane->GetVisualRequests();
+		FString Clouds;
+		double VisM = 0;
+		FParse::Value(FCommandLine::Get(), TEXT("Clouds="), Clouds);
+		FParse::Value(FCommandLine::Get(), TEXT("Visibility="), VisM);
+		const int32 BaseFt = Clouds.Len() > 3 && (Clouds.StartsWith(TEXT("BKN")) || Clouds.StartsWith(TEXT("OVC"))) ? FCString::Atoi(*Clouds.Mid(3)) * 100 : 99999;
+		const bool bVmc = (VisM <= 0 || VisM >= 8000.0) && BaseFt >= 3000;
+		Pilot(FString::Printf(TEXT("%s approach, %s, field in sight, request the visual runway %s."), *AppIcao, CallsignText, *AppIdent),
+			FString::Printf(TEXT("%s approach, %s, field in sight, request the visual runway %s."), *AppIcao, Callsign, *Digits(AppIdent)));
+		if (App.bValid && bVmc && ThrNm < 25.0 && !bGround)
+		{
+			bAtcApproach = true;
+			Transmit(AppIcao + TEXT(" APPROACH"), FString::Printf(TEXT("%s, cleared visual approach runway %s."), CallsignText, *AppIdent),
+				FString::Printf(TEXT("%s, cleared visual approach runway %s."), Callsign, *Digits(AppIdent)), 1.0);
+			Pilot(FString::Printf(TEXT("Cleared visual %s, %s."), *AppIdent, CallsignText), FString::Printf(TEXT("Cleared visual %s, %s."), *Digits(AppIdent), Callsign));
+		}
+		else
+		{
+			Transmit((AppIcao.IsEmpty() ? Icao : AppIcao) + TEXT(" APPROACH"), FString::Printf(TEXT("%s, unable visual, %s. Expect the instrument approach."), CallsignText,
+				!App.bValid || ThrNm >= 25.0 ? TEXT("too far out") : TEXT("weather below visual minimums")),
+				FString::Printf(TEXT("%s, unable visual, expect the instrument approach."), Callsign), 1.0);
 		}
 	}
 
@@ -1181,7 +1415,8 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		if (Near)
 		{
 			const FDateTime Utc = FDateTime::UtcNow();
-			const TCHAR Letter = TCHAR('A' + Utc.GetHour() % 26);
+			const TCHAR Letter = CurrentAtisLetter();
+			AtisHeard = Letter;
 			static const TCHAR* Alpha[] = { TEXT("Alpha"), TEXT("Bravo"), TEXT("Charlie"), TEXT("Delta"), TEXT("Echo"), TEXT("Foxtrot"), TEXT("Golf"),
 				TEXT("Hotel"), TEXT("India"), TEXT("Juliet"), TEXT("Kilo"), TEXT("Lima"), TEXT("Mike"), TEXT("November"), TEXT("Oscar"), TEXT("Papa"),
 				TEXT("Quebec"), TEXT("Romeo"), TEXT("Sierra"), TEXT("Tango"), TEXT("Uniform"), TEXT("Victor"), TEXT("Whiskey"), TEXT("X-ray"),
@@ -1484,6 +1719,18 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	{
 		Warning = TEXT("DON'T SINK");
 	}
+	else if (Plane->GetTcasRa() != 0)
+	{
+		Warning = Plane->GetTcasRa() > 0 ? TEXT("CLIMB, CLIMB") : TEXT("DESCEND, DESCEND");
+	}
+	else if (Plane->IsTcasClearOfConflict())
+	{
+		Warning = TEXT("CLEAR OF CONFLICT");
+	}
+	else if (Plane->IsTcasTa())
+	{
+		Warning = TEXT("TRAFFIC, TRAFFIC");
+	}
 	else if (Plane->IsFireTest())
 	{
 		Warning = TEXT("FIRE TEST");
@@ -1522,7 +1769,8 @@ void AFlightSimHUD::DrawWarnings(const AAircraftPawn* Plane)
 	{
 		// Flashing red box; the words are spoken again every 2.5 s while it lasts.
 		const bool bOn = FMath::Fmod(Now, 0.8) < 0.55;
-		const FLinearColor Lit = Warning == TEXT("GLIDESLOPE") ? FLinearColor(0.8f, 0.45f, 0.02f, 0.85f) : FLinearColor(0.75f, 0.05f, 0.03f, 0.85f);
+		const bool bAmber = Warning == TEXT("GLIDESLOPE") || Warning == TEXT("TRAFFIC, TRAFFIC") || Warning == TEXT("CLEAR OF CONFLICT");
+		const FLinearColor Lit = bAmber ? FLinearColor(0.8f, 0.45f, 0.02f, 0.85f) : FLinearColor(0.75f, 0.05f, 0.03f, 0.85f);
 		Frame(FBox2D(At - FVector2D(120, 8) * S, At + FVector2D(120, 30) * S), bOn ? Lit : Panel);
 		Text(Warning, White, At.X, At.Y, GEngine->GetMediumFont(), true);
 		// MASTER WARNING or MASTER CAUTION silences this warning until another comes.
@@ -1862,11 +2110,13 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 
 	// TCAS traffic (with the transponder at TA ONLY or TA/RA): cyan arrows, with the callsign and
 	// the height in hundreds of feet when airborne.
-	if (Traffic.IsValid() && O.bTcas)
+	if (O.bTcas)
 	{
-		const FLinearColor Cyan(0.3f, 0.9f, 1.0f);
-		for (const FTrafficInfo& T : Traffic->GetTraffic())
+		for (const FTrafficInfo& T : Plane->GetAllTraffic())
 		{
+			// Cyan for other traffic, amber for a traffic advisory, red for a resolution advisory.
+			const int32 Level = Plane->GetTcasLevel(T.Callsign);
+			const FLinearColor Col = Level == 2 ? FLinearColor(1.0f, 0.15f, 0.1f) : Level == 1 ? FLinearColor(1.0f, 0.7f, 0.1f) : FLinearColor(0.3f, 0.9f, 1.0f);
 			const FVector2D P = ToScreen(T.Lat, T.Lon);
 			if (!Inside(P))
 			{
@@ -1874,10 +2124,10 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 			}
 			const double A = FMath::DegreesToRadians(T.HeadingDeg - HdgDeg);
 			const FVector2D F(FMath::Sin(A), -FMath::Cos(A)), R(-F.Y, F.X);
-			ClippedLine(P + F * 8 * S, P - F * 6 * S + R * 5 * S, Box, Cyan, 2.0f);
-			ClippedLine(P + F * 8 * S, P - F * 6 * S - R * 5 * S, Box, Cyan, 2.0f);
+			ClippedLine(P + F * 8 * S, P - F * 6 * S + R * 5 * S, Box, Col, 2.0f);
+			ClippedLine(P + F * 8 * S, P - F * 6 * S - R * 5 * S, Box, Col, 2.0f);
 			const FString Label = T.bOnGround ? T.Callsign : FString::Printf(TEXT("%s %03.0f"), *T.Callsign, T.AltitudeFt / 100.0);
-			Text(Label, Cyan, P.X + 9 * S, P.Y - 6 * S, Tiny);
+			Text(Label, Col, P.X + 9 * S, P.Y - 6 * S, Tiny);
 		}
 	}
 	// The aircraft: pointing up, or along its heading on the north-up plan.

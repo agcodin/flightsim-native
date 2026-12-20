@@ -339,6 +339,25 @@ public:
 	double GetVnavSpeedLimitKts() const;
 	/** The vertical situation display under the ND's map: the Options panel, or -Vsd. */
 	bool IsVsdShown() const { return bVsd; }
+	/** The transponder's code, and setting it (the ATC panel, for decks without the knobs). */
+	int32 GetSquawk() const { return XpdrCode; }
+	void SetSquawk(int32 Code) { XpdrCode = Code; }
+	/** A go-around: off the approach, climbing straight ahead to 3,000 ft above the field; a planned flight is vectored round again. */
+	void GoAround();
+	/** Requests for ATC from the ATC panel: another runway, or a visual approach. */
+	void RequestRunway(const FString& Ident) { RequestedRunway = Ident.TrimStartAndEnd().ToUpper(); ++RunwayRequests; }
+	void RequestVisual() { ++VisualRequests; }
+	int32 GetRunwayRequests() const { return RunwayRequests; }
+	int32 GetVisualRequests() const { return VisualRequests; }
+	const FString& GetRequestedRunway() const { return RequestedRunway; }
+	/** Every AI aircraft near and far: the airport traffic and the cruise traffic. */
+	TArray<struct FTrafficInfo> GetAllTraffic() const;
+	/** TCAS: 2 for the aircraft of a resolution advisory, 1 for a traffic advisory, 0 otherwise. */
+	int32 GetTcasLevel(const FString& Callsign) const { const int32* L = TcasLevels.Find(Callsign); return L ? *L : 0; }
+	/** The resolution advisory: +1 climb, -1 descend, 0 none; and the required vertical speed. */
+	int32 GetTcasRa() const { return TcasRa; }
+	bool IsTcasTa() const { return bTcasTa; }
+	bool IsTcasClearOfConflict() const { return GetWorld() && GetWorld()->GetTimeSeconds() < TcasClearUntil; }
 	/** The G1000 MFD's flight plan page, and its cursor (a route index). */
 	bool IsG1000FplShown() const { return bG1000Fpl; }
 	int32 GetFmsCursor() const { return FmsCursor; }
@@ -678,6 +697,17 @@ private:
 	/** The holding pattern: 0 not in one, 1 turning outbound, 2 outbound, 3 turning inbound. */
 	int32 HoldPhase = 0;
 	bool bVsd = false, bG1000Fpl = false;
+	int32 RunwayRequests = 0, VisualRequests = 0;
+	FString RequestedRunway;
+	// TCAS: the range (m) and height (ft) each intruder had last time and when, for the closure rates.
+	void UpdateTcas();
+	int32 TcasRa = 0;
+	bool bTcasTa = false;
+	double TcasClearUntil = 0, TcasNext = 0;
+	TMap<FString, FVector> TcasPrev;
+	TMap<FString, int32> TcasLevels;
+	TWeakObjectPtr<class ATrafficActor> TcasTraffic;
+	TWeakObjectPtr<class ACruiseTrafficActor> TcasCruise;
 	int32 FmsCursor = 0;
 	double HoldInboundDeg = 0, HoldOutLat = 0, HoldOutLon = 0;
 	void UpdateHold();

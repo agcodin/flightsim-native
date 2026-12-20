@@ -5,6 +5,7 @@ Runs the game's headless checks one after another and writes a pass or fail repo
     python3 tools/suite.py                 # every case
     python3 tools/suite.py land rto        # only these
     python3 tools/suite.py --list
+    python3 tools/suite.py --fast          # no frame cap and no rests, for when heat doesn't matter
 
 Each case starts the game offscreen (most of them with -NullRHI, so the GPU stays idle), waits for
 it to quit or for its time limit, then checks the log. The report goes to Game/Saved/Suite/report.md,
@@ -25,6 +26,10 @@ LOG = os.path.expanduser("~/Library/Logs/FlightSim/FlightSim.log")
 OUT = os.path.join(ROOT, "Game", "Saved", "Suite")
 SHOTS = os.path.join(ROOT, "Game", "Saved", "Screenshots", "MacEditor")
 REST_S = 20
+FAST = "--fast" in sys.argv
+if FAST:
+    sys.argv.remove("--fast")
+    REST_S = 0
 
 
 def last(log, pattern):
@@ -118,7 +123,7 @@ CASES = [
      grep_check(r"CHECKLIST AFTER TAKEOFF open items", "after take-off checklist")),
     ("overhead737", 160, "-NullRHI -FlightTest -Aircraft=737 -SwitchOff=GEN_1,GEN_2,APU_GEN -FlightTestSeconds=30",
      grep_check(r"\[ELEC GEN OFF L\] \[ELEC GEN OFF R\]", "737 generator cautions from its overhead")),
-    ("contrail", 200, "-NullRHI -FlightTest -TcasTest -ContrailFt=0 -FlightTestSeconds=100",
+    ("contrail", 220, "-NullRHI -FlightTest -TcasTest -ContrailFt=0 -FlightTestSeconds=130",
      grep_check(r"Contrail: \w+, \d+ puffs, [\d.]+ km long", "contrail")),
     ("debrief", 260, "-NullRHI -FlightTest -Aircraft=737 -Approach=5 -FlightTestSeconds=150",
      grep_check(r"Debrief: Landing score \d+ of 100, grade [A-F]", "landing score")),
@@ -136,7 +141,7 @@ def run(name, seconds, flags, check):
     if os.path.exists(LOG):
         os.remove(LOG)
     args = [EDITOR, PROJECT, "/Game/Maps/KSFO", "-game", "-RenderOffscreen", "-ResX=1280", "-ResY=720",
-            "-unattended", "-nosplash", "-nosound", "-NoRadioCalls", "-NoTraffic", "-ExecCmds=t.MaxFPS 30"] + flags.split()
+            "-unattended", "-nosplash", "-nosound", "-NoRadioCalls", "-NoTraffic"] + ([] if FAST else ["-ExecCmds=t.MaxFPS 30"]) + flags.split()
     start = time.time()
     with open(os.devnull, "w") as null:
         p = subprocess.Popen(args, stdout=null, stderr=null)

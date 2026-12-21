@@ -1533,7 +1533,7 @@ void UCockpitComponent::UpdateRain(const AAircraftPawn* Plane, double Dt, const 
 		const double Drift = Kt > 40.0 ? (Kt - 40.0) * 0.12 : 0.0;   // degrees a second
 		for (FDrop& Q : D)
 		{
-			Q.Angle += Drift * Dt * (0.6 + 0.4 * Q.Size / 0.006);
+			Q.Angle += Drift * Dt * (0.6 + 0.4 * Q.Size / 0.01);
 		}
 		D.RemoveAll([](const FDrop& Q) { return Q.Angle > 86.0; });
 		RainDue[W] += Rate * Dt;
@@ -1541,7 +1541,7 @@ void UCockpitComponent::UpdateRain(const AAircraftPawn* Plane, double Dt, const 
 		{
 			RainDue[W] -= 1.0;
 			auto Next = [this] { RainRandom = FMath::Frac(RainRandom * 997.0f + 0.1234f); return double(RainRandom); };
-			const FDrop Q { WiperLengthM * (0.15 + 0.85 * FMath::Sqrt(Next())), 84.0 * Next(), 0.0025 + 0.0045 * Next() };
+			const FDrop Q { WiperLengthM * (0.15 + 0.85 * FMath::Sqrt(Next())), 84.0 * Next(), 0.006 + 0.008 * Next() };   // drawn a little larger than real drops (2-7 mm) so they read on screen
 			if (D.Num() >= Most)
 			{
 				D.RemoveAt(0, EAllowShrinking::No);

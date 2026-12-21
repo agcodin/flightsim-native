@@ -623,7 +623,9 @@ void UJSBSimMovementComponent::PrepareJSBSim()
   }
   else
   {
+    // The lever too: it defaults to down, which would lower the gear straight after an airborne start.
     FCS->SetGearPos(0.0);
+    Commands.GearDown = 0.0;
   }
 
   // Run IC to pre-initialize the JSBSim Initial Conditions for the model

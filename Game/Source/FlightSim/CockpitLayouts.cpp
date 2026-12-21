@@ -75,9 +75,22 @@ void SubPanel(const FCockpitKit& K, const FFace& F, double U0, double V0, double
 struct FOverheadPanel { int32 Seg; double V0, V1, U0, U1; const TCHAR* Name; const TCHAR* Rows; };
 
 /** An overhead of working system panels along a chain of (x, z) edge points running aft, HalfW either side of the centre. */
-void SystemOverhead(const FCockpitKit& K, const FEye& E, TArrayView<const FVector2D> Edge, double HalfW, const FLinearColor& Col, TArrayView<const FOverheadPanel> Panels)
+void SystemOverhead(const FCockpitKit& K, const FEye& E, TArrayView<const FVector2D> InEdge, double HalfW, const FLinearColor& Col, TArrayView<const FOverheadPanel> Panels)
 {
 	const FVector Eye = E(0, 0, 0);
+	// Each edge point kept 6 cm under the ceiling at its full width, so no part of a panel ends up
+	// above the headliner where it can't be seen (the A320's front row did).
+	TArray<FVector2D> Edge(InEdge.GetData(), InEdge.Num());
+	for (FVector2D& P : Edge)
+	{
+		double W, Top, Bottom;
+		K.Section(K.Spec.Eye.X - P.X, W, Top, Bottom);
+		const double Mid = (Top + Bottom) / 2, H = (Top - Bottom) / 2;
+		// Height of the shell at the panel's outer edge, from the section's ellipse.
+		const double Side = FMath::Clamp(HalfW / FMath::Max(W, 0.1), 0.0, 0.99);   // the panel is centred on the centreline
+		const double Roof = Mid + H * FMath::Sqrt(1.0 - Side * Side) - K.Spec.Eye.Z - 0.06;
+		P.Y = FMath::Min(P.Y, Roof);
+	}
 	for (int32 S = 0; S + 1 < Edge.Num(); ++S)
 	{
 		const FVector A = E(Edge[S].X, E.C, Edge[S].Y), B = E(Edge[S + 1].X, E.C, Edge[S + 1].Y);

@@ -2800,8 +2800,14 @@ void AFlightSimHUD::Tick(float DeltaSeconds)
 void AFlightSimHUD::UpdatePhaseChecklist(const AAircraftPawn* Plane)
 {
 	const FAircraftState& St = Plane->FDM->AircraftState;
-	const bool bGround = Plane->IsOnGroundForHud();
+	// The flight model settles over its first frames (an airborne resume reports weight on the
+	// wheels at first), so the phase waits 2 s, and on the ground also means under 30 ft.
+	if (GetWorld()->GetTimeSeconds() < 2.0)
+	{
+		return;
+	}
 	const double Agl = St.AltitudeAGLFt, Fpm = St.AltitudeRateFtps * 60.0;
+	const bool bGround = Plane->IsOnGroundForHud() && Agl < 30.0;
 	const bool bRunning = Plane->FDM->EngineStates.Num() > 0 && Plane->FDM->EngineStates[0].Running;
 	// The phase from the aircraft's state: it only moves forward, apart from a go-around taking
 	// the landing list back to after take-off.

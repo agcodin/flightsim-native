@@ -85,8 +85,13 @@ OUTPUTS = {
     'Base': (unreal.CustomMaterialOutputType.CMOT_FLOAT3,
              'float puddle = smoothstep(0.55, 0.8, N.Noise(p / 6.0 + 3.0));\n'
              'float3 wet = c * shade * lerp(1.0, 0.55 - 0.1 * puddle, Wet);\n'
-             'float cover = Snow * saturate(0.35 + 1.2 * (N.Noise(p / 4.0 + 9.0) - 0.5) + 0.4 * (N.Noise(p / 0.7) - 0.5));\n'
-             'return lerp(wet, float3(0.80, 0.82, 0.86), saturate(cover));'),
+             # Three layers of noise at different sizes, each turned so their grids don't line up
+             # (one layer alone showed its square cells as blocks), and a soft edge to the drifts.
+             'float drift = 0.5 * N.Noise(p / 23.0 + 9.0) + 0.3 * N.Noise(float2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) / 8.3 + 2.0)'
+             ' + 0.2 * N.Noise(float2(0.6 * p.x + 0.8 * p.y, -0.8 * p.x + 0.6 * p.y) / 2.9 + 5.0);\n'
+             'float cover = Snow * smoothstep(0.30, 0.58, drift + 0.12);\n'
+             'float3 snow = float3(0.80, 0.82, 0.86) * (0.94 + 0.08 * N.Noise(p / 1.7 + 4.0));\n'
+             'return lerp(wet, snow, saturate(cover));'),
     'Rough': (unreal.CustomMaterialOutputType.CMOT_FLOAT1,
               'float dry = lerp(0.92, 0.78, saturate((1.0 - shade) * 3.0));\n'
               'float puddle = smoothstep(0.55, 0.8, N.Noise(p / 6.0 + 3.0));\n'

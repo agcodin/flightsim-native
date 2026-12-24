@@ -1219,8 +1219,24 @@ game thread frame on the same departure is now 25 ms:
 - Every aircraft model is loaded at the start (about 150 ms), so AI traffic never waits on the disk.
 
 `-LogHitches` logs each frame over 30 ms with its game, render, RHI and GPU times. Frames where all
-four are short, or only render is long, were waiting on the GPU. Those also happen when parked with
-nothing loading, and there are more of them while other programs use the GPU, such as a video call.
+four are short, or only render is long, were waiting on the GPU.
+
+Take-offs also had a stall of 110 to 130 ms about 30 s after launch, while the Mac was short of free
+memory. In each one the graphics memory reported by `ioreg` grew by 537 MB in one step. The game now
+keeps graphics memory about 1 GB lower, so the last of those steps comes while the world is still
+loading. Two settings do it:
+
+- `r.Nanite=0` in `DefaultEngine.ini`. Only the tree crowns and light dots were built for Nanite, with
+  80 and 20 triangles, and their ordinary versions have the same triangles.
+- A terrain cache of 512 MB (`MaximumCachedBytes`), which was 1 GB.
+
+On 24 December 2026, three take-offs with Nanite on each had the stall and three with it off had
+none, all with the smaller cache. A four minute flight had no such step after loading, and three
+frames over 50 ms, the worst 80 ms. What asks for the memory is not known. If the stall comes back,
+look for that step first, because anything that adds a few hundred MB of graphics memory could
+bring it back.
+
+`-ExecAt="25:stat unit|45:stat none"` runs console commands at those seconds since launch.
 End a profile before the flight test quits, because the shutdown shows up as a 300 ms frame.
 To profile a flight, add `-csvCaptureFrames=3500 -csvGpuStats` to a
 graphical run. The CSV goes to `~/Library/Application Support/Epic/UnrealEngine/5.8/Saved/Profiling/CSV`.

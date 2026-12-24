@@ -2329,6 +2329,30 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 		static double Last = FPlatformTime::Seconds();
 		const double Now = FPlatformTime::Seconds();
 		Worst = FMath::Max(Worst, Now - Last);
+		// -ExecAt="25:rhi.DumpResourceMemory 30|45:stat unit": console commands at seconds since the launch.
+		static TArray<TPair<double, FString>> ExecAt = []
+		{
+			TArray<TPair<double, FString>> Out;
+			FString List;
+			FParse::Value(FCommandLine::Get(), TEXT("ExecAt="), List, /*bShouldStopOnSeparator=*/false);
+			TArray<FString> Parts;
+			List.ParseIntoArray(Parts, TEXT("|"));
+			for (const FString& Part : Parts)
+			{
+				FString When, What;
+				if (Part.Split(TEXT(":"), &When, &What))
+				{
+					Out.Add({ FCString::Atod(*When), What });
+				}
+			}
+			return Out;
+		}();
+		while (!ExecAt.IsEmpty() && Now - GStartTime >= ExecAt[0].Key)
+		{
+			UE_LOG(LogAircraft, Log, TEXT("ExecAt %.1f s: %s"), Now - GStartTime, *ExecAt[0].Value);
+			GEngine->Exec(GetWorld(), *ExecAt[0].Value);
+			ExecAt.RemoveAt(0);
+		}
 		// -LogHitches: every frame over 30 ms, with the engine's own thread and GPU times for it.
 		static const bool bLogHitches = FParse::Param(FCommandLine::Get(), TEXT("LogHitches"));
 		if (bLogHitches && Now - Last > 0.030)

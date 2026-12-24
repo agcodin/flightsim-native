@@ -560,7 +560,9 @@ void AFlightSimGameMode::SetUpWorld()
 			}
 			Globe->SetWaterMaterial(Water);
 		}
-		Globe->MaximumCachedBytes = 1024ll * 1024 * 1024;
+		// Kept small because graphics memory was seen to grow in 537 MB steps, and one that lands in flight
+		// stops the picture for over 100 ms on a Mac short of memory (README, Performance).
+		Globe->MaximumCachedBytes = 512ll * 1024 * 1024;
 		Globe->SetMaximumScreenSpaceError(12.0);
 		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, TEXT("EsriWorldImagery"));
 		Imagery->TemplateUrl = TEXT("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{reverseY}/{x}");

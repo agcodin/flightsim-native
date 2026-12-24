@@ -409,6 +409,7 @@ void AFlightSimGameMode::EndPlay(const EEndPlayReason::Type Reason)
 		WorldMapHolder.Reset();
 	}
 	GetWorldTimerManager().ClearTimer(AirportTimer);
+	GetWorldTimerManager().ClearTimer(AirportBuildTimer);
 	GetWorldTimerManager().ClearTimer(DayTimer);
 	if (Terrain)
 	{
@@ -737,6 +738,7 @@ void AFlightSimGameMode::SetUpWorld()
 	}
 
 	GetWorldTimerManager().SetTimer(AirportTimer, this, &AFlightSimGameMode::UpdateAirports, 2.0f, true, 1.0f);
+	GetWorldTimerManager().SetTimer(AirportBuildTimer, this, &AFlightSimGameMode::BuildNextAirport, 0.3f, true, 1.1f);
 
 	// -RunwayShot: watch from a still camera 60 m (or -RunwayShotHeight=) above the runway, behind the threshold markings,
 	// so the flight test's screenshots show the paint (from the aircraft's camera, blur hides it).
@@ -1423,6 +1425,50 @@ void AFlightSimGameMode::RecentreWorld(double Lat, double Lon)
 	UE_LOG(LogFlightSimWorld, Log, TEXT("World re-centred on %.4f, %.4f (moved %.0f km)"), Lat, Lon, Move.GetTranslation().Size() / 100000.0);
 }
 
+void AFlightSimGameMode::BuildNextAirport()
+{
+	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(GetWorld());
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+	if (!Geo || !Pawn)
+	{
+		return;
+	}
+	// Airports built before OpenStreetMap answered get their taxiways first, the nearest one first.
+	AAirportActor* Stale = nullptr;
+	const FAirport* StaleData = nullptr;
+	double Nearest = TNumericLimits<double>::Max();
+	for (const auto& Pair : Airports)
+	{
+		const FAirport* A = FAirportDatabase::Get().Find(Pair.Key);
+		if (Pair.Value && A && ((!Pair.Value->bBuiltWithOsm && A->Osm == FAirport::EOsm::Loaded) || Pair.Value->BuiltPavementsVersion != A->PavementsVersion))
+		{
+			const double D = FVector::DistSquared(Pair.Value->GetActorLocation(), Pawn->GetActorLocation());
+			if (D < Nearest)
+			{
+				Nearest = D;
+				Stale = Pair.Value;
+				StaleData = A;
+			}
+		}
+	}
+	if (Stale)
+	{
+		Stale->Build(*StaleData, Geo);
+		return;
+	}
+	if (!ReadyAirports.IsEmpty())
+	{
+		const FString Next = ReadyAirports[0];
+		ReadyAirports.RemoveAt(0);
+		Resolving.Remove(Next);
+		if (const FAirport* Found = FAirportDatabase::Get().Find(Next))
+		{
+			SpawnAirport(*Found);
+		}
+	}
+}
+
 void AFlightSimGameMode::UpdateAirports()
 {
 	CheckRecentre();
@@ -1455,15 +1501,6 @@ void AFlightSimGameMode::UpdateAirports()
 			Terrain->RequestOsm(*A, [] {});
 		}
 	}
-	// Airports built before OpenStreetMap answered get their taxiways now.
-	for (const auto& Pair : Airports)
-	{
-		const FAirport* A = FAirportDatabase::Get().Find(Pair.Key);
-		if (Pair.Value && A && ((!Pair.Value->bBuiltWithOsm && A->Osm == FAirport::EOsm::Loaded) || Pair.Value->BuiltPavementsVersion != A->PavementsVersion))
-		{
-			Pair.Value->Build(*A, Geo);
-		}
-	}
 	for (FAirport* A : FAirportDatabase::Get().Near(Llh.Y, Llh.X, AirportRadiusM))
 	{
 		if (Airports.Contains(A->Icao) || Resolving.Contains(A->Icao))
@@ -1477,11 +1514,7 @@ void AFlightSimGameMode::UpdateAirports()
 		{
 			if (AFlightSimGameMode* Self = Weak.Get())
 			{
-				Self->Resolving.Remove(Icao);
-				if (const FAirport* Found = FAirportDatabase::Get().Find(Icao))
-				{
-					Self->SpawnAirport(*Found);
-				}
+				Self->ReadyAirports.Add(Icao);
 			}
 		});
 	}

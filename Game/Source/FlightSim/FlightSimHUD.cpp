@@ -146,7 +146,7 @@ void AFlightSimHUD::DrawHUD()
 	DrawWarnings(Plane);
 	DrawAtc(Plane);
 	const bool bChecklist = DrawStartChecklist(Plane);
-	DrawPhaseChecklist(Plane, bChecklist);
+	DrawPhaseChecklist(Plane, bChecklist, bFlat && Plane->IsMapShown() && !Plane->IsBigMap());
 	// The keys, on H, and as a hint for the first 12 s.
 	const double Since = GetWorld()->GetTimeSeconds();
 	if (Plane->IsHelpShown())
@@ -2460,9 +2460,9 @@ void AFlightSimHUD::DrawAltitudeTape(double Feet, double FeetPerMin, const FBox2
 	Frame(Read, FLinearColor(0, 0, 0, 0.9f));
 	Text(FString::Printf(TEXT("%.0f"), Feet), White, Read.Min.X + 8 * S, CY - 12 * S, GEngine->GetMediumFont());
 	Text(TEXT("FT"), White, Box.GetCenter().X, Box.Min.Y - 22 * S, GEngine->GetSmallFont(), true);
-	// Vertical speed under the tape, rounded to 50 fpm like the real display.
+	// Vertical speed under the tape and the baro setting (DrawPfd), rounded to 50 fpm like the real display.
 	const double VS = FMath::RoundToDouble(FeetPerMin / 50.0) * 50.0;
-	Text(FString::Printf(TEXT("V/S %+.0f"), VS), FMath::Abs(VS) > 6000 ? Amber : White, Box.Min.X, Box.Max.Y + 8 * S, GEngine->GetSmallFont());
+	Text(FString::Printf(TEXT("V/S %+.0f"), VS), FMath::Abs(VS) > 6000 ? Amber : White, Box.Min.X, Box.Max.Y + 30 * S, GEngine->GetSmallFont());
 }
 
 void AFlightSimHUD::DrawHeadingTape(double Deg, const FBox2D& Box)
@@ -2873,7 +2873,7 @@ void AFlightSimHUD::UpdatePhaseChecklist(const AAircraftPawn* Plane)
 	}
 }
 
-void AFlightSimHUD::DrawPhaseChecklist(const AAircraftPawn* Plane, bool bStartListShown)
+void AFlightSimHUD::DrawPhaseChecklist(const AAircraftPawn* Plane, bool bStartListShown, bool bMapInCorner)
 {
 	TArray<TPair<FString, bool>> Items;
 	const FString Title = PhaseChecklist(Plane, Items);
@@ -2890,7 +2890,8 @@ void AFlightSimHUD::DrawPhaseChecklist(const AAircraftPawn* Plane, bool bStartLi
 	}
 	UFont* Small = GEngine->GetSmallFont();
 	const double LineH = 18 * S, W = 250 * S;
-	const FVector2D O(Canvas->ClipX - W - 24 * S, 150 * S);
+	// On the right, or left of the map when the map has that corner (it is 440 wide, see DrawMap).
+	const FVector2D O = bMapInCorner ? FVector2D(Canvas->ClipX - W - (24 + 440 + 12) * S, 24 * S) : FVector2D(Canvas->ClipX - W - 24 * S, 150 * S);
 	Frame(FBox2D(O, O + FVector2D(W, 30 * S + LineH * Items.Num())), FLinearColor(0.015f, 0.022f, 0.035f, 0.78f));
 	const FLinearColor Tick(0.3f, 1.0f, 0.4f), Plain(0.9f, 0.92f, 0.95f);
 	Text(Title + (bAll ? TEXT("  COMPLETE") : TEXT("")), bAll ? Tick : FLinearColor(0.35f, 0.85f, 1.0f), O.X + 10 * S, O.Y + 6 * S, Small);

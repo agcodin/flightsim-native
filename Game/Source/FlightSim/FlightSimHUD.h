@@ -96,7 +96,7 @@ private:
 	/** The checklist for the phase of flight, each line ticked from the aircraft's state. Returns its title, empty between phases. */
 	FString PhaseChecklist(const AAircraftPawn* Plane, TArray<TPair<FString, bool>>& Items) const;
 	/** Moves the phase on and shows its checklist in a corner until it is done. */
-	void DrawPhaseChecklist(const AAircraftPawn* Plane, bool bStartListShown);
+	void DrawPhaseChecklist(const AAircraftPawn* Plane, bool bStartListShown, bool bMapInCorner);
 	void UpdatePhaseChecklist(const AAircraftPawn* Plane);
 	int32 ChecklistPhase = -1;    // 0 before start, 1 before take-off, 2 after take-off, 3 approach, 4 landing, 5 after landing
 	bool bFlownThisFlight = false, bPhaseListDone = false, bClimbedOut = false;

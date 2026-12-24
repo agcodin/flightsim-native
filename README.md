@@ -1200,6 +1200,22 @@ and the lit cabin windows now run the length of the cabin, from 7.9 to 64.5 m, a
 them. They skip all five door pairs (L1 at 6.74 m to L5 at 59.67 m) and follow the fuselage in
 where it narrows to the tail.
 
+### Performance
+
+Measured at 1080p with AI traffic on a KSFO take-off, 23 December 2026, on the development MacBook. The GPU
+takes about 15 ms a frame and sets the frame rate, at a median near 62 fps. Shadow maps are the
+largest part of it at 5 ms. The game thread is idle for most of each frame. With graphics off, the
+flight model, systems, traffic and ATC together use under a tenth of a 60 fps frame, so moving
+them to other threads would not raise the frame rate.
+
+The stutters came from neighbouring airports, several of which could be built in one frame (240 ms
+at worst). `AFlightSimGameMode::BuildNextAirport` now builds one at a time, and the sign legends,
+which were the slow part, wait until the camera is within 2 km of them. The log has a "built in N ms"
+line for each airport. To profile a flight, add `-csvCaptureFrames=3500 -csvGpuStats` to a
+graphical run. The CSV goes to `~/Library/Application Support/Epic/UnrealEngine/5.8/Saved/Profiling/CSV`.
+
+`tools/suite.py --fast --jobs=3` runs the headless checks three at a time.
+
 ### The 737 and A320 overheads
 
 The 737's and A320's overheads are working system panels, laid out like the real ones and

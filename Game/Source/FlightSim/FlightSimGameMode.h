@@ -86,6 +86,8 @@ protected:
 private:
 	void SetUpWorld();
 	void UpdateAirports();
+	/** Builds the next airport that is ready, one per call, so two never land in the same frame. */
+	void BuildNextAirport();
 	/** Re-centres the world under the aircraft once it is far from the origin (in the air only). */
 	void CheckRecentre();
 	AAirportActor* SpawnAirport(const struct FAirport& Airport);
@@ -108,7 +110,8 @@ private:
 	FTSTicker::FDelegateHandle MenuTicker;
 	TMap<FString, TObjectPtr<AAirportActor>> Airports;
 	TSet<FString> Resolving;
-	FTimerHandle AirportTimer;
+	TArray<FString> ReadyAirports;   // resolved, waiting for BuildNextAirport (still in Resolving)
+	FTimerHandle AirportTimer, AirportBuildTimer;
 	bool bOpenWorld = false;
 
 	/** Sets the sun for -Time= and picks light brightness and camera exposure for the sun's height. */

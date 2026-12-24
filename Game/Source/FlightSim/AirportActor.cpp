@@ -164,6 +164,9 @@ namespace
 	};
 }
 
+/** Height of a taxiway sign's letters, and how far away they are drawn, in metres. */
+static constexpr double SignGlyphM = 0.75, SignTextDrawM = 1500.0;
+
 AAirportActor::AAirportActor()
 {
 	Mesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Runways"));
@@ -259,9 +262,47 @@ void AAirportActor::SetLightBrightness(double Brightness)
 	}
 }
 
+void AAirportActor::StepSignTexts()
+{
+	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	if (WaitingLegends.IsEmpty() || !PC || !PC->PlayerCameraManager)
+	{
+		return;
+	}
+	const FVector Eye = GetActorTransform().InverseTransformPosition(PC->PlayerCameraManager->GetCameraLocation());
+	int32 Made = 0;
+	for (int32 K = WaitingLegends.Num() - 1; K >= 0 && Made < 2; --K)
+	{
+		if (FVector::DistSquared(WaitingLegends[K].Pos, Eye) > FMath::Square((SignTextDrawM + 500.0) * UuPerM))
+		{
+			continue;
+		}
+		const FSignLegend& Sign = WaitingLegends[K];
+		UTextRenderComponent* T = NewObject<UTextRenderComponent>(this);
+		T->SetupAttachment(Mesh);
+		T->SetRelativeLocationAndRotation(Sign.Pos, Sign.Rot);
+		T->SetHorizontalAlignment(EHTA_Center);
+		T->SetVerticalAlignment(EVRTA_TextCenter);
+		T->SetWorldSize(float(SignGlyphM * UuPerM));
+		T->SetTextRenderColor(Sign.Colour);
+		if (SignTextMaterial)
+		{
+			T->SetTextMaterial(SignTextMaterial);
+		}
+		T->SetText(FText::FromString(Sign.Text));
+		T->SetCastShadow(false);
+		T->LDMaxDrawDistance = float(SignTextDrawM * UuPerM);
+		T->RegisterComponent();
+		SignTexts.Add(T);
+		WaitingLegends.RemoveAtSwap(K);
+		++Made;
+	}
+}
+
 void AAirportActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	StepSignTexts();
 	StepTurnarounds(DeltaSeconds);
 	if (!Flashes.IsEmpty())
 	{
@@ -452,6 +493,7 @@ FVector AAirportActor::RunwayPoint(const FRunway& Rwy, int32 End, double Along, 
 
 void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Geo)
 {
+	const double BuildStart = FPlatformTime::Seconds();
 	Icao = Airport.Icao;
 #if WITH_EDITOR
 	SetActorLabel(FString::Printf(TEXT("Airport %s"), *Icao));
@@ -466,6 +508,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// No rotation: the meshes are in world axes about the centre (an airport moved when the world
 	// was re-centred keeps the rotation it was given until it is rebuilt here).
 	SetActorLocationAndRotation(Centre, FRotator::ZeroRotator);
+	// Collision is cooked at once where the aircraft may touch it within moments, and on another
+	// thread for an airport still far off.
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	Mesh->bUseAsyncCooking = Player && Player->GetPawn() && FVector::Dist(Player->GetPawn()->GetActorLocation(), Centre) > 10000.0 * UuPerM;
 
 	for (const FRunway& R : Airport.Runways)
 	{
@@ -2419,6 +2465,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 	SignTexts.Reset();
+	WaitingLegends.Reset();
 	if (DockText)
 	{
 		DockText->DestroyComponent();
@@ -2437,7 +2484,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	DockText->RegisterComponent();
 	DockStand = -1;
 	DockShown.Reset();
-	constexpr double SignBottom = 0.55, SignTop = 1.65, Glyph = 0.75;
+	constexpr double SignBottom = 0.55, SignTop = 1.65, Glyph = SignGlyphM;
 	// The boards go in their own section, which glows at night (M_SignLit).
 	FMeshBuilder SignBoards;
 	FPavedBuilder Boards{ SignBoards, World, Up };
@@ -2472,22 +2519,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			{
 				const FVector Pos = World(C + Spot.Facing * Side * 0.16, (SignBottom + SignTop) / 2);
 				const FVector Out = (World(C + Spot.Facing * Side * 2.0, 0) - World(C, 0)).GetSafeNormal2D();
-				UTextRenderComponent* T = NewObject<UTextRenderComponent>(this);
-				T->SetupAttachment(Mesh);
-				T->SetRelativeLocationAndRotation(Pos, Out.Rotation());
-				T->SetHorizontalAlignment(EHTA_Center);
-				T->SetVerticalAlignment(EVRTA_TextCenter);
-				T->SetWorldSize(float(Glyph * UuPerM));
-				T->SetTextRenderColor(Legend[Panel.Style]);
-				if (SignTextMaterial)
-				{
-					T->SetTextMaterial(SignTextMaterial);
-				}
-				T->SetText(FText::FromString(Side < 0 && !Panel.Back.IsEmpty() ? Panel.Back : Panel.Text));
-				T->SetCastShadow(false);
-				T->LDMaxDrawDistance = float(1500.0 * UuPerM);
-				T->RegisterComponent();
-				SignTexts.Add(T);
+				WaitingLegends.Add({ Pos, Out.Rotation(), Side < 0 && !Panel.Back.IsEmpty() ? Panel.Back : Panel.Text, Legend[Panel.Style] });
 			}
 		}
 	}
@@ -2495,6 +2527,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	bBuiltWithOsm = Airport.Osm == FAirport::EOsm::Loaded;
 	BuiltPavementsVersion = Airport.PavementsVersion;
 
+	const double MeshStart = FPlatformTime::Seconds();
 	Mesh->ClearAllMeshSections();
 	Mesh->CreateMeshSection_LinearColor(0, Paved.V, Paved.I, Paved.N, {}, Paved.C, {}, /*bCreateCollision=*/true);
 	Mesh->CreateMeshSection_LinearColor(1, Marks.V, Marks.I, Marks.N, {}, Marks.C, {}, /*bCreateCollision=*/false);
@@ -2585,6 +2618,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		FlashWhite->SetMaterial(0, LightMaterials[White]);
 		FlashGreen->SetMaterial(0, LightMaterials[Green]);
 	}
+	UE_LOG(LogTemp, Log, TEXT("%s: built in %.0f ms, %.0f of it handing over the meshes"), *Icao, (FPlatformTime::Seconds() - BuildStart) * 1000.0, (FPlatformTime::Seconds() - MeshStart) * 1000.0);
 	if (NumBuildings)
 	{
 		UE_LOG(LogTemp, Log, TEXT("%s: %d buildings, %d jet bridges, %d signs, %d triangles"), *Icao, NumBuildings, JetBridges.Num(), SignSpots.Num(), Built.I.Num() / 3);

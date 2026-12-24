@@ -91,6 +91,17 @@ public:
 	/** Taxiway sign legends, one per sign face; the sign boards themselves are in Buildings. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<class UTextRenderComponent>> SignTexts;
+	/** Sign legends not made yet. Each is a component of its own and slow to make, so they wait
+	 *  until the camera is near enough to read them (StepSignTexts). */
+	struct FSignLegend
+	{
+		FVector Pos;
+		FRotator Rot;
+		FString Text;
+		FColor Colour;
+	};
+	TArray<FSignLegend> WaitingLegends;
+	void StepSignTexts();
 
 	/**
 	 * Switches the stop bars of runway RunwayIdent's holding positions within RadiusM of the point

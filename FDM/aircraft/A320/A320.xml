@@ -682,6 +682,9 @@
         </axis>
 
         <axis name="LIFT">
+            <!-- FlightSim: the flap columns give the real slat and flap lift, a maximum of about 2.25 in
+                 CONF 1+F and 2.7 in CONF FULL (a 1 g stall near 109 kt at 64.5 t). They added only 0.1
+                 and 0.5, so it lifted off at 205 kt and couldn't hold a glideslope at 140. -->
             <function name="aero/coefficient/CLalpha">
                 <description>Lift_due_to_alpha</description>
                 <product>
@@ -692,23 +695,23 @@
                           <independentVar lookup="column">fcs/flap-pos-deg</independentVar>
                           <tableData>
                                 0.0000	1.0000	9.0000	10.0000	40.0000
-                              -0.0900	-0.2200	-0.2200	-0.1200	-0.1200	0.3200
-                              0.0000	0.2500	0.2500	0.3500	0.3500	0.7500
-                              0.0900	0.7300	0.7300	0.8300	0.8300	1.2300
-                              0.1000	0.8300	0.8300	0.9300	0.9300	1.3300
-                              0.1200	0.9200	0.9200	1.0200	1.0200	1.4200
-                              0.1400	1.0200	1.0200	1.1200	1.1200	1.5200
-                              0.1600	1.0800	1.0800	1.1800	1.1800	1.5800
-                              0.1700	1.1300	1.1300	1.2300	1.2300	1.6300
-                              0.1900	1.1900	1.1900	1.2900	1.2900	1.6900
-                              0.2100	1.2500	1.2500	1.3500	1.3500	1.7700
-                              0.2400	1.3500	1.3700	1.4700	1.4800	1.9300
-                              0.2600	1.4400	1.4700	1.5700	1.6200	2.1200
-                              0.2800	1.4700	1.5100	1.6100	1.7800	2.4000
-                              0.3000	1.5000	1.5600	1.6600	1.9000	2.3000
-                              0.3200	1.4700	1.6100	1.6000	1.7000	2.0300
-                              0.3400	1.3500	1.5000	1.4100	1.5000	1.5300
-                              0.3600	1.1500	1.2000	1.2000	1.2000	1.2000
+                              -0.0900	-0.2200	-0.2200	0.2000	0.2300	0.8000
+                              0.0000	0.2500	0.2500	0.6700	0.7000	1.2500
+                              0.0900	0.7300	0.7300	1.1500	1.1800	1.7300
+                              0.1000	0.8300	0.8300	1.2400	1.2700	1.8000
+                              0.1200	0.9200	0.9200	1.3400	1.3700	1.9000
+                              0.1400	1.0200	1.0200	1.4400	1.4700	2.0000
+                              0.1600	1.0800	1.0800	1.5400	1.5700	2.1000
+                              0.1700	1.1300	1.1300	1.6000	1.6300	2.1600
+                              0.1900	1.1900	1.1900	1.7100	1.7400	2.2700
+                              0.2100	1.2500	1.2500	1.8200	1.8500	2.3800
+                              0.2400	1.3500	1.3700	1.9900	2.0200	2.5300
+                              0.2600	1.4400	1.4700	2.1100	2.1400	2.6300
+                              0.2800	1.4700	1.5100	2.1900	2.2200	2.6800
+                              0.3000	1.5000	1.5600	2.2200	2.2500	2.5500
+                              0.3200	1.4700	1.6100	1.9700	2.0000	2.2000
+                              0.3400	1.3500	1.5000	1.5700	1.6000	1.7000
+                              0.3600	1.1500	1.2000	1.1700	1.2000	1.2000
                           </tableData>
                       </table>
                 </product>
@@ -801,6 +804,7 @@
                       </table>
                 </product>
             </function>
+            <!-- FlightSim: a static margin of about 30% of the chord (was -4.0, about 75%). -->
             <function name="aero/coefficient/Cmalpha">
                 <description>Pitch_moment_due_to_alpha</description>
                 <product>
@@ -808,7 +812,7 @@
                     <property>metrics/Sw-sqft</property>
                     <property>metrics/cbarw-ft</property>
                     <property>aero/alpha-rad</property>
-                    <value>-4.0000</value>
+                    <value>-1.6000</value>
                 </product>
             </function>
             <function name="aero/coefficient/CmDe">
@@ -822,6 +826,7 @@
                 </product>
             </function>
             <!-- FlightSim: the trimmable stabiliser's pitching moment. -->
+            <!-- FlightSim: -3.0 per radian from the tail volume (0.80) and a tail lift slope near 4. -->
             <function name="aero/coefficient/CmTHS">
                 <description>Pitch_moment_due_to_stabiliser_trim</description>
                 <product>
@@ -829,7 +834,7 @@
                     <property>metrics/Sw-sqft</property>
                     <property>metrics/cbarw-ft</property>
                     <property>fcs/ths-pos-rad</property>
-                    <value>-2.0000</value>
+                    <value>-3.0000</value>
                 </product>
             </function>
             <function name="aero/coefficient/Cmq">

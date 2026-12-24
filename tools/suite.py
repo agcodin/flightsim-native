@@ -6,6 +6,7 @@ Runs the game's headless checks one after another and writes a pass or fail repo
     python3 tools/suite.py land rto        # only these
     python3 tools/suite.py --list
     python3 tools/suite.py --fast          # no frame cap and no rests, for when heat doesn't matter
+    python3 tools/suite.py --jobs=3        # three cases at a time, each with its own log (needs about 4 GB each)
 
 Each case starts the game offscreen (most of them with -NullRHI, so the GPU stays idle), waits for
 it to quit or for its time limit, then checks the log. The report goes to Game/Saved/Suite/report.md,
@@ -14,15 +15,15 @@ a long run doesn't heat the laptop more than it needs to.
 """
 import os
 import re
-import shutil
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EDITOR = "/Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditor-Cmd"
 PROJECT = os.path.join(ROOT, "Game", "FlightSim.uproject")
-LOG = os.path.expanduser("~/Library/Logs/FlightSim/FlightSim.log")
 OUT = os.path.join(ROOT, "Game", "Saved", "Suite")
 SHOTS = os.path.join(ROOT, "Game", "Saved", "Screenshots", "MacEditor")
 REST_S = 20
@@ -30,6 +31,7 @@ FAST = "--fast" in sys.argv
 if FAST:
     sys.argv.remove("--fast")
     REST_S = 0
+JOBS = next((max(1, int(a.split("=")[1])) for a in sys.argv if a.startswith("--jobs=")), 1)
 
 
 def last(log, pattern):
@@ -105,6 +107,7 @@ CASES = [
     ("pushback", 170, "-NullRHI -FlightTest -FlightTestPushback -Gate=B12 -FlightTestSeconds=80", check_pushback),
     ("taxi", 150, "-NullRHI -FlightTest -FlightTestTaxi -FlightTestSeconds=60", check_taxi),
     ("land737", 260, "-NullRHI -FlightTest -Aircraft=737 -Approach=5 -FlightTestSeconds=200", check_land),
+    ("takeoffA320", 160, "-NullRHI -FlightTest -Aircraft=A320 -FlightTestSeconds=75", check_takeoff),
     ("landA320", 260, "-NullRHI -FlightTest -Aircraft=A320 -Approach=5 -FlightTestSeconds=200", check_land),
     ("landC172", 260, "-NullRHI -FlightTest -Aircraft=C172 -Approach=3 -ApproachSpeed=70 -FlightTestSeconds=200", check_land),
     ("coldstart", 400, "-NullRHI -FlightTest -FlightTestColdStart -ColdDark -Gate=B12 -FlightTestSeconds=330", check_cold),
@@ -137,22 +140,40 @@ CASES = [
 BAD = [r"Fatal error", r"Assertion failed", r"Ensure condition failed", r"Unhandled Exception"]
 
 
+# Cesium's tile cache is one database for every running game, and two games opening it at once crash
+# one of them, so a parallel run lets each game open it before the next one starts.
+LAUNCH = threading.Lock()
+
+
+def wait_for_cache(p, path):
+    for _ in range(120):
+        if p.poll() is not None:
+            return
+        if os.path.exists(path) and "Caching Cesium requests" in open(path, errors="ignore").read():
+            time.sleep(3)
+            return
+        time.sleep(0.5)
+
+
 def run(name, seconds, flags, check):
-    if os.path.exists(LOG):
-        os.remove(LOG)
+    path = os.path.join(OUT, name + ".log")
+    if os.path.exists(path):
+        os.remove(path)
     args = [EDITOR, PROJECT, "/Game/Maps/KSFO", "-game", "-RenderOffscreen", "-ResX=1280", "-ResY=720",
-            "-unattended", "-nosplash", "-nosound", "-NoRadioCalls", "-NoTraffic"] + ([] if FAST else ["-ExecCmds=t.MaxFPS 30"]) + flags.split()
-    start = time.time()
+            "-unattended", "-nosplash", "-nosound", "-NoRadioCalls", "-NoTraffic", "-abslog=" + path] + ([] if FAST else ["-ExecCmds=t.MaxFPS 30"]) + flags.split()
     with open(os.devnull, "w") as null:
-        p = subprocess.Popen(args, stdout=null, stderr=null)
+        with LAUNCH:
+            start = time.time()
+            p = subprocess.Popen(args, stdout=null, stderr=null)
+            if JOBS > 1:
+                wait_for_cache(p, path)
         try:
             p.wait(timeout=seconds)
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
     took = time.time() - start
-    log = open(LOG, errors="ignore").read() if os.path.exists(LOG) else ""
-    shutil.copy(LOG, os.path.join(OUT, name + ".log")) if log else None
+    log = open(path, errors="ignore").read() if os.path.exists(path) else ""
     bad = next((b for b in BAD if re.search(b, log)), None)
     ok, detail = check(log) if log else (False, "no log")
     if bad:
@@ -168,13 +189,17 @@ def main():
     want = [a for a in sys.argv[1:] if not a.startswith("-")]
     cases = [c for c in CASES if not want or c[0] in want]
     os.makedirs(OUT, exist_ok=True)
-    rows = []
-    for i, (name, seconds, flags, check) in enumerate(cases):
-        ok, detail, took = run(name, seconds, flags, check)
-        rows.append((name, ok, detail, took))
+
+    def one(case):
+        name = case[0]
+        ok, detail, took = run(*case)
         print(f"{'PASS' if ok else 'FAIL'} {name:12} {took:4.0f} s  {detail}", flush=True)
-        if i + 1 < len(cases):
+        if case is not cases[-1]:
             time.sleep(REST_S)
+        return name, ok, detail, took
+
+    with ThreadPoolExecutor(JOBS) as pool:
+        rows = list(pool.map(one, cases))
     commit = subprocess.run(["git", "-C", ROOT, "log", "--oneline", "-1"], capture_output=True, text=True).stdout.strip()
     with open(os.path.join(OUT, "report.md"), "w") as f:
         f.write(f"# Suite report\n\n{time.strftime('%Y-%m-%d %H:%M')}, at {commit}\n\n")

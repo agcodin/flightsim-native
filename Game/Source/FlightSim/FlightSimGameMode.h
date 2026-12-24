@@ -131,6 +131,8 @@ private:
 	/** How much of the sky the cloud layer leaves clear, for the stars: 1 with no clouds, 0 overcast. */
 	double SkyClear = 1;
 	/** The night sky (M_NightSky on a sphere 1,000 km across round the camera), hidden by day. */
+	/** Every aircraft type's model and gear clip, kept loaded so AI traffic never waits on the disk. */
+	UPROPERTY() TArray<TObjectPtr<UObject>> AircraftAssets;
 	UPROPERTY() TObjectPtr<class AStaticMeshActor> NightSky;
 	UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> NightSkyMaterial;
 	void UpdateNightSky(const FVector& Up, double Night);

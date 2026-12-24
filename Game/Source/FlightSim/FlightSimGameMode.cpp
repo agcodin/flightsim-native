@@ -422,6 +422,18 @@ void AFlightSimGameMode::EndPlay(const EEndPlayReason::Type Reason)
 void AFlightSimGameMode::SetUpWorld()
 {
 	UWorld* World = GetWorld();
+	{
+		const double Start = FPlatformTime::Seconds();
+		for (const FAircraftType& T : FAircraftType::All())
+		{
+			AircraftAssets.Add(LoadObject<UObject>(nullptr, *T.Mesh));
+			if (!T.bPiston)
+			{
+				AircraftAssets.Add(LoadObject<UObject>(nullptr, *(FPaths::GetPath(T.Mesh) + TEXT("/AS_Gear.AS_Gear")), nullptr, LOAD_NoWarn));
+			}
+		}
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Aircraft models loaded in %.0f ms"), (FPlatformTime::Seconds() - Start) * 1000.0);
+	}
 	ACesiumGeoreference* Geo = ACesiumGeoreference::GetDefaultGeoreference(World);
 	FAirportDatabase& Db = FAirportDatabase::Get();
 

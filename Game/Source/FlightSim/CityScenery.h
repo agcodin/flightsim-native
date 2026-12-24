@@ -45,6 +45,9 @@ private:
 		TArray<TObjectPtr<UActorComponent>> Parts;
 	};
 	TMap<int64, FTile> Tiles;
+	/** Pieces of loaded tiles still to be made, one a frame. */
+	TArray<TFunction<void()>> HandOver;
+	void Keep(FTile& Tile, UActorComponent* C);
 	int32 Pending = 0, PendingDisk = 0;   // tiles waiting for Overpass, and for their prebuilt file
 	TWeakPtr<FOpenTerrainServer> Terrain;
 	double Night = 0;

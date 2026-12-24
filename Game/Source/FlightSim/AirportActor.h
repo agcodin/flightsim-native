@@ -102,6 +102,8 @@ public:
 	};
 	TArray<FSignLegend> WaitingLegends;
 	void StepSignTexts();
+	/** The rest of a distant airport's Build, run on the next frame. */
+	TFunction<void()> FinishBuild;
 
 	/**
 	 * Switches the stop bars of runway RunwayIdent's holding positions within RadiusM of the point

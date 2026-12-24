@@ -302,6 +302,11 @@ void AAirportActor::StepSignTexts()
 void AAirportActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (FinishBuild)
+	{
+		FinishBuild();
+		FinishBuild = nullptr;
+	}
 	StepSignTexts();
 	StepTurnarounds(DeltaSeconds);
 	if (!Flashes.IsEmpty())
@@ -494,6 +499,18 @@ FVector AAirportActor::RunwayPoint(const FRunway& Rwy, int32 End, double Along, 
 void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Geo)
 {
 	const double BuildStart = FPlatformTime::Seconds();
+	// Where the time goes, for the "built in" line.
+	FString Stages;
+	double StageStart = BuildStart;
+	auto Stage = [&](const TCHAR* Name)
+	{
+		const double T = FPlatformTime::Seconds();
+		if (T - StageStart > 0.002)
+		{
+			Stages += FString::Printf(TEXT(", %s %.0f"), Name, (T - StageStart) * 1000.0);
+		}
+		StageStart = T;
+	};
 	Icao = Airport.Icao;
 #if WITH_EDITOR
 	SetActorLabel(FString::Printf(TEXT("Airport %s"), *Icao));
@@ -707,6 +724,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 
+	Stage(TEXT("runways"));
 	// Lights. Sizes are sphere diameters in metres; in-pavement lights sit just above the paint.
 	for (UInstancedStaticMeshComponent* L : Lights)
 	{
@@ -908,10 +926,22 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// Taxiways and aprons from OpenStreetMap, on the airport's surface height.
 	FMeshBuilder Taxi, TaxiMarks;
 	const FVector Up = Geo->ComputeEastSouthUpToUnrealTransformation(Centre).TransformVector(FVector::UpVector).GetSafeNormal();
+	// Boxes and beams ask for the same few ground points again and again at different heights, so
+	// the latest ones are kept and the height added along the airport's up (which leans under 0.1
+	// degree from the true vertical at 10 km: 2 cm on a 10 m wall).
+	struct FGround { FVector2D Metres = FVector2D(TNumericLimits<double>::Max()); FVector At; };
+	TArray<FGround> Recent;
+	Recent.SetNum(256);
 	auto World = [&](const FVector2D& Metres, double Dz)
 	{
-		const FVector2D LL = Geo::FromLocal(Airport.Lat, Airport.Lon, Metres);
-		return Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(LL.X, LL.Y, Airport.SurfaceHeight(LL.Y, LL.X) + Dz)) - Centre;
+		FGround& G = Recent[GetTypeHash(Metres) & 255];
+		if (G.Metres != Metres)
+		{
+			const FVector2D LL = Geo::FromLocal(Airport.Lat, Airport.Lon, Metres);
+			G.Metres = Metres;
+			G.At = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(LL.X, LL.Y, Airport.SurfaceHeight(LL.Y, LL.X))) - Centre;
+		}
+		return G.At + Up * (Dz * UuPerM);
 	};
 	FPavedBuilder Surface{ Taxi, World, Up }, Lines{ TaxiMarks, World, Up };
 	TArray<TPair<FVector2D, FVector2D>> RunwayAxes;
@@ -939,7 +969,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// Green centreline lights belong to the big airports with low visibility operations, which here
 	// means a runway of 2,400 m or more. Everywhere else the taxiways get blue edge lights.
 	const bool bTaxiCentreLights = Airport.Runways.ContainsByPredicate([](const FRunway& R) { return R.LengthM >= 2400 && R.WidthM >= 45; });
-	struct FTaxiBand { FVector2D A, B; double HW; int32 Way; };
+	struct FTaxiBand { FVector2D A, B; double HW; int32 Way; FBox2D Near; };   // Near: its reach, for a quick test
+	Stage(TEXT("runway lights"));
 	TArray<FTaxiBand> TaxiBands;
 	TArray<TPair<FVector2D, int32>> EdgeLights;   // candidate blue lights and their way
 	TArray<TArray<FVector2D>> ApronOutlines;
@@ -1119,7 +1150,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			Surface.Band(P[K], P[K + 1], HW, -0.08, TaxiAsphalt);
 			Lines.Band(P[K], P[K + 1], 0.15, -0.04, Yellow);
 			const double Len = FVector2D::Distance(P[K], P[K + 1]);
-			TaxiBands.Add({ P[K], P[K + 1], HW, Way });
+			TaxiBands.Add({ P[K], P[K + 1], HW, Way, FBox2D(FVector2D::Min(P[K], P[K + 1]), FVector2D::Max(P[K], P[K + 1])).ExpandBy(HW + 1.0) });
 			if (!bTaxiCentreLights)
 			{
 				// Blue edge lights 1 m outside the pavement, every 30 m or closer on short pieces.
@@ -1261,12 +1292,13 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 		return false;
 	};
+	Stage(TEXT("taxiways"));
 	for (const TPair<FVector2D, int32>& E : EdgeLights)
 	{
 		const FVector2D& X = E.Key;
 		const bool bOnTaxi = TaxiBands.ContainsByPredicate([&](const FTaxiBand& T)
 		{
-			if (T.Way == E.Value)
+			if (T.Way == E.Value || !T.Near.IsInside(X))
 			{
 				return false;
 			}
@@ -1287,6 +1319,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			++NumEdgeLights;
 		}
 	}
+	Stage(TEXT("edge lights"));
 	if (EdgeLights.Num())
 	{
 		UE_LOG(LogTemp, Log, TEXT("%s: %d blue taxiway edge lights"), *Icao, NumEdgeLights);
@@ -1510,7 +1543,12 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	};
 	auto NearAny = [&](const FVector2D& P, const TArray<TPair<FVector2D, FVector2D>>& Segs, double Within)
 	{
-		return Segs.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& S) { return SegDist(P, S) < Within; });
+		return Segs.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& S)
+		{
+			// Off the end of the segment's box by more than Within: too far, without the square root.
+			return P.X > FMath::Min(S.Key.X, S.Value.X) - Within && P.X < FMath::Max(S.Key.X, S.Value.X) + Within
+				&& P.Y > FMath::Min(S.Key.Y, S.Value.Y) - Within && P.Y < FMath::Max(S.Key.Y, S.Value.Y) + Within && SegDist(P, S) < Within;
+		});
 	};
 
 	// Stand paint: a yellow lead-in line, a stop bar for each type the stand takes where its nose
@@ -2180,6 +2218,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 
+	Stage(TEXT("stands and buildings"));
 	// The perimeter fence along the aerodrome's mapped outline: 2.4 m posts every 3 m with a top rail
 	// and three strands, left open where the outline crosses a runway strip or a taxiway (a gate).
 	int32 NumFencePosts = 0;
@@ -2193,9 +2232,11 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			{
 				P.Add(Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X));
 			}
+			// Only the taxiways near the stretch of fence being built; an airfield has thousands.
+			TArray<TPair<FVector2D, FVector2D>> NearSegs;
 			auto Open = [&](const FVector2D& X)
 			{
-				return NearAny(X, TaxiSegs, 25.0) || RunwayAxes.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& Ax) { return SegDist(X, Ax) < 150.0; });
+				return NearAny(X, NearSegs, 25.0) || RunwayAxes.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& Ax) { return SegDist(X, Ax) < 150.0; });
 			};
 			// The perimeter road runs 9 m inside the fence, on the side the outline turns towards.
 			double Area2 = 0;
@@ -2209,6 +2250,16 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				const double Len = FVector2D::Distance(P[K], P[K + 1]);
 				const FVector2D Dir = (P[K + 1] - P[K]) / FMath::Max(Len, 1e-6);
 				const FVector2D In = FVector2D(-Dir.Y, Dir.X) * Inward;
+				// Within 25 m of the fence or of the road 9 m inside it.
+				const FBox2D Reach = FBox2D(FVector2D::Min(P[K], P[K + 1]), FVector2D::Max(P[K], P[K + 1])).ExpandBy(40.0);
+				NearSegs.Reset();
+				for (const TPair<FVector2D, FVector2D>& Seg : TaxiSegs)
+				{
+					if (Reach.Intersect(FBox2D(FVector2D::Min(Seg.Key, Seg.Value), FVector2D::Max(Seg.Key, Seg.Value))))
+					{
+						NearSegs.Add(Seg);
+					}
+				}
 				{
 					const int32 Pieces = FMath::Max(1, FMath::CeilToInt32(Len / 20.0));
 					for (int32 J = 0; J < Pieces; ++J)
@@ -2223,24 +2274,48 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 					}
 				}
 				const int32 Bays = FMath::Max(1, FMath::RoundToInt32(Len / 3.0));
+				bool bOpenNext = Open(P[K]);
+				// The rail and strands run on over up to four bays (12 m) in one piece.
+				int32 WireFrom = -1;
+				auto Wires = [&](int32 To)
+				{
+					if (WireFrom >= 0 && To > WireFrom)
+					{
+						const FVector2D W0 = P[K] + Dir * (Len * WireFrom / Bays), W1 = P[K] + Dir * (Len * To / Bays);
+						for (const double Z : { 0.6, 1.2, 1.8, 2.35 })
+						{
+							FlightGse::AddBeam(Roofs, W0, Z, W1, Z, Z > 2.3 ? 0.05 : 0.02, Z > 2.3 ? 0.05 : 0.02, FenceGrey);
+						}
+					}
+					WireFrom = -1;
+				};
 				for (int32 B = 0; B < Bays; ++B)
 				{
 					const FVector2D A = P[K] + Dir * (Len * B / Bays), Bp = P[K] + Dir * (Len * (B + 1) / Bays);
-					if (Open(A) || Open(Bp))
+					const bool bOpenHere = bOpenNext;
+					bOpenNext = Open(Bp);
+					if (bOpenHere || bOpenNext)
 					{
+						Wires(B);
 						continue;
+					}
+					if (WireFrom >= 0 && B - WireFrom >= 4)
+					{
+						Wires(B);
+					}
+					if (WireFrom < 0)
+					{
+						WireFrom = B;
 					}
 					AddBox(Roofs, A, Dir, 0.07, 0.07, -3.0, 2.4, FenceGrey);   // down past the water where it follows a shore
 					++NumFencePosts;
-					for (const double Z : { 0.6, 1.2, 1.8, 2.35 })
-					{
-						FlightGse::AddBeam(Roofs, A, Z, Bp, Z, Z > 2.3 ? 0.05 : 0.02, Z > 2.3 ? 0.05 : 0.02, FenceGrey);
-					}
 				}
+				Wires(Bays);
 			}
 		}
 	}
 
+	Stage(TEXT("fence"));
 	// ILS antennas for each end of runways 1,800 m or longer: the localizer array across
 	// the centreline 300 m past the far end, and the glideslope mast 300 m in from the threshold and
 	// 120 m to the side, on whichever side is clear of taxiways.
@@ -2421,6 +2496,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	}
 	UE_LOG(LogTemp, Log, TEXT("%s: %d distance remaining signs, %d windsocks, %d flashing lights, beacon %s"), *Icao, NumDistanceSigns, NumWindsocks, Flashes.Num(), TowerTop <= 0 ? TEXT("none") : bTowerMapped ? TEXT("on the tower") : TEXT("on the tallest building"));
 
+	Stage(TEXT("ILS and signs"));
 	// The bridges, each in its own section so a moving one can be rebuilt alone.
 	Bridges->ClearAllMeshSections();
 	for (FBridge& Br : JetBridges)
@@ -2527,6 +2603,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	bBuiltWithOsm = Airport.Osm == FAirport::EOsm::Loaded;
 	BuiltPavementsVersion = Airport.PavementsVersion;
 
+	Stage(TEXT("bridges and boards"));
 	const double MeshStart = FPlatformTime::Seconds();
 	Mesh->ClearAllMeshSections();
 	Mesh->CreateMeshSection_LinearColor(0, Paved.V, Paved.I, Paved.N, {}, Paved.C, {}, /*bCreateCollision=*/true);
@@ -2534,7 +2611,16 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	Mesh->CreateMeshSection_LinearColor(2, Taxi.V, Taxi.I, Taxi.N, {}, Taxi.C, {}, /*bCreateCollision=*/true);
 	Mesh->CreateMeshSection_LinearColor(3, TaxiMarks.V, TaxiMarks.I, TaxiMarks.N, {}, TaxiMarks.C, {}, /*bCreateCollision=*/false);
 	Buildings->ClearAllMeshSections();
-	Buildings->CreateMeshSection_LinearColor(0, Built.V, Built.I, Built.N, {}, Built.C, {}, /*bCreateCollision=*/false);
+	const int32 BuiltTriangles = Built.I.Num() / 3;
+	FinishBuild = [this, Walls = MakeShared<FMeshBuilder>(MoveTemp(Built))]
+	{
+		Buildings->CreateMeshSection_LinearColor(0, Walls->V, Walls->I, Walls->N, {}, Walls->C, {}, /*bCreateCollision=*/false);
+	};
+	if (!Mesh->bUseAsyncCooking)
+	{
+		FinishBuild();   // the aircraft is here: everything at once
+		FinishBuild = nullptr;
+	}
 	Buildings->CreateMeshSection_LinearColor(1, SignBoards.V, SignBoards.I, SignBoards.N, {}, SignBoards.C, {}, /*bCreateCollision=*/false);
 	if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_VertexColor.M_VertexColor")))
 	{
@@ -2618,10 +2704,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		FlashWhite->SetMaterial(0, LightMaterials[White]);
 		FlashGreen->SetMaterial(0, LightMaterials[Green]);
 	}
-	UE_LOG(LogTemp, Log, TEXT("%s: built in %.0f ms, %.0f of it handing over the meshes"), *Icao, (FPlatformTime::Seconds() - BuildStart) * 1000.0, (FPlatformTime::Seconds() - MeshStart) * 1000.0);
+	UE_LOG(LogTemp, Log, TEXT("%s: built in %.0f ms (meshes %.0f%s)"), *Icao, (FPlatformTime::Seconds() - BuildStart) * 1000.0, (FPlatformTime::Seconds() - MeshStart) * 1000.0, *Stages);
 	if (NumBuildings)
 	{
-		UE_LOG(LogTemp, Log, TEXT("%s: %d buildings, %d jet bridges, %d signs, %d triangles"), *Icao, NumBuildings, JetBridges.Num(), SignSpots.Num(), Built.I.Num() / 3);
+		UE_LOG(LogTemp, Log, TEXT("%s: %d buildings, %d jet bridges, %d signs, %d triangles"), *Icao, NumBuildings, JetBridges.Num(), SignSpots.Num(), BuiltTriangles);
 	}
 	{
 		UE_LOG(LogTemp, Log, TEXT("%s: %d white, %d green, %d red and %d amber lights, %d PAPI boxes"), *Icao, Lights[White]->GetInstanceCount(),

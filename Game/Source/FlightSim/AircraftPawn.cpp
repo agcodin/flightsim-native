@@ -1,5 +1,7 @@
 #include "AircraftPawn.h"
 #include "Misc/App.h"
+#include "RenderTimer.h"
+#include "RHI.h"
 #include "FlightSound.h"
 #include "FlightJoystick.h"
 #include "Cockpit.h"
@@ -2327,6 +2329,14 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 		static double Last = FPlatformTime::Seconds();
 		const double Now = FPlatformTime::Seconds();
 		Worst = FMath::Max(Worst, Now - Last);
+		// -LogHitches: every frame over 30 ms, with the engine's own thread and GPU times for it.
+		static const bool bLogHitches = FParse::Param(FCommandLine::Get(), TEXT("LogHitches"));
+		if (bLogHitches && Now - Last > 0.030)
+		{
+			UE_LOG(LogAircraft, Log, TEXT("HITCH %.0f ms: game %.0f, render %.0f, RHI %.0f, GPU %.0f"), (Now - Last) * 1000.0,
+				FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime),
+				FPlatformTime::ToMilliseconds(GRHIThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()));
+		}
 		Last = Now;
 		if (Now - Wall0 >= 5.0)
 		{

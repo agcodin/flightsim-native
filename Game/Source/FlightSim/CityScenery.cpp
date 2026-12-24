@@ -201,9 +201,21 @@ void ACityScenery::SetLightBrightness(double Brightness)
 	}
 }
 
+void ACityScenery::Keep(FTile& Tile, UActorComponent* C)
+{
+	Tile.Parts.Add(C);
+	Owned.Add(C);
+}
+
 void ACityScenery::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (!HandOver.IsEmpty())
+	{
+		const TFunction<void()> Next = MoveTemp(HandOver[0]);
+		HandOver.RemoveAt(0);
+		Next();
+	}
 	const double Now = GetWorld()->GetRealTimeSeconds();
 	if (Now < NextCheck)
 	{
@@ -732,77 +744,101 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 					Tile->Root = Root;
 					Self->Owned.Add(Root);
 				}
-				auto Keep = [&](UActorComponent* C) { Tile->Parts.Add(C); Self->Owned.Add(C); };
-				if (Built->I.Num())
+				// Each piece is made in a frame of its own (Tick runs one a frame): together they took
+				// 20 ms or more, a visible stutter. A tile dropped or replaced meanwhile gets no more.
+				const TSharedRef<TArray<FCityTree>> Planted = MakeShared<TArray<FCityTree>>(Trees);
+				TWeakObjectPtr<USceneComponent> Root(Tile->Root);
+				auto Step = [Self, Weak, TileKey, Root](TFunction<void(ACityScenery*, FTile*)> Make)
 				{
-					UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(Self);
-					Mesh->SetupAttachment(Tile->Root);
-					Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-					Mesh->RegisterComponent();
-					Mesh->CreateMeshSection_LinearColor(0, Built->V, Built->I, Built->N, {}, Built->C, {}, false);
-					Mesh->SetMaterial(0, Self->BuildingMaterial);
-					Keep(Mesh);
-				}
+					Self->HandOver.Add([Weak, TileKey, Root, Make = MoveTemp(Make)]
+					{
+						ACityScenery* Me = Weak.Get();
+						FTile* Mine = Me ? Me->Tiles.Find(TileKey) : nullptr;
+						if (Mine && Root.IsValid() && Mine->Root == Root.Get())
+						{
+							Make(Me, Mine);
+						}
+					});
+				};
+				Step([Built](ACityScenery* Self, FTile* Tile)
+				{
+					if (Built->I.Num())
+					{
+						UProceduralMeshComponent* Mesh = NewObject<UProceduralMeshComponent>(Self);
+						Mesh->SetupAttachment(Tile->Root);
+						Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+						Mesh->RegisterComponent();
+						Mesh->CreateMeshSection_LinearColor(0, Built->V, Built->I, Built->N, {}, Built->C, {}, false);
+						Mesh->SetMaterial(0, Self->BuildingMaterial);
+						Self->Keep(*Tile, Mesh);
+					}
+				});
 				for (const int32 Group : { 0, 1, 2, 3 })
 				{
-					const bool bConifer = Group & 1, bGarden = Group >= 2;
-					TArray<FTransform> Xf;
-					for (const FCityTree& Tr : Trees)
+					Step([Planted, Group](ACityScenery* Self, FTile* Tile)
 					{
-						if (Tr.bConifer == bConifer && Tr.bGarden == bGarden)
+						const bool bConifer = Group & 1, bGarden = Group >= 2;
+						TArray<FTransform> Xf;
+						for (const FCityTree& Tr : *Planted)
 						{
-							// The engine's sphere and cone are 1 m across with the pivot in the middle.
-							const FVector Scale = bConifer ? FVector(Tr.Size * 0.55, Tr.Size * 0.55, Tr.Size * 1.4) : FVector(Tr.Size, Tr.Size, Tr.Size * 0.9);
-							Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, Scale.Z * 50.0 + (bConifer ? 50.0 : 120.0)), Scale));
-							if (!bConifer)
+							if (Tr.bConifer == bConifer && Tr.bGarden == bGarden)
 							{
-								// A second, smaller lobe off to one side and up, so the crown isn't a perfect ball.
-								const uint32 H = GetTypeHash(Tr.Pos) * 2654435761u;
-								const double A = (H % 360) * UE_DOUBLE_PI / 180.0, K = 0.55 + 0.2 * ((H >> 9) % 100) / 100.0;
-								const FVector Off(FMath::Cos(A) * Tr.Size * 30.0, FMath::Sin(A) * Tr.Size * 30.0, Scale.Z * 50.0 + Tr.Size * 15.0);
-								Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, 120.0) + Off, Scale * K));
+								// The engine's sphere and cone are 1 m across with the pivot in the middle.
+								const FVector Scale = bConifer ? FVector(Tr.Size * 0.55, Tr.Size * 0.55, Tr.Size * 1.4) : FVector(Tr.Size, Tr.Size, Tr.Size * 0.9);
+								Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, Scale.Z * 50.0 + (bConifer ? 50.0 : 120.0)), Scale));
+								if (!bConifer)
+								{
+									// A second, smaller lobe off to one side and up, so the crown isn't a perfect ball.
+									const uint32 H = GetTypeHash(Tr.Pos) * 2654435761u;
+									const double A = (H % 360) * UE_DOUBLE_PI / 180.0, K = 0.55 + 0.2 * ((H >> 9) % 100) / 100.0;
+									const FVector Off(FMath::Cos(A) * Tr.Size * 30.0, FMath::Sin(A) * Tr.Size * 30.0, Scale.Z * 50.0 + Tr.Size * 15.0);
+									Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, 120.0) + Off, Scale * K));
+								}
 							}
 						}
-					}
-					UStaticMesh* Shape = bConifer ? Self->Cone : Self->Sphere;
-					if (Xf.IsEmpty() || !Shape)
-					{
-						continue;
-					}
-					UInstancedStaticMeshComponent* Ism = NewObject<UInstancedStaticMeshComponent>(Self);
-					Ism->SetupAttachment(Tile->Root);
-					Ism->SetStaticMesh(Shape);
-					Ism->SetMaterial(0, bConifer ? Self->NeedleMaterial : Self->LeafMaterial);
-					Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-					Ism->SetCastShadow(false);
-					Ism->SetCullDistances(0, bGarden ? 400000 : 700000);
-					Ism->RegisterComponent();
-					Ism->AddInstances(Xf, false, false);
-					Keep(Ism);
+						UStaticMesh* Shape = bConifer ? Self->Cone : Self->Sphere;
+						if (Xf.IsEmpty() || !Shape)
+						{
+							return;
+						}
+						UInstancedStaticMeshComponent* Ism = NewObject<UInstancedStaticMeshComponent>(Self);
+						Ism->SetupAttachment(Tile->Root);
+						Ism->SetStaticMesh(Shape);
+						Ism->SetMaterial(0, bConifer ? Self->NeedleMaterial : Self->LeafMaterial);
+						Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+						Ism->SetCastShadow(false);
+						Ism->SetCullDistances(0, bGarden ? 400000 : 700000);
+						Ism->RegisterComponent();
+						Ism->AddInstances(Xf, false, false);
+						Self->Keep(*Tile, Ism);
+					});
 				}
-				// Trunks, so the crowns don't float: from the ground up into the crown, 2 m for broadleaves
-				// (whose crowns start 1.2 m up) and 1 m for conifers, about 4% of the tree's size across.
-				if (!Trees.IsEmpty() && Self->Cylinder)
+				Step([Planted](ACityScenery* Self, FTile* Tile)
 				{
-					TArray<FTransform> Xf;
-					Xf.Reserve(Trees.Num());
-					for (const FCityTree& Tr : Trees)
+					// Trunks, so the crowns don't float: from the ground up into the crown, 2 m for broadleaves
+					// (whose crowns start 1.2 m up) and 1 m for conifers, about 4% of the tree's size across.
+					if (!Planted->IsEmpty() && Self->Cylinder)
 					{
-						const double H = Tr.bConifer ? 1.0 : 2.0, D = FMath::Max(0.15, Tr.Size * 0.04);
-						Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, H * 50.0), FVector(D, D, H)));
+						TArray<FTransform> Xf;
+						Xf.Reserve(Planted->Num());
+						for (const FCityTree& Tr : *Planted)
+						{
+							const double H = Tr.bConifer ? 1.0 : 2.0, D = FMath::Max(0.15, Tr.Size * 0.04);
+							Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, H * 50.0), FVector(D, D, H)));
+						}
+						UInstancedStaticMeshComponent* Ism = NewObject<UInstancedStaticMeshComponent>(Self);
+						Ism->SetupAttachment(Tile->Root);
+						Ism->SetStaticMesh(Self->Cylinder);
+						Ism->SetMaterial(0, Self->BarkMaterial);
+						Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+						Ism->SetCastShadow(false);
+						Ism->SetCullDistances(0, 150000);   // only seen from low and close
+						Ism->RegisterComponent();
+						Ism->AddInstances(Xf, false, false);
+						Self->Keep(*Tile, Ism);
 					}
-					UInstancedStaticMeshComponent* Ism = NewObject<UInstancedStaticMeshComponent>(Self);
-					Ism->SetupAttachment(Tile->Root);
-					Ism->SetStaticMesh(Self->Cylinder);
-					Ism->SetMaterial(0, Self->BarkMaterial);
-					Ism->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-					Ism->SetCastShadow(false);
-					Ism->SetCullDistances(0, 150000);   // only seen from low and close
-					Ism->RegisterComponent();
-					Ism->AddInstances(Xf, false, false);
-					Keep(Ism);
-				}
-				UE_LOG(LogTemp, Log, TEXT("CITY tile %d,%d: %d buildings, %d trees, %d triangles (%.0f ms on the game thread)"),
+				});
+				UE_LOG(LogTemp, Log, TEXT("CITY tile %d,%d: %d buildings, %d trees, %d triangles (%.0f ms on the game thread, then a piece a frame)"),
 					Tile->LatI, Tile->LonI, Count, Trees.Num(), Built->I.Num() / 3, PrepMs + (FPlatformTime::Seconds() - Start) * 1000.0);
 			});
 		});

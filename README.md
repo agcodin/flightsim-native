@@ -1208,10 +1208,21 @@ largest part of it at 5 ms. The game thread is idle for most of each frame. With
 flight model, systems, traffic and ATC together use under a tenth of a 60 fps frame, so moving
 them to other threads would not raise the frame rate.
 
-The stutters came from neighbouring airports, several of which could be built in one frame (240 ms
-at worst). `AFlightSimGameMode::BuildNextAirport` now builds one at a time, and the sign legends,
-which were the slow part, wait until the camera is within 2 km of them. The log has a "built in N ms"
-line for each airport. To profile a flight, add `-csvCaptureFrames=3500 -csvGpuStats` to a
+The stutters on the game thread came from scenery being made in one go, 240 ms at worst. The worst
+game thread frame on the same departure is now 25 ms:
+
+- `AFlightSimGameMode::BuildNextAirport` builds one neighbouring airport at a time. The sign legends
+  wait until the camera is within 2 km of them, and a distant airport's buildings go in a frame
+  later. KOAK, the largest, takes about 55 ms headless, and its "built in N ms" log line says where
+  the time went.
+- `ACityScenery` adds a loaded city tile one piece a frame.
+- Every aircraft model is loaded at the start (about 150 ms), so AI traffic never waits on the disk.
+
+`-LogHitches` logs each frame over 30 ms with its game, render, RHI and GPU times. Frames where all
+four are short, or only render is long, were waiting on the GPU. Those also happen when parked with
+nothing loading, and there are more of them while other programs use the GPU, such as a video call.
+End a profile before the flight test quits, because the shutdown shows up as a 300 ms frame.
+To profile a flight, add `-csvCaptureFrames=3500 -csvGpuStats` to a
 graphical run. The CSV goes to `~/Library/Application Support/Epic/UnrealEngine/5.8/Saved/Profiling/CSV`.
 
 `tools/suite.py --fast --jobs=3` runs the headless checks three at a time.

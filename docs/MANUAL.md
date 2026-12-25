@@ -4,9 +4,12 @@ Everything the sim does and how to build it. The short version is the [README](.
 
 New to the sim? [docs/GETTING_STARTED.md](GETTING_STARTED.md) walks through a first flight.
 
+The pictures in this manual were taken before 25 December 2026, when the ground still used Esri World
+Imagery (Esri, Maxar, Earthstar Geographics). The sim no longer uses it, so the ground looks different now.
+
 A desktop flight simulator built on Unreal Engine 5.8, with Cesium for Unreal streaming the globe
-and JSBSim flying the aircraft. The globe works without any account, from open terrain data, Esri
-satellite imagery and runways generated for 10,600 airports, and switches to Cesium World Terrain and
+and JSBSim flying the aircraft. The globe works without any account, from open terrain data, open
+aerial and satellite imagery and runways generated for 10,600 airports, and switches to Cesium World Terrain and
 Google Photorealistic 3D Tiles when the project has a Cesium ion token. It is the
 successor to the browser sim in `~/flightsim`, which stays as it is.
 
@@ -730,7 +733,11 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   50 m high (Jamaica Bay beside JFK has several). Each speck is grown through the ground around it
   that isn't at sea level, out to 60 m, and the patch is filled in from the ground around it, which
   took away the mounds that stood on the bay shore. If the port is taken it tries the next nine.
-- **Imagery.** Esri World Imagery tiles drape over that terrain through a URL template overlay.
+- **Imagery.** `OpenImageryServer.cpp` serves the ground's pictures from `/imagery` on the same port, and
+  a URL template overlay drapes them over the terrain. In the US they are the USGS
+  National Map's aerial photos at about 2 m a pixel, so grass and pavement look soft from close up.
+  The rest of the world has only EOX's Sentinel-2 mosaic at about 10 m a pixel, so the ground there
+  looks soft below a few thousand feet. The files are cached in `Game/Saved/ImageryCache`, so a place loads faster the second time.
 - **Runways.** `AirportActor.cpp` builds every runway of 3,000 ft or more from OurAirports' data,
   and paved ones down to 1,500 ft, which brings in 663 small GA fields such as Palo Alto and San
   Carlos. Grass, gravel and dirt strips from 1,500 ft (4,164 of them) come too, grass mown in
@@ -1528,7 +1535,10 @@ The Google tiles also need adding to your ion account from its Asset Depot (asse
   others; see the dataset's attribution page.
 - Taxiways and aprons: © OpenStreetMap contributors, under the Open Database License (ODbL). The
   cached copies in `Game/Saved` stay local and aren't committed.
-- Imagery: Esri World Imagery (Esri, Maxar, Earthstar Geographics), under Esri's terms of use,
-  which require the credit the HUD shows. Read them again before any public or commercial release.
+- Imagery in the US: USGS The National Map (USGSImageryOnly), public domain.
+- Imagery elsewhere: Sentinel-2 cloudless 2016, "EOxCloudless https://cloudless.eox.at by EOX IT
+  Services GmbH (contains modified Copernicus Sentinel data 2016)", CC BY 4.0. Its colours are
+  brightened a little here to sit beside the aerial photos. The mosaics for later years don't allow
+  commercial use, so keep to 2016 unless that is settled.
 - Cesium World Terrain and Google Photorealistic 3D Tiles, when an ion token is set: the Cesium ion
   and Google Map Tiles terms, with the credits Cesium for Unreal shows on screen.

@@ -1,6 +1,6 @@
 # Handoff, 24 December 2026
 
-The stutter fix is finished. The cause, the numbers and the two settings are in the Performance section of the README. Nothing has been pushed.
+The stutter fix is finished. The cause, the numbers and the two settings are in the Performance section of the README. It was pushed on 25 December.
 
 ## What is not known
 

@@ -4,6 +4,7 @@
 #include "HttpRouteHandle.h"
 
 class IHttpRouter;
+class FOpenImageryServer;
 struct FAirport;
 struct FPavement;
 struct FRunway;
@@ -31,6 +32,8 @@ public:
 
 	/** The layer.json for a Cesium3DTileset with TilesetSource FromUrl. */
 	FString LayerUrl() const { return FString::Printf(TEXT("http://127.0.0.1:%d/terrain/layer.json"), Port); }
+	/** The aerial pictures' tile address for a UCesiumUrlTemplateRasterOverlay; see FOpenImageryServer. */
+	FString ImageryUrl() const { return FString::Printf(TEXT("http://127.0.0.1:%d/imagery/{z}/{x}/{reverseY}"), Port); }
 
 	/**
 	 * Height above sea level from a zoom 12 terrarium tile (about 30 m pixels), fetching it if need
@@ -94,7 +97,8 @@ private:
 	FString CachePath(uint64 Key) const;
 
 	TSharedPtr<IHttpRouter> Router;
-	FHttpRouteHandle Route;
+	FHttpRouteHandle Route, ImageryRoute;
+	TSharedPtr<FOpenImageryServer> Imagery;
 	int32 Port = 0;
 	int32 Served = 0;
 

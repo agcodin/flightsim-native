@@ -5,6 +5,7 @@
 #include "Async/Async.h"
 #include "Containers/Ticker.h"
 #include "HAL/FileManager.h"
+#include "OpenImageryServer.h"
 #include "HttpManager.h"
 #include "HttpModule.h"
 #include "HttpPath.h"
@@ -550,6 +551,13 @@ bool FOpenTerrainServer::Start()
 			const TSharedPtr<FOpenTerrainServer> Self = Weak.Pin();
 			return Self && Self->HandleTerrain(Req, Done);
 		}));
+	Imagery = MakeShared<FOpenImageryServer>();
+	ImageryRoute = Router->BindRoute(FHttpPath(TEXT("/imagery")), EHttpServerRequestVerbs::VERB_GET,
+		FHttpRequestHandler::CreateLambda([Weak = TWeakPtr<FOpenImageryServer>(Imagery)](const FHttpServerRequest& Req, const FHttpResultCallback& Done)
+		{
+			const TSharedPtr<FOpenImageryServer> Self = Weak.Pin();
+			return Self && Self->Handle(Req, Done);
+		}));
 	Http.StartAllListeners();
 	UE_LOG(LogOpenTerrain, Log, TEXT("Serving terrain at %s"), *LayerUrl());
 	return true;
@@ -561,7 +569,19 @@ void FOpenTerrainServer::Stop()
 	{
 		Router->UnbindRoute(Route);
 	}
+	if (Router && ImageryRoute)
+	{
+		Router->UnbindRoute(ImageryRoute);
+	}
 	Route.Reset();
+	ImageryRoute.Reset();
+	Imagery.Reset();
+	if (Router && FHttpServerModule::IsAvailable())
+	{
+		// Drops the open connections. Cesium waits for its requests when the world ends, and one still
+		// waiting for a picture held the exit for the whole 30 s timeout.
+		FHttpServerModule::Get().StopAllListeners();
+	}
 	Router.Reset();
 }
 

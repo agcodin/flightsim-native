@@ -10,7 +10,7 @@ public class FlightSim : ModuleRules
 		bUseUnity = false;
 		PublicDependencyModuleNames.AddRange(new[] {
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "JSBSimFlightDynamicsModel",
-			"HTTP", "HTTPServer", "ImageWrapper", "Json", "CesiumRuntime", "GeoReferencing", "ProceduralMeshComponent", "Sockets", "AudioMixer", "Slate", "SlateCore", "RenderCore", "RHI"
+			"HTTP", "HTTPServer", "ImageCore", "ImageWrapper", "Json", "CesiumRuntime", "GeoReferencing", "ProceduralMeshComponent", "Sockets", "AudioMixer", "Slate", "SlateCore", "RenderCore", "RHI"
 		});
 		if (Target.Platform == UnrealTargetPlatform.Mac)
 		{

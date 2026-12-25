@@ -13,7 +13,7 @@ class FOpenTerrainServer;
  *
  * At start it lines the aircraft up on -Airport= (ICAO, default KSFO) runway -Runway= (default
  * 28L, else the longest), moving both georeferences there. Without a Cesium ion token (or with
- * -OpenWorld) the globe is open data: terrain from FOpenTerrainServer and Esri World Imagery.
+ * -OpenWorld) the globe is open data: terrain from FOpenTerrainServer and pictures from FOpenImageryServer.
  * Airports within 40 km of the aircraft get runways built as it flies. -Time= sets the local
  * solar time in hours (default: the level's sun, 13:00).
  */

@@ -201,7 +201,7 @@ need a look at the code first, because the feature may already partly exist.
 94. **A build anyone can download.** Package a signed Mac build with caches for a few airports and
     publish it as a GitHub release. *(later)*
 95. *(done)* **Licence check.** Go through every asset and library and list its licence, making sure the GPL
-    parts and Esri imagery terms are met.
+    parts and imagery terms are met.
 96. **A short video.** Record a take-off, approach and turnaround for the README and the release
     page.
 97. *(done)* **A getting-started guide.** One page explaining how to start, take off, land and use ATC, for

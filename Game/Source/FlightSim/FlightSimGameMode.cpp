@@ -39,6 +39,7 @@
 #include "JSBSimMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
+#include "OpenImageryServer.h"
 #include "OpenTerrainServer.h"
 #include "CityScenery.h"
 #include "NightLights.h"
@@ -62,7 +63,7 @@ AFlightSimGameMode::AFlightSimGameMode()
 
 FString AFlightSimGameMode::Attribution() const
 {
-	return bOpenWorld ? TEXT("Imagery: Esri, Maxar, Earthstar Geographics | Terrain: AWS Terrain Tiles (Mapzen) | Airports: OurAirports, \u00A9 OpenStreetMap contributors") : FString();
+	return bOpenWorld ? FString(FOpenImageryServer::Attribution()) + TEXT(" | Terrain: AWS Terrain Tiles (Mapzen) | Airports: OurAirports, \u00A9 OpenStreetMap contributors") : FString();
 }
 
 void AFlightSimGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
@@ -564,13 +565,15 @@ void AFlightSimGameMode::SetUpWorld()
 		// stops the picture for over 100 ms on a Mac short of memory (docs/MANUAL.md, Performance).
 		Globe->MaximumCachedBytes = 512ll * 1024 * 1024;
 		Globe->SetMaximumScreenSpaceError(12.0);
-		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, TEXT("EsriWorldImagery"));
-		Imagery->TemplateUrl = TEXT("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{reverseY}/{x}");
-		Imagery->MaximumLevel = 19;
+		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, TEXT("OpenImagery"));
+		Imagery->TemplateUrl = Terrain->ImageryUrl();
+		Imagery->MaximumLevel = FOpenImageryServer::MaxLevel;
 		Imagery->SetMaximumScreenSpaceError(1.25);
+		// Cesium's 20 at a time is meant for a server far away. Nearly all of these wait on this one's cache.
+		Imagery->SetMaximumSimultaneousTileLoads(48);
 		Globe->AddInstanceComponent(Imagery);
 		Imagery->RegisterComponent();
-		UE_LOG(LogFlightSimWorld, Log, TEXT("Open world: terrain %s with Esri World Imagery"), *Terrain->LayerUrl());
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Open world: terrain %s with open imagery"), *Terrain->LayerUrl());
 	}
 	else
 	{

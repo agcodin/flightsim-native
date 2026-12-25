@@ -1236,6 +1236,15 @@ frames over 50 ms, the worst 80 ms. What asks for the memory is not known. If th
 look for that step first, because anything that adds a few hundred MB of graphics memory could
 bring it back.
 
+**Shadows** cost 4.3 ms of the frame until 24 December 2026. Nearly all of that comes from how far they
+reach and how sharp they are. `DefaultEngine.ini` now draws them out to 5.2 km instead of 42 km, at half
+the default sharpness, which
+brings them to 2.3 ms. The median frame on a KSFO take-off went from 14.6 to 12.6 ms, about 68 to 79 fps
+(two flights each, alternating). Beyond 5.2 km the ground still has the shading of its
+slopes, but nothing casts a shadow on it, so there are no cast shadows on the ground above about
+17,000 ft. Cascaded shadow maps cost 2.9 ms on the same take-off, and the coarse page, size
+threshold and receiver mask settings made no real difference.
+
 `-ExecAt="25:stat unit|45:stat none"` runs console commands at those seconds since launch.
 End a profile before the flight test quits, because the shutdown shows up as a 300 ms frame.
 To profile a flight, add `-csvCaptureFrames=3500 -csvGpuStats` to a

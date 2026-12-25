@@ -561,7 +561,7 @@ void AFlightSimGameMode::SetUpWorld()
 			Globe->SetWaterMaterial(Water);
 		}
 		// Kept small because graphics memory was seen to grow in 537 MB steps, and one that lands in flight
-		// stops the picture for over 100 ms on a Mac short of memory (README, Performance).
+		// stops the picture for over 100 ms on a Mac short of memory (docs/MANUAL.md, Performance).
 		Globe->MaximumCachedBytes = 512ll * 1024 * 1024;
 		Globe->SetMaximumScreenSpaceError(12.0);
 		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, TEXT("EsriWorldImagery"));

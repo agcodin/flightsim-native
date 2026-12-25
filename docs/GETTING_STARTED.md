@@ -1,8 +1,8 @@
 # Getting started
 
 This page takes you through a first flight, from the start menu to a gate at the other end. It
-assumes the game is already built as the README describes, with Unreal Engine 5.8 on a Mac with
-Apple silicon. Every key is also listed in the README and on screen when you press H.
+assumes the game is already built as the [manual](MANUAL.md) describes, with Unreal Engine 5.8 on a Mac with
+Apple silicon. Every key is also listed in the manual and on screen when you press H.
 
 ## Starting the game
 

@@ -35,8 +35,8 @@ Blender. JSBSim, Cesium and Unreal are other people's work and are credited belo
 
 `tools/suite.py` flies 23 scripted cases without a window and reads the results from the log. They
 cover take-offs, rejected take-offs, autolands, pushback, taxi, a cold start, TCAS and windshear. All
-23 passed on 24 December 2026. In that run the 777 touched down 389 m past the threshold, 0.5 m off
-the centreline and at 298 feet per minute.
+23 passed on 25 December 2026. In that run the 777 touched down 393 m past the threshold, 0.5 m off
+the centreline and at 57 feet per minute.
 
 The [performance notes](docs/MANUAL.md#performance) go through how the stutters were found and fixed.
 In the last pass, cheaper shadows took the median frame on a San Francisco take-off from 14.6 ms to

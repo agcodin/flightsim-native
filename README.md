@@ -59,7 +59,9 @@ The flight models are treated as GPL-2.0-or-later, and [FDM/README.md](FDM/READM
 came from. JSBSim is LGPL-2.1, its Unreal plugin is MIT and Cesium for Unreal is Apache-2.0. Unreal
 Engine is under Epic's EULA. The [full list](docs/MANUAL.md#licences) covers the data as well.
 
-Imagery is from the USGS National Map (public domain) in the US and, elsewhere,
+The sim's ground pictures are Esri World Imagery (Esri, Maxar, Earthstar Geographics), under Esri's terms
+of use. The screenshots above were taken with the `-OpenImagery` option, which is softer up close. It uses
+the USGS National Map (public domain) in the US and, elsewhere,
 [EOxCloudless](https://cloudless.eox.at) by EOX IT Services GmbH (contains modified Copernicus Sentinel
 data 2016), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Terrain is from AWS Terrain
 Tiles (Mapzen), airports from OurAirports, and map data © OpenStreetMap contributors.

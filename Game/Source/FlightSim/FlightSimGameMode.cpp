@@ -61,9 +61,17 @@ AFlightSimGameMode::AFlightSimGameMode()
 	HUDClass = AFlightSimHUD::StaticClass();
 }
 
+/** -OpenImagery: ground pictures from FOpenImageryServer, free of licence limits but softer than Esri's. */
+static bool UseOpenImagery()
+{
+	static const bool bOpen = FParse::Param(FCommandLine::Get(), TEXT("OpenImagery"));
+	return bOpen;
+}
+
 FString AFlightSimGameMode::Attribution() const
 {
-	return bOpenWorld ? FString(FOpenImageryServer::Attribution()) + TEXT(" | Terrain: AWS Terrain Tiles (Mapzen) | Airports: OurAirports, \u00A9 OpenStreetMap contributors") : FString();
+	const TCHAR* Pictures = UseOpenImagery() ? FOpenImageryServer::Attribution() : TEXT("Imagery: Esri, Maxar, Earthstar Geographics");
+	return bOpenWorld ? FString(Pictures) + TEXT(" | Terrain: AWS Terrain Tiles (Mapzen) | Airports: OurAirports, \u00A9 OpenStreetMap contributors") : FString();
 }
 
 void AFlightSimGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
@@ -565,15 +573,19 @@ void AFlightSimGameMode::SetUpWorld()
 		// stops the picture for over 100 ms on a Mac short of memory (docs/MANUAL.md, Performance).
 		Globe->MaximumCachedBytes = 512ll * 1024 * 1024;
 		Globe->SetMaximumScreenSpaceError(12.0);
-		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, TEXT("OpenImagery"));
-		Imagery->TemplateUrl = Terrain->ImageryUrl();
-		Imagery->MaximumLevel = FOpenImageryServer::MaxLevel;
+		const bool bOpenPictures = UseOpenImagery();
+		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, bOpenPictures ? TEXT("OpenImagery") : TEXT("EsriWorldImagery"));
+		Imagery->TemplateUrl = bOpenPictures ? Terrain->ImageryUrl() : FString(TEXT("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{reverseY}/{x}"));
+		Imagery->MaximumLevel = bOpenPictures ? FOpenImageryServer::MaxLevel : 19;
 		Imagery->SetMaximumScreenSpaceError(1.25);
-		// Cesium's 20 at a time is meant for a server far away. Nearly all of these wait on this one's cache.
-		Imagery->SetMaximumSimultaneousTileLoads(48);
+		if (bOpenPictures)
+		{
+			// Cesium's 20 at a time is meant for a server far away. Nearly all of these wait on this one's cache.
+			Imagery->SetMaximumSimultaneousTileLoads(48);
+		}
 		Globe->AddInstanceComponent(Imagery);
 		Imagery->RegisterComponent();
-		UE_LOG(LogFlightSimWorld, Log, TEXT("Open world: terrain %s with open imagery"), *Terrain->LayerUrl());
+		UE_LOG(LogFlightSimWorld, Log, TEXT("Open world: terrain %s with %s"), *Terrain->LayerUrl(), bOpenPictures ? TEXT("open imagery") : TEXT("Esri World Imagery"));
 	}
 	else
 	{

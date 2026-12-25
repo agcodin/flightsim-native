@@ -695,6 +695,11 @@ The sun now fades out as it sets. Below the horizon Unreal's sun still lit every
 down towards it, such as the jet bridges and the aircraft's belly, and the night exposure turned
 those into a white glare that hid the whole airport.
 
+Clouds had the same fault and turned solid white after sunset. Their light is now followed through the
+air to each part of the cloud, so they go gold, then red, then dark against the last of the sky. That
+made no measurable difference to the frame time. The cameras' upper exposure limit also starts to fall
+at sunset instead of 4 degrees before it, because the sky used to wash out for a few minutes.
+
 JSBSim measures height with a ground trace. Where the trace hits nothing, such as over water or
 terrain that hasn't streamed in yet, the plugin now asks the game for the ground height. The game
 answers from the terrain server's tiles (sea level plus the geoid where it has none), so the

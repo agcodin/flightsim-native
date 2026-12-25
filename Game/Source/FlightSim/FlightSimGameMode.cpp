@@ -1119,7 +1119,9 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 	const double Night = 1.0 - FMath::SmoothStep(-6.0, 4.0, SunElevation);
 	LightBrightness = FMath::Lerp(400.0, 2.5, Night);
 	ExposureMin = FMath::Lerp(12.0, -1.0, Night) - CloudEv * (1.0 - Night);
-	ExposureMax = FMath::Lerp(15.0, 1.0, Night);
+	// The most the cameras may close down falls later, from sunset. Falling with the rest, it was
+	// ahead of the sky, which washed out for a few minutes.
+	ExposureMax = FMath::Lerp(1.0, 15.0, FMath::SmoothStep(-6.0, 0.0, SunElevation));
 	UpdateNightSky(Up, Night);
 	if (!bPush || (FMath::Abs(LightBrightness - PushedBrightness) < 0.01 * FMath::Max(PushedBrightness, 1.0) && FMath::Abs(ExposureMin - PushedExposure) < 0.05))
 	{
@@ -1200,6 +1202,10 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 			C->SetLayerBottomAltitude(float((RunwayHeightM + BaseM) / 1000.0));
 			C->SetLayerHeight(bOvercast ? 0.6f : 1.5f);
 			C->SetTracingMaxDistance(80.0f);
+			// The sun's light is followed through the air to each part of the cloud, so it reddens as
+			// the sun sinks and goes out once the ground is in the way. Without this the clouds kept
+			// full daylight after sunset and turned solid white as the exposure opened up.
+			C->SetbUsePerSampleAtmosphericLightTransmittance(true);
 		}
 		for (TActorIterator<ACesiumSunSky> It(World); It; ++It)
 		{

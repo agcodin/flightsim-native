@@ -4,6 +4,8 @@ The stutter fix and the shadow change are both finished and pushed. Their causes
 
 The ground is Esri World Imagery again, because the user wants sharp ground detail. The USGS and Sentinel-2 pictures that replaced it for part of 25 December are still there with `-OpenImagery`. Clouds now redden at sunset.
 
+Also on 25 December, a scattered cloud layer went from 21.8 to 15.5 ms a frame, the view at dusk stopped washing out, and the saw teeth on the aircraft's shadow under a low sun were smoothed. The manual has the details.
+
 Three take-offs with Esri on 25 December had no 537 MB memory step after loading. The worst frame after 18 s was 60 ms, and a profile gave a median frame of 12.6 ms with 2.3 ms of shadows.
 
 ## What is not known
@@ -16,7 +18,7 @@ Three take-offs with Esri on 25 December had no 537 MB memory step after loading
 
 ## What to do next
 
-1. Look at the shadows in motion and from high up. If they need to be better, the three settings are in `DefaultEngine.ini`. The manual lists what the alternatives cost.
+1. Look at the shadows in motion and from high up, and at the clouds' shadows in motion. If the aircraft's need to be better, the three settings are in `DefaultEngine.ini`, and `ApplySun` sharpens them under a low sun. The manual lists what the alternatives cost.
 2. If shadows still need to be cheaper, distant airports and the thin fence wires are the places to start. Before the change, airports were about 1.2 ms of the cost, the city 0.6 and terrain 0.5.
 
 After that, the open items in the older notes are weather (storms, several cloud layers, wind that changes with height, icing), water with waves, airport detail, Airbus style screens for the A320, and larger projects such as live traffic, multiplayer and VR. `docs/TODO.md` and `ROADMAP.md` are partly out of date, so check the code before starting one.
@@ -32,4 +34,4 @@ The scripts are in `/private/tmp/claude-501/s/391803732686/scratchpad`, which a 
 - Push only when the user asks.
 - Ask before downloading files.
 - Test runs stay silent, with `-nosound -NoRadioCalls`.
-- The user said tests may run at full load.
+- One heavy job at a time, and keep the laptop under 180 °F. This came through another session on 25 December and replaces the earlier word that tests may run at full load. The suite runs with `--jobs=2`.

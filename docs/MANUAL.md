@@ -697,7 +697,10 @@ those into a white glare that hid the whole airport.
 Clouds had the same fault and turned solid white after sunset. Their light is now followed through the
 air to each part of the cloud, so they go gold, then red, then dark against the last of the sky. That
 made no measurable difference to the frame time. The cameras' upper exposure limit also starts to fall
-at sunset instead of 4 degrees before it, because the sky used to wash out for a few minutes.
+at sunset instead of 4 degrees before it, because the sky used to wash out for a few minutes. The lower
+limit now stays within 3 EV of the upper one at dusk (3.7 EV on the flight deck), because the cameras
+opened up for the dark ground and deck and turned the sky white. Under an overcast it doesn't, since
+there is no bright sky.
 
 JSBSim measures height with a ground trace. Where the trace hits nothing, such as over water or
 terrain that hasn't streamed in yet, the plugin now asks the game for the ground height. The game
@@ -1257,7 +1260,15 @@ brings them to 2.3 ms. The median frame on a KSFO take-off went from 14.6 to 12.
 (two flights each, alternating). Beyond 5.2 km the ground still has the shading of its
 slopes, but nothing casts a shadow on it, so there are no cast shadows on the ground above about
 17,000 ft. Cascaded shadow maps cost 2.9 ms on the same take-off, and the coarse page, size
-threshold and receiver mask settings made no real difference.
+threshold and receiver mask settings made no real difference. When the sun is below about 20 degrees
+the aircraft's long shadow showed the lower sharpness as saw teeth, so `ApplySun` brings the default
+back by 8 degrees. That costs about 0.9 ms while the sun is low.
+
+**Clouds** with `-Clouds=SCT035` took the frame to 21.8 ms (46 fps) until 25 December 2026. Of that, 7.5 ms
+went on two maps, the clouds' shadow on the ground and the sky light they block. The shadow map now
+covers 50 km each way with 256 pixels instead of 150 km with 512, at half the samples, and the sky light
+map has half the pixels across. The two cost 1.5 ms and the frame takes 15.5 ms (65 fps). Beyond 50 km
+the clouds cast no shadow on the ground.
 
 `-ExecAt="25:stat unit|45:stat none"` runs console commands at those seconds since launch.
 End a profile before the flight test quits, because the shutdown shows up as a 300 ms frame.

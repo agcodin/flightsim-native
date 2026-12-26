@@ -155,5 +155,5 @@ private:
 	double DepartureLat = 0, DepartureLon = 0;
 	/** The low fog layer's depth in metres, 0 without one. */
 	double GroundFogDepthM = 0;
-	double ExposureMin = 12, ExposureMax = 15;   // EV100 for auto exposure
+	double ExposureMin = 12, ExposureMax = 15, DeckExposureMin = 12.8;   // EV100 for auto exposure
 };

@@ -636,7 +636,7 @@ void AFlightSimGameMode::SetUpWorld()
 		const double Thr = Start.DisplacedM;
 		const FRotator Facing(0, FMath::RadiansToDegrees(FMath::Atan2(Runway.Along.Y, Runway.Along.X)), 0);
 		Pawn->SetApproachRunway(Runway);
-		Pawn->SetExposureRange(ExposureMin, ExposureMax);
+		Pawn->SetExposureRange(ExposureMin, ExposureMax, DeckExposureMin);
 		Pawn->SetLightBrightness(LightBrightness);
 		// The georeference keeps JSBSim's ground trace and the terrain server agreeing when the
 		// trace finds nothing yet (over water, or before tiles stream in).
@@ -1134,6 +1134,27 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 	// The most the cameras may close down falls later, from sunset. Falling with the rest, it was
 	// ahead of the sky, which washed out for a few minutes.
 	ExposureMax = FMath::Lerp(1.0, 15.0, FMath::SmoothStep(-6.0, 0.0, SunElevation));
+	// By day the flight deck fills most of the view and is far darker than outside, so the exposure
+	// opened up for it and the world through the windscreen burned out. Its floor goes 0.8 EV up in
+	// daylight (none at night, when the displays need every bit).
+	DeckExposureMin = ExposureMin + 0.8 * FMath::Clamp(ExposureMin / 12.0, 0.0, 1.0);
+	// At dusk the floor fell well ahead of the sky, which turned white. It stays within 3 EV of the
+	// limit above, as by day, or 3.7 EV on the flight deck, where the screens have to stay readable.
+	// Not under an overcast (2 EV), which has no bright sky to hold it for.
+	const double DuskFloor = ExposureMax - CloudEv * (1.0 - Night), ClearSky = FMath::Clamp(1.0 - CloudEv / 2.0, 0.0, 1.0);
+	ExposureMin = FMath::Lerp(ExposureMin, FMath::Max(ExposureMin, DuskFloor - 3.0), ClearSky);
+	DeckExposureMin = FMath::Lerp(DeckExposureMin, FMath::Max(DeckExposureMin, DuskFloor - 3.7), ClearSky);
+	// A low sun stretches the aircraft's shadow until the shadow map's pixels show as saw teeth, so
+	// the map gets the engine's own sharpness then (DefaultEngine.ini has the cheaper one for the day).
+	const float ShadowBias = float(FMath::Lerp(-1.5, -0.5, FMath::SmoothStep(8.0, 20.0, SunElevation)));
+	for (const TCHAR* Name : { TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving") })
+	{
+		IConsoleVariable* Bias = IConsoleManager::Get().FindConsoleVariable(Name);
+		if (Bias && FMath::Abs(Bias->GetFloat() - ShadowBias) > 0.02f)
+		{
+			Bias->Set(ShadowBias, ECVF_SetByCode);
+		}
+	}
 	UpdateNightSky(Up, Night);
 	if (!bPush || (FMath::Abs(LightBrightness - PushedBrightness) < 0.01 * FMath::Max(PushedBrightness, 1.0) && FMath::Abs(ExposureMin - PushedExposure) < 0.05))
 	{
@@ -1148,7 +1169,7 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 	PushedExposure = ExposureMin;
 	for (TActorIterator<AAircraftPawn> It(World); It; ++It)
 	{
-		It->SetExposureRange(ExposureMin, ExposureMax);
+		It->SetExposureRange(ExposureMin, ExposureMax, DeckExposureMin);
 		It->SetLightBrightness(LightBrightness);
 	}
 	for (const TPair<FString, TObjectPtr<AAirportActor>>& A : Airports)
@@ -1225,6 +1246,11 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 			{
 				It->DirectionalLight->bCastCloudShadows = true;
 				It->DirectionalLight->CloudShadowStrength = 1.0f;
+				// The engine's 512 pixels over 150 km each way took 5 ms a frame. A quarter of the pixels
+				// over 50 km are still finer on the ground (390 m), and half the samples look the same.
+				It->DirectionalLight->CloudShadowExtent = 50.0f;
+				It->DirectionalLight->CloudShadowMapResolutionScale = 0.5f;
+				It->DirectionalLight->CloudShadowRaySampleCountScale = 0.5f;
 				It->DirectionalLight->MarkRenderStateDirty();
 			}
 			if (It->SkyLight)
@@ -1232,6 +1258,7 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 				// Capturing the sky as it is rendered lets the clouds darken the ambient light too.
 				It->SkyLight->SetRealTimeCapture(true);
 				It->SkyLight->bCloudAmbientOcclusion = true;
+				It->SkyLight->CloudAmbientOcclusionMapResolutionScale = 0.5f;   // 2.5 ms at full size
 				It->SkyLight->MarkRenderStateDirty();
 			}
 		}

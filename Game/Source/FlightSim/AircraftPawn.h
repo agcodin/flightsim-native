@@ -308,8 +308,8 @@ public:
 
 	/** Starts on final instead of on the runway: airborne at SpeedKts on a 3 degree path, gear down, flaps 30. Call before BeginPlay. */
 	void SetApproachStart(double SpeedKts);
-	/** Auto exposure limits (EV100) for both cameras: held to daylight by day, opened up at night. */
-	void SetExposureRange(double MinEV, double MaxEV);
+	/** Auto exposure limits (EV100) for the cameras: held to daylight by day, opened up at night. The flight deck has its own lower limit. */
+	void SetExposureRange(double MinEV, double MaxEV, double DeckMinEV);
 	/**
 	 * Wind from FromDeg (true) at Kts measured 10 m up, stronger with height; gusts of up to
 	 * GustKts more; turbulence as JSBSim's MIL-F-8785C severity (0 none, 3 light, 4 moderate, 6 severe).

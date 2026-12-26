@@ -586,18 +586,14 @@ void AAircraftPawn::UpdateWind(float DeltaSeconds)
 	Set(TEXT("atmosphere/wind-east-fps"), WindNowKts * 1.68781 * FMath::Sin(To));
 }
 
-void AAircraftPawn::SetExposureRange(double MinEV, double MaxEV)
+void AAircraftPawn::SetExposureRange(double MinEV, double MaxEV, double DeckMinEV)
 {
 	for (UCameraComponent* Camera : { ChaseCamera.Get(), NoseCamera.Get(), TowerCamera.Get(), PaxCamera.Get() })
 	{
 		Camera->PostProcessSettings.AutoExposureMinBrightness = float(MinEV);
 		Camera->PostProcessSettings.AutoExposureMaxBrightness = float(MaxEV);
 	}
-	// By day the flight deck fills most of the view and is far darker than outside, so the exposure
-	// opened up for it and the world through the windscreen burned out. Its floor goes 0.8 EV up in
-	// daylight (none at night, when the displays need every bit).
-	const double Day = FMath::Clamp(MinEV / 12.0, 0.0, 1.0);
-	NoseCamera->PostProcessSettings.AutoExposureMinBrightness = float(FMath::Min(MinEV + 0.8 * Day, MaxEV));
+	NoseCamera->PostProcessSettings.AutoExposureMinBrightness = float(FMath::Min(DeckMinEV, MaxEV));
 }
 
 

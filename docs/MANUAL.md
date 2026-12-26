@@ -1264,6 +1264,15 @@ threshold and receiver mask settings made no real difference. When the sun is be
 the aircraft's long shadow showed the lower sharpness as saw teeth, so `ApplySun` brings the default
 back by 8 degrees. That costs about 0.9 ms while the sun is low.
 
+Checked in motion on 25 December 2026, frame by frame at a fixed 60 fps. On a fast take-off roll the
+edge of the wing's shadow shimmers by about a pixel. It did so equally at the engine's default
+sharpness, with no texel dither, and with 16 rays of 16 samples. Rendering at 100% resolution made it
+only slightly finer. The likely cause is that the ground moves quickly under a shadow that stays still
+on the screen, so TSR has no earlier frames to smooth its edge with. The cloud clips had no sudden
+steps in brightness. To record such frames, use
+`-benchmark -fps=60 -ExecAt="32:r.DumpingMovie 60"`, and make `-FlightTestSeconds` long enough that the
+recording ends more than 25 s before it, because the test then moves the ailerons and later the rudder.
+
 **Clouds** with `-Clouds=SCT035` took the frame to 21.8 ms (46 fps) until 25 December 2026. Of that, 7.5 ms
 went on two maps, the clouds' shadow on the ground and the sky light they block. The shadow map now
 covers 50 km each way with 256 pixels instead of 150 km with 512, at half the samples, and the sky light

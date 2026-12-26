@@ -18,7 +18,7 @@ Three take-offs with Esri on 25 December had no 537 MB memory step after loading
 
 ## What to do next
 
-1. Look at the shadows in motion and from high up, and at the clouds' shadows in motion. If the aircraft's need to be better, the three settings are in `DefaultEngine.ini`, and `ApplySun` sharpens them under a low sun. The manual lists what the alternatives cost.
+1. Look at the shadows from high up. In motion they were checked on 25 December and nothing needed changing (the manual has the details), but no clip had a sharp cloud shadow edge crossing the ground. If the aircraft's need to be better, the three settings are in `DefaultEngine.ini`, and `ApplySun` sharpens them under a low sun. The manual lists what the alternatives cost.
 2. If shadows still need to be cheaper, distant airports and the thin fence wires are the places to start. Before the change, airports were about 1.2 ms of the cost, the city 0.6 and terrain 0.5.
 
 After that, the open items in the older notes are weather (storms, several cloud layers, wind that changes with height, icing), water with waves, airport detail, Airbus style screens for the A320, and larger projects such as live traffic, multiplayer and VR. `docs/TODO.md` and `ROADMAP.md` are partly out of date, so check the code before starting one.

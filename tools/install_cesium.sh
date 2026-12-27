@@ -1,6 +1,6 @@
 #!/bin/sh
 # Downloads Cesium for Unreal 2.32.0 (UE 5.8 build, 1.2 GB), checks it against the SHA-256 GitHub
-# publishes, unpacks it into Game/Plugins and applies the one-line fix Xcode 27 needs.
+# publishes, unpacks it into Game/Plugins and applies tools/patch_cesium.py.
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VER=2.32.0

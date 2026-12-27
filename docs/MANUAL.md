@@ -27,7 +27,7 @@ Airbus A320-200 and the Cessna 172S.
 - `ThirdParty/jsbsim/`: JSBSim source, built as a native library for its Unreal plugin
 - `Game/`: the Unreal 5.8 project (`FlightSim.uproject`) with the JSBSim plugin in `Game/Plugins` and the aircraft pawn in `Game/Source/FlightSim`
 - `tools/stage_jsbsim.sh`: copies JSBSim's headers, library and our `FDM/` files into the plugin
-- `tools/install_cesium.sh`: downloads, checks and unpacks Cesium for Unreal into `Game/Plugins`, with the Xcode 27 fix
+- `tools/install_cesium.sh`: downloads, checks and unpacks Cesium for Unreal into `Game/Plugins`, with the Xcode 27 fix and the faster water tangents
 - `Game/Data/`: the airport list with runways and radio frequencies (`runways.json`, from `tools/make_runways.py`) and the EGM96 geoid table (`egm96_30min.bin`, from `tools/make_geoid.py`)
 
 ## Building the 777 model
@@ -1238,20 +1238,32 @@ game thread frame on the same departure is now 25 ms:
 `-LogHitches` logs each frame over 30 ms with its game, render, RHI and GPU times. Frames where all
 four are short, or only render is long, were waiting on the GPU.
 
-Take-offs also had a stall of 110 to 130 ms about 30 s after launch, while the Mac was short of free
-memory. In each one the graphics memory reported by `ioreg` grew by 537 MB in one step. The game now
-keeps graphics memory about 1 GB lower, so the last of those steps comes while the world is still
-loading. Two settings do it:
+Take-offs also had a stall of about 100 ms. In each one the graphics memory reported by `ioreg` grew by
+537 MB (512 MiB) in one step, and the GPU stopped until it was done. The step comes in every flight, so
+the fix is to have it come while the world is still loading. Three settings do that:
 
 - `r.Nanite=0` in `DefaultEngine.ini`. Only the tree crowns and light dots were built for Nanite, with
   80 and 20 triangles, and their ordinary versions have the same triangles.
 - A terrain cache of 512 MB (`MaximumCachedBytes`), which was 1 GB.
+- `r.Shadow.Virtual.MaxPhysicalPages=2048`, half the engine's 4096, which also saves 256 MB. The step
+  now comes 5 to 6 s after the first frame, and at 4 s on a flight that starts in the air.
 
-On 24 December 2026, three take-offs with Nanite on each had the stall and three with it off had
-none, all with the smaller cache. A four minute flight had no such step after loading, and three
-frames over 50 ms, the worst 80 ms. What asks for the memory is not known. If the stall comes back,
-look for that step first, because anything that adds a few hundred MB of graphics memory could
-bring it back.
+What asks for the memory is not known. It needs both the city and the shadows, because with either one
+off there was no step after loading. Drawing the shadows in several passes, a smaller buffer for culled
+instances, city tiles in 600 m cells and an early burst of extra trees or shadow redraws did not move it
+into loading. If the stall comes back, look for that step first, because a change in graphics memory
+use, up or down, can move it.
+
+The smaller stutters of 30 to 75 ms were the render thread waiting for Cesium. Terrain tiles with water
+had full tangents computed for them, which took up to 29 ms on one of the two background workers, and
+the engine's shader work queued behind it. The water only needs one direction for its ripples, so
+`tools/patch_cesium.py` now gives each tile a single one. This made the stall worse at first. It used
+about 0.5 GB less graphics memory, which moved the step to just after lift-off until the shadow
+pages were halved as well.
+
+Three take-offs with both changes, alternating with three without, on 25 and 27 December 2026, had 0, 3
+and 3 frames over 30 ms after the first 8 s. The ones without had 10, 7 and 11. The worst frame was
+51 ms, where it had been 60 ms, and the frame rate was about 2 fps higher.
 
 **Shadows** cost 4.3 ms of the frame until 24 December 2026. Nearly all of that comes from how far they
 reach and how sharp they are. `DefaultEngine.ini` now draws them out to 5.2 km instead of 42 km, at half
@@ -1525,7 +1537,9 @@ tools/install_cesium.sh
 which downloads the 1.2 GB release zip from GitHub, checks its SHA-256 against the one GitHub
 publishes, unpacks it into `Game/Plugins/CesiumForUnreal` and applies `tools/patch_cesium.py`.
 Unreal compiles plugins that live in a project, and one Cesium editor file fails under Xcode 27's
-`-Werror,-Wuninitialized`; the patch is three lines and changes no behaviour.
+`-Werror,-Wuninitialized`; three lines of the patch
+fix that and change no behaviour. The rest of it makes terrain tiles with water load faster (see
+Performance).
 
 `Game/Scripts/make_ksfo_level.py` builds `/Game/Maps/KSFO` (the startup map): a Cesium
 georeference on the threshold of runway 28L at San Francisco, Epic's georeference at the same

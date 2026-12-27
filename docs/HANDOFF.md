@@ -1,20 +1,20 @@
-# Handoff, 25 December 2026
+# Handoff, 27 December 2026
 
-The stutter fix and the shadow change are both finished and pushed. Their causes, numbers and settings are in the Performance section of [MANUAL.md](MANUAL.md). On a KSFO take-off the shadow change took the median frame from 14.6 to 12.6 ms, about 68 to 79 fps.
+The first stutter fix and the shadow change are both finished and pushed. The second stutter fix, from 27 December, is committed but not pushed. Their causes, numbers and settings are in the Performance section of [MANUAL.md](MANUAL.md). On a KSFO take-off the shadow change took the median frame from 14.6 to 12.6 ms, about 68 to 79 fps.
 
 The ground is Esri World Imagery again, because the user wants sharp ground detail. The USGS and Sentinel-2 pictures that replaced it for part of 25 December are still there with `-OpenImagery`. Clouds now redden at sunset.
 
 Also on 25 December, a scattered cloud layer went from 21.8 to 15.5 ms a frame, the view at dusk stopped washing out, and the saw teeth on the aircraft's shadow under a low sun were smoothed. The manual has the details.
 
-Three take-offs with Esri on 25 December had no 537 MB memory step after loading. The worst frame after 18 s was 60 ms, and a profile gave a median frame of 12.6 ms with 2.3 ms of shadows.
+The second stutter fix has two parts. A patch to Cesium stops it computing tangents that the water does not need, and `r.Shadow.Virtual.MaxPhysicalPages=2048` keeps the 537 MB memory step inside loading. Three take-offs with both had 0, 3 and 3 frames over 30 ms after the first 8 s, the worst 51 ms. Three without had 10, 7 and 11, the worst 60 ms. Run `tools/install_cesium.sh` or `tools/patch_cesium.py` and rebuild on any machine that has the older plugin, because the plugin is not in git.
 
 ## What is not known
 
-- Nothing shows what asks for the 537 MB blocks of graphics memory. Garbage collection, AI traffic, the moving sun, Metal heaps, the Metal interrupt thread, GPU timing samples and the CSV profiler were each ruled out.
+- Nothing shows what asks for the 537 MB blocks of graphics memory. Garbage collection, AI traffic, the moving sun, Metal heaps, the Metal interrupt thread, GPU timing samples, the CSV profiler, single pass shadow drawing, the culled instance buffer and large city tiles were each ruled out. It needs both the city and the shadows to be on.
 - The smaller terrain cache was not tested by itself. The older flights with the 1 GB cache had a second stall about 61 s after launch, and the flights with 512 MB and Nanite on did not.
-- A few frames of 50 to 80 ms are left, about three in four minutes. Their cause has not been looked into.
+- The step still causes one freeze of about 0.1 s while the world loads, 5 to 6 s after the first frame. It has only been checked at KSFO, on the 777, for flights of about a minute.
 - The stall was not measured with `-OpenImagery`.
-- The shadow settings were compared in still pictures only. There is no record of a check for flicker in motion, or of pictures from above about 17,000 ft, where nothing casts a shadow on the ground any more.
+- There are no pictures of the shadow settings from above about 17,000 ft, where nothing casts a shadow on the ground any more.
 
 ## What to do next
 

@@ -1,6 +1,6 @@
 # Handoff, 27 December 2026
 
-The first stutter fix and the shadow change are both finished and pushed. The second stutter fix, from 27 December, is committed but not pushed. Their causes, numbers and settings are in the Performance section of [MANUAL.md](MANUAL.md). On a KSFO take-off the shadow change took the median frame from 14.6 to 12.6 ms, about 68 to 79 fps.
+Both stutter fixes and the shadow change are finished and pushed. Their causes, numbers and settings are in the Performance section of [MANUAL.md](MANUAL.md). On a KSFO take-off the shadow change took the median frame from 14.6 to 12.6 ms, about 68 to 79 fps.
 
 The ground is Esri World Imagery again, because the user wants sharp ground detail. The USGS and Sentinel-2 pictures that replaced it for part of 25 December are still there with `-OpenImagery`. Clouds now redden at sunset.
 

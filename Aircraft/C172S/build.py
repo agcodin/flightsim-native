@@ -25,6 +25,8 @@ import bpy, bmesh
 import numpy as np
 from mathutils import Vector, Matrix
 import kit
+import livery
+from livery import Tex, fill, stroke, fbm, WHITE
 from kit import pchip, cosine_space, symmetric, section_loop, rigid, mirror, smoothstep
 
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -866,7 +868,7 @@ def paint_textures(xs):
     sweeps up the tail cone, and an orange pinstripe over it. Panel lines for the doors and cowl."""
     W, H = 4096, 2048
     x0, x1 = xs[0], xs[-1]
-    col = np.ones((H, W, 3), np.float32) * np.array([0.93, 0.935, 0.94], np.float32)
+    col = np.ones((H, W, 3), np.float32) * np.array(WHITE, np.float32)
     orm = np.zeros((H, W, 3), np.float32); orm[..., 0] = 1.0; orm[..., 1] = 0.30
     us = (np.arange(W) + 0.5) / W
     vs = (np.arange(H) + 0.5) / H
@@ -902,15 +904,112 @@ def paint_textures(xs):
     col[:] = col * (1 - 0.45 * m[..., None])
     hd = ((X - 2.80) ** 2 / 0.06 ** 2 + (Z - 1.22) ** 2 / 0.012 ** 2) < 1
     col[hd] = (0.75, 0.76, 0.78); orm[hd, 2] = 1.0; orm[hd, 1] = 0.2
-    def save(arr, name):
-        img = bpy.data.images.new(name, W, H, alpha=False, float_buffer=False)
-        rgba = np.concatenate([arr, np.ones((H, W, 1), np.float32)], axis=2)
-        img.pixels.foreach_set(rgba.ravel())
-        img.filepath_raw = str(OUT / f'{name}.png'); img.file_format = 'PNG'
-        if name.endswith('ORM'): img.colorspace_settings.name = 'Non-Color'
-        img.save()
-        return OUT / f'{name}.png'
-    return save(col, 'T_C172S_Fuselage_BC'), save(orm, 'T_C172S_Fuselage_ORM')
+    per = np.array([table(x0 + (x1 - x0) * u)[2] for u in us], np.float32)     # metres round each section
+    t = Tex(W, H, (1, 1, 1), rough=0.3)
+    t.col, t.rough, t.metal = col.astype(np.float32), orm[..., 1].copy(), orm[..., 2].copy()
+    n = fbm(X, vs[:, None].astype(np.float32) * per[None, :], 1.2, 3, seed=3)
+    t.rough += (n - 0.5) * 0.08
+    t.col *= (0.98 + 0.04 * n)[..., None]
+    t.height -= 0.0008 * m
+    # The riveted tail cone: a row round each frame and along each stringer behind the cabin.
+    arc = vs[:, None].astype(np.float32) * per[None, :]
+    du, dv = (x1 - x0) / W, per / H
+    for xf in (3.38, 4.18, 4.55, 4.92, 5.29, 5.66, 6.03, 6.40, 6.77):
+        cs = slice(int((xf - 0.03 - x0) / du), int((xf + 0.03 - x0) / du) + 1)
+        rivets(t, X[:, cs] - xf, arc[:, cs], 0.0022, (slice(None), cs))
+    cs = slice(int((3.38 - x0) / du), int((6.95 - x0) / du))
+    for v0 in (0.14, 0.27, 0.40, 0.60, 0.73, 0.86):
+        rs = slice(int(v0 * H) - 14, int(v0 * H) + 15)
+        rivets(t, arc[rs, cs] - v0 * per[None, cs], X[rs, cs], 0.0022, (rs, cs))
+    return t.save(OUT, 'T_C172S_Fuselage', du, dv[None, :], bump=3.0)
+
+
+RIVET_STEP = 0.030      # metres between rivets in a row
+
+
+def rivets(t, off, along, aa, sub):
+    """A row of domed rivet heads: off is the distance from the row's line, along the distance down it."""
+    d = np.hypot(off, np.mod(along, RIVET_STEP) - RIVET_STEP / 2) - 0.0026
+    t.paint(fill(d, aa), mul=0.90, height=0.0004, sub=sub)
+
+
+def beads(t, along, where, pitch, height=0.0011):
+    """The stiffening beads pressed into the control surfaces' thin skins."""
+    t.height += (height * np.exp(-((np.mod(along, pitch) - pitch / 2) / (pitch * 0.16)) ** 2) * where).astype(np.float32)
+
+
+# The texture windows of the wing (x, |y|), tailplane (x, |y|) and fin (x, z), drawing frame.
+WING_WIN = (1.90, 3.75, 0.0, 5.50)
+STAB_WIN = (6.30, 7.65, 0.0, 1.80)
+FIN_WIN = (6.80, 8.30, 0.60, 2.35)
+
+
+def sheet(win, name, draw, W=2048, H=2048):
+    x0, x1, y0, y1 = win
+    du, dv = (x1 - x0) / W, (y1 - y0) / H
+    X, V = np.meshgrid((x0 + (np.arange(W) + 0.5) * du).astype(np.float32), (y0 + (np.arange(H) + 0.5) * dv).astype(np.float32))
+    t = Tex(W, H, WHITE, rough=0.32)
+    n = fbm(X, V, 1.0, 3, seed=len(name))
+    t.rough += (n - 0.5) * 0.1
+    t.col *= (0.97 + 0.05 * n)[..., None]
+    draw(t, X, V, max(du, dv))
+    return t.save(OUT, f'T_C172S_{name}', du, dv, bump=3.0)
+
+
+def paint_surfaces():
+    """Riveted wing, tailplane and fin skins, with the ribbed skins of the moving surfaces."""
+    ALL = np.s_[:, :]
+    def wing(t, X, V, aa):
+        fr = [wing_frame(float(y)) for y in V[:, 0]]
+        le = np.array([q[0] for q in fr], np.float32)[:, None]
+        c = np.array([q[1] for q in fr], np.float32)[:, None]
+        u = (X - le) / c
+        flap = (V > P['flap'][0]) & (V < P['flap'][1]) & (u > P['shroud_u'])
+        ail = (V > P['aileron'][0]) & (V < P['aileron'][1]) & (u > P['aileron_u'])
+        fixed = ~(flap | ail)
+        beads(t, V, flap | ail, 0.115)
+        for y in np.arange(0.62, 5.3, 0.39):              # ribs
+            k = slice(max(0, int(y / 5.5 * 2048) - 8), int(y / 5.5 * 2048) + 9)
+            rivets(t, np.where(fixed[k] & (u[k] > 0.03), V[k] - y, 1.0), X[k], aa, (k, slice(None)))
+        for uf in (0.10, 0.28, 0.50, 0.68):               # spars and stringers
+            off = np.where(fixed, (u - uf) * c, 1.0)
+            rivets(t, off, V, aa, ALL)
+        for y in (0.58, 2.52, 5.24):                      # skin laps
+            t.paint(stroke(V - y, 0.003, aa) * fixed, mul=0.75, height=-0.0005)
+        t.paint(stroke((u - 0.28) * c + 0.012, 0.002, aa) * fixed, mul=0.80, height=-0.0004)
+    def stab(t, X, V, aa):
+        elev = X > P['hs_hinge']
+        beads(t, V, elev, 0.105)
+        for y in np.arange(0.2, 1.6, 0.28):
+            rivets(t, np.where(elev, 1.0, V - y), X, aa, ALL)
+        for x in (6.62, 6.86, 7.05):
+            rivets(t, X - x, V, aa, ALL)
+    def fin(t, X, V, aa):
+        xh, zh, k_h = P['rudder_hinge']
+        rud = X > xh + k_h * (V - zh)
+        beads(t, V, rud, 0.11)
+        for z in np.arange(0.98, 2.2, 0.24):
+            rivets(t, np.where(rud, 1.0, V - z), X, aa, ALL)
+        for back in (0.05, 0.25):
+            rivets(t, X - (xh + k_h * (V - zh)) + back, V, aa, ALL)
+    return {'WingSkin': sheet(WING_WIN, 'Wing', wing), 'StabSkin': sheet(STAB_WIN, 'Stab', stab), 'FinSkin': sheet(FIN_WIN, 'Fin', fin)}
+
+
+def assign_uvs(K):
+    """Plan-view UVs for the wing and tailplane skins and side-view ones for the fin and rudder."""
+    plan = lambda w: lambda co: ((co.x - w[0]) / (w[1] - w[0]), abs(co.y) / w[3])
+    side = lambda co: ((co.x - FIN_WIN[0]) / (FIN_WIN[1] - FIN_WIN[0]), (co.z - FIN_WIN[2]) / (FIN_WIN[3] - FIN_WIN[2]))
+    for names, old, new, fn in ((('Wing_', 'Flap_', 'Aileron_'), 'WingPaint', 'WingSkin', plan(WING_WIN)),
+                                (('Stab_', 'Elevator_'), 'WingPaint', 'StabSkin', plan(STAB_WIN)),
+                                (('Fin', 'Rudder'), 'TailPaint', 'FinSkin', side)):
+        for p in K.parts:
+            if p.name.startswith(names) and old in p.slots:
+                idx, to = p.slots.index(old), p.slot(new)
+                for f in p.bm.faces:
+                    if f.material_index == idx:
+                        f.material_index = to
+                        for l in f.loops:
+                            l[p.uv].uv = fn(l.vert.co)
 
 
 # ====================================================================== measurements for the game
@@ -967,6 +1066,7 @@ def main():
     build_interior(K)
     build_lights_drawing(K)
     build_tail_light(K)
+    assign_uvs(K)
     # Drawing frame -> build frame for everything so far (meshes and bones).
     for p in K.parts:
         for v in p.bm.verts:
@@ -1020,11 +1120,15 @@ def main():
         'sections': secs,
     }
 
-    bc, orm = paint_textures(xs)
-    K.material('Paint', base=(1, 1, 1), rough=0.3, tex=bc, orm=orm)
-    K.material('WingPaint', base=(0.92, 0.925, 0.93), rough=0.32)
-    K.material('TailPaint', base=(0.92, 0.925, 0.93), rough=0.32)
-    K.material('Accent', base=(0.04, 0.10, 0.27), rough=0.3)
+    fus = paint_textures(xs)
+    skins = paint_surfaces()
+    per = lambda w: ((w[1] - w[0]) / 2.5, (w[3] - w[2]) / 2.5)     # light skins ripple in small bays
+    for name, maps, ripple in (('Paint', fus, (3, 2)), ('WingSkin', skins['WingSkin'], per(WING_WIN)),
+                               ('StabSkin', skins['StabSkin'], per(STAB_WIN)), ('FinSkin', skins['FinSkin'], per(FIN_WIN))):
+        K.material(name, base=(1, 1, 1), rough=1.0, metal=1.0, tex=maps['BC'], orm=maps['ORM'], normal=maps['N'], coat=1.0, ripple=ripple)
+    K.material('WingPaint', base=(0.69, 0.70, 0.71), rough=0.32)
+    K.material('TailPaint', base=(0.69, 0.70, 0.71), rough=0.32)
+    K.material('Accent', base=(0.04, 0.10, 0.27), rough=0.3, coat=1.0)
     K.material('Glass', base=(0.06, 0.08, 0.09), rough=0.04, alpha=0.3)
     K.material('WindowFrame', base=(0.05, 0.05, 0.055), rough=0.6)
     K.material('Interior', base=(0.32, 0.31, 0.30), rough=0.85)
@@ -1034,7 +1138,7 @@ def main():
     K.material('PropBlade', base=(0.10, 0.10, 0.11), rough=0.45, metal=0.6)
     K.material('PropTip', base=(0.95, 0.95, 0.95), rough=0.4)
     K.material('Metal', base=(0.7, 0.71, 0.72), rough=0.3, metal=1.0)
-    K.material('GearPaint', base=(0.92, 0.925, 0.93), rough=0.35)
+    K.material('GearPaint', base=(0.69, 0.70, 0.71), rough=0.35)
     K.material('Chrome', base=(0.95, 0.95, 0.96), rough=0.08, metal=1.0)
     K.material('Tyre', base=(0.03, 0.03, 0.03), rough=0.85)
     K.material('Hub', base=(0.6, 0.62, 0.64), rough=0.35, metal=0.9)

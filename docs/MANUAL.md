@@ -812,11 +812,19 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   24 m apart are taken as one stand mapped two ways (a wide-body stand that can also take two
   narrow-bodies), so they don't count as each other's neighbours and only one of them is used at a
   time. SFO's 115 stands come out as 72 C, 19 D, 19 E and 5 F.
+- **Wingtip room.** OpenStreetMap's stand lines are not always drawn for the aircraft the game puts
+  on them. At JFK's gate 7 the 777's right wingtip was 2.6 m from Terminal 8, and the 777 at gate 5
+  overlapped its left wing. `FAirport::ClearStandsOfBuildings` now moves a code E or F gate stand up
+  to 8 m sideways, with its taxilane, until the wingtip is 7.5 m from the wall. If that leaves less
+  than 2 m, the stand drops to code D. Parked and AI aircraft then keep 4.5 m from each other and
+  7.5 m from the player, whose straight pushback of 60 m counts too. An aircraft that doesn't fit
+  becomes a 737 or an A320, and if that doesn't fit either the stand stays empty. At JFK this moved 3 stands,
+  gave 2 a smaller aircraft and left 5 empty, with 56 still parked. SFO keeps its 46.
 - **Parked airliners.** About 45% of the departure airport's gates (chosen by a hash of the stand
   ref, so the same ones each time) get an aircraft that fits the stand. Code C and D stands get a 737
   or an A320, and E and F stands mostly get a 777 with a narrow-body on a quarter of them. Code A
   stands get the C172. None is scaled. The player's `-Gate=` stand stays empty. SFO gets 46 (17 737s,
-  5 777s and 24 A320s). They render as static meshes without shadows, and `-NoParked` leaves them
+  4 777s and 25 A320s). They render as static meshes without shadows, and `-NoParked` leaves them
   out.
 - **Stand markings.** Each stand has its yellow lead-in line and a stop bar for each type that fits,
   labelled with the type and placed so that type's nose wheel stops on it. A red line marks the
@@ -1328,7 +1336,27 @@ blender -b --factory-startup -P Aircraft/A320_200/build.py
 blender -b --factory-startup -P Aircraft/C172S/build.py
 ```
 
-and imported with `import_aircraft.py` to `/Game/Aircraft/B737_800`, `A320_200` and `C172S`. The
+The paint is drawn by the same scripts (`livery.py`, `airliner_skin.py` and each `skin.py`), as base
+colour, roughness and metal, and normal maps:
+
+- The master material `M_AircraftPBR` has a clear coat over the paint, which mirrors the sky and the sun.
+  Bare metal has none, and it wears off where the texture is rough, as on walkways and soot. After
+  changing the master in `import_aircraft.py`, import one aircraft with `--rebuild-master` at the end
+  of the script's arguments.
+- `T_SkinRipple_N` is a tiling normal map of thin skin between frames, scaled to about a degree at most. It
+  bends reflections a little, as real panels do.
+- Airliner wings have a gloss grey edge, a darker, faintly metallic box between the spars, polished
+  slats, dark gaps round the spoilers, and panels that differ slightly in shade (`wing_paint`).
+- The C172 has rivet rows on its wing, tail and tail cone, and pressed beads on the flaps, ailerons,
+  elevator and rudder.
+- `r.SSR.Temporal=1` keeps screen-space reflections from looking grainy on the gloss.
+
+Until 31 December 2026 none of the aircraft showed its roughness, metal or normal maps. The importer
+changed copies of the mesh's material slots, so the meshes kept the FBX importer's plain materials.
+It now reads the slots back and stops with an error if one kept a plain material. In four short
+flights that alternated the old and new aircraft, the old averaged 70.7 fps and the new 71.1.
+
+The models are then imported with `import_aircraft.py` to `/Game/Aircraft/B737_800`, `A320_200` and `C172S`. The
 geometry and its sources are in `docs/737-800-geometry.md`, `docs/A320-200-geometry.md` and
 `docs/C172S-geometry.md`. The flight models are JSBSim's own 737, A320 and c172p (GPL, from its
 `aircraft` folder) with small changes marked in the files. The 737 outputs its flap angle in

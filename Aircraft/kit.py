@@ -9,6 +9,7 @@ import math, pathlib
 import bpy, bmesh
 import numpy as np
 from mathutils import Matrix, Vector
+import livery
 
 
 # ------------------------------------------------------------------ curves
@@ -184,7 +185,7 @@ class Part:
 
 
 # ------------------------------------------------------------------ materials
-def make_material(name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, tex=None, orm=None, emit=None, alpha=None, normal=None, address=None):
+def make_material(name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, tex=None, orm=None, emit=None, alpha=None, normal=None, address=None, coat=None, ripple=None):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -355,6 +356,10 @@ class Kit:
                     m[tag] = pathlib.Path(kw[key]).name
             if kw.get('emit'):
                 m['emit'] = list(kw['emit'])
+            # Clear coat over the paint, and how many times the skin ripple repeats over the UVs.
+            m['coat'] = kw.get('coat', 1.0 if 'Paint' in n else 0.0)
+            if kw.get('ripple'):
+                m['ripple'] = list(kw['ripple'])
             if kw.get('address'):
                 m['address'] = list(kw['address'])
             mats[n] = m
@@ -367,6 +372,7 @@ class Kit:
             img.pixels.foreach_set([c for _ in range(16) for c in (*rgb, 1.0)])
             img.filepath_raw = str(out_dir / f'{nm}.png'); img.file_format = 'PNG'
             img.save()
+        livery.skin_ripple(out_dir)
         bpy.ops.object.select_all(action='DESELECT')
         self.arm.select_set(True)
         for o in self.objs: o.select_set(True)

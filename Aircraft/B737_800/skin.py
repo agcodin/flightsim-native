@@ -82,7 +82,7 @@ def paint_all(B, out):
         rs = np.where(ys >= P['aileron'][0] - 0.01, 1 - P['aileron_frac'], 1 - P['flap_frac'])
         return le, te - le, rs
     tex.update(AS.wings(dict(prefix='737', window=WING_WIN, geom=wgeom, root_y=B.P['sob_y'], slat=0.05,
-                             joints=[5.55], walkway=(2.1, 5.0, 0.18, 0.62), access=(2.6, 15.8, 1.05, [(4.1, 5.6)]),
+                             joints=[5.55], spoilers=B.P['flight_spoilers'] + B.P['ground_spoilers'], spoiler_u=(0.10, 0.09), walkway=(2.1, 5.0, 0.18, 0.62), access=(2.6, 15.8, 1.05, [(4.1, 5.6)]),
                              engines=[P['eng_y']], soot_x=(17.4, 21.4)), out))
     tex['Stab'] = AS.stab(dict(prefix='737', window=STAB_WIN, le=B.hs_le, te=B.hs_te, elevator=P['elevator']), out)
     fz = [s[0] for s in B.FIN_STATIONS]
@@ -93,7 +93,7 @@ def paint_all(B, out):
         # A coral sweep up the leading edge side and the white compass star high on the fin.
         sweep = np.hypot(X - 41.0, Z - 4.0) - 6.4
         t.paint(fill(sweep, aa) * (Z > 4.6), CORAL, rough=0.2)
-        t.paint(stroke(sweep + 0.18, 0.09, aa) * (Z > 4.6), (0.945, 0.95, 0.955), rough=0.2)
+        t.paint(stroke(sweep + 0.18, 0.09, aa) * (Z > 4.6), AS.WHITE, rough=0.2)
         AS.star(t, X, Z, aa, 36.2, 8.8, 0.95, CORAL)
     tex['TailPaint'] = AS.fin(dict(prefix='737', window=FIN_WIN, le=lambda z: np.interp(z, fz, fle),
                                    te=lambda z: np.interp(z, fz, fte), rudder=P['rudder'], rudder_z0=P['rudder_z0'],

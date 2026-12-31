@@ -33,7 +33,16 @@ public:
 
 	/** The point Along metres from a runway end towards the other, Across metres to the right and Up above the surface, in world space. */
 	/** Whether a parked airliner stands at this stand (only ever at the departure airport). */
-	static bool IsStandTaken(const FAirport& Airport, const FStand& Stand);
+	static bool IsStandTaken(const FAirport& Airport, const FStand& Stand) { return ParkedType(Airport, Stand) != nullptr; }
+	/** The airliner parked at this stand, or null. It always leaves room for the ones beside it and for the player. */
+	static const struct FAircraftType* ParkedType(const FAirport& Airport, const FStand& Stand);
+	/**
+	 * Whether aircraft at two stands keep GapM between them. PushM also sweeps the first one that
+	 * far straight back, for its pushback.
+	 */
+	static bool StandsClear(const FStand& A, const struct FAircraftType& TypeA, const FStand& B, const struct FAircraftType& TypeB, double GapM, double PushM = 0);
+	/** Whether this type at the stand is clear of every parked airliner and of the player's gate. */
+	static bool FitsAmongParked(const FAirport& Airport, const FStand& Stand, const struct FAircraftType& Type);
 	/** The control tower camera's position at the airport nearest Near (within 15 km), if it has a tower or a tall building. */
 	static bool FindTowerEye(const UWorld* World, const FVector& Near, FVector& Eye);
 

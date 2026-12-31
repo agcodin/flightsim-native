@@ -9,12 +9,9 @@ The liveries are original ones for this sim, not any airline's.
 import math
 import numpy as np
 import livery
-from livery import Tex, fill, stroke, rrect, ellipse, superellipse, polygon, value_noise, fbm, F
+from livery import WHITE, WING_GREY, WING_LOWER, BARE, wing_paint, Tex, fill, stroke, rrect, ellipse, superellipse, polygon, value_noise, fbm, F
 
 GLASS = (0.04, 0.05, 0.065)
-BARE = (0.80, 0.81, 0.83)
-WING_GREY = (0.66, 0.68, 0.705)
-WING_LOWER = (0.70, 0.715, 0.73)
 FONT_TITLE = '/System/Library/Fonts/Supplemental/Arial Black.ttf'
 FONT_REG = '/System/Library/Fonts/Supplemental/Arial Bold.ttf'
 
@@ -50,7 +47,7 @@ def fuselage(cfg, out, W=8192, H=2048):
     cols = lambda x0, x1: slice(max(0, int(x0 / du)), min(W, int(x1 / du) + 2))
     c = dict(X=X, Y=Y, Z=Z, A=A, aa=aa, aaz=aaz, du=du, dv=dv, right=right, cols=cols, xs=xs, H=H, W=W)
 
-    t = Tex(W, H, cfg.get('white', (0.945, 0.95, 0.955)), rough=0.24)
+    t = Tex(W, H, cfg.get('white', WHITE), rough=0.24)
     n = fbm(X, A, 4.0, 3, seed=3)
     t.rough += (n - 0.5) * 0.08
     t.col *= (0.985 + 0.03 * n)[..., None]
@@ -190,7 +187,8 @@ def fuselage(cfg, out, W=8192, H=2048):
 # ------------------------------------------------------------------ wings
 def wings(cfg, out, N=4096):
     """cfg: window (x0, x1, y1); geom(ys) -> (le, chord, rear spar fraction) arrays; root_y; slat
-    (leading edge bare metal chord fraction); joints [y]; walkway (y0, y1, u0, u1); access (y0, y1,
+    (leading edge bare metal chord fraction); joints [y]; spoilers [(y0, y1)] and spoiler_u (see
+    livery.wing_paint); walkway (y0, y1, u0, u1); access (y0, y1,
     step, [(skip0, skip1)]); engines [y]; soot_x (x0, x1)."""
     x0, x1, y1 = cfg['window']
     xs = (x0 + (np.arange(N, dtype=F) + 0.5) / N * (x1 - x0)).astype(F)
@@ -212,7 +210,9 @@ def wings(cfg, out, N=4096):
         n = fbm(X, Yw, 3.0, 3, seed=21 + lower)
         t.rough += (n - 0.5) * 0.08
         t.col *= (0.985 + 0.03 * n)[..., None]
-        t.paint(fill((uc - cfg['slat']) * CH, du), BARE, metal=0.85, rough=0.26)
+        wing_paint(t, lower, uc, CH, RS, Yw, du, dv, on, cfg['root_y'], cfg.get('joints', ()),
+                   cfg.get('spoilers', ()), cfg.get('spoiler_u', (0.08, 0.10)))
+        t.paint(fill((uc - cfg['slat']) * CH, du), BARE, metal=1.0, rough=0.3)
         for f_, w_, m_, h_ in ((0.15, 0.006, 0.8, -0.0006), (0.34, 0.004, 0.9, -0.0003), (0.53, 0.004, 0.9, -0.0003)):
             t.paint(stroke((uc - f_) * CH, w_, du) * on, mul=m_, height=h_)
         t.paint(stroke((uc - (RS - 0.004)) * CH, 0.006, du) * on, mul=0.78, height=-0.0006)
@@ -264,7 +264,7 @@ def stab(cfg, out, N=2048):
     Yw = np.broadcast_to(ys[:, None], (N, N))
     uc = (X - le) / CH
     t = Tex(N, N, cfg.get('grey', WING_GREY), rough=0.4, metal=0.04)
-    t.paint(fill((uc - 0.08) * CH, du), BARE, metal=0.8, rough=0.28)
+    t.paint(fill((uc - 0.08) * CH, du), BARE, metal=1.0, rough=0.3)
     for f_ in (0.12, 0.70, 1 - cfg['elevator'] - 0.005):
         t.paint(stroke((uc - f_) * CH, 0.005, du), mul=0.8, height=-0.0005)
     rib = np.mod(Yw, 0.5)
@@ -296,7 +296,7 @@ def fin(cfg, out, N=4096):
     return t.save(out, f"T_{cfg['prefix']}_Fin", du, dv, bump=4.0)
 
 
-def star(t, X, Z, aa, cx, cz, r, ring_colour, colour=(0.945, 0.95, 0.955)):
+def star(t, X, Z, aa, cx, cz, r, ring_colour, colour=WHITE):
     """The fleet's compass star: four long points, four short ones, in a thin ring."""
     pts = []
     for k in range(16):

@@ -113,6 +113,8 @@ private:
 	FPlane* NewPlane(const struct FAircraftType& Type);
 	/** A type for a stand: one that fits it, picked at random. */
 	const struct FAircraftType& TypeFor(int32 Stand);
+	/** Whether an aircraft of this type at the stand is clear of the parked ones, the player and other traffic. */
+	bool HasRoom(int32 Stand, const struct FAircraftType& Type) const;
 	class AAirportActor* FindAirportActor() const;
 	void Radio(const FString& Station, const FString& Text, const FString& Spoken, const FString& Voice = TEXT("Samantha"));
 	FVector2D Local(double Lat, double Lon) const;

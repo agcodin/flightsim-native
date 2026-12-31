@@ -1103,6 +1103,7 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 			{
 				TArray<FPavement> P = FAirport::ParseOverpass(Parts->Json[0], Width);
 				TArray<FStand> St = FAirport::ParseStands(Parts->Json[1]);
+				FAirport::ClearStandsOfBuildings(St, P);
 				TArray<TArray<FVector2D>> Bd = FAirport::ParseBoundary(Parts->Json[2]);
 				TArray<FVector2D> Heli = FAirport::ParseHelipads(Parts->Json[2]);
 				AsyncTask(ENamedThreads::GameThread, [Weak, Ap, bFailed, P = MoveTemp(P), St = MoveTemp(St), Bd = MoveTemp(Bd), Heli = MoveTemp(Heli)]() mutable

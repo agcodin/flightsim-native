@@ -198,3 +198,71 @@ class Tex:
             bpy.data.images.remove(img)
             paths[suffix] = p
         return paths
+
+
+# ------------------------------------------------------------------ skin ripple
+RIPPLE_M = 5.0      # metres one repeat of the ripple covers
+
+
+def skin_ripple(out, N=1024, bays=8):
+    """T_SkinRipple_N.png: a tiling normal map of thin skin pulled slightly in or out between its
+    frames and stringers, with longer waves under that. The slopes fill the whole range, and the
+    material scales them down to a fraction of a degree, which an 8-bit aircraft map can't hold."""
+    rng = np.random.default_rng(5)
+    x = (np.arange(N, dtype=F) + 0.5) / N
+    X, Y = np.meshgrid(x, x)
+    amp = rng.uniform(-1.0, 1.0, (bays, bays)).astype(F)
+    h = amp[(Y * bays).astype(int), (X * bays).astype(int)] * (np.sin(np.pi * bays * X) * np.sin(np.pi * bays * Y)) ** 2 / bays
+    for _ in range(14):
+        kx, ky = rng.integers(-5, 6, 2)
+        k = math.hypot(kx, ky)
+        if k:
+            h += 0.10 / k * np.sin(2 * np.pi * (kx * X + ky * Y) + rng.uniform(0, 6.28)).astype(F) / 2
+    gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * N / 2
+    gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * N / 2
+    s = 0.7 / max(np.abs(gx).max(), np.abs(gy).max())
+    sx, sy = -gx * s, -gy * s
+    nrm = np.stack([sx, sy, np.sqrt(np.maximum(0.0, 1 - sx * sx - sy * sy))], axis=-1) * 0.5 + 0.5
+    img = bpy.data.images.new('T_SkinRipple_N', N, N, alpha=False)
+    img.colorspace_settings.name = 'Non-Color'
+    img.pixels.foreach_set(np.concatenate([nrm, np.ones((N, N, 1), F)], axis=2).astype(F).ravel())
+    img.filepath_raw = str(pathlib.Path(out) / 'T_SkinRipple_N.png'); img.file_format = 'PNG'
+    img.save()
+    bpy.data.images.remove(img)
+
+
+# ------------------------------------------------------------------ wing paint
+WHITE = (0.85, 0.855, 0.86)            # about 0.69 of the light, as fresh white paint reflects in photographs
+WING_GREY = (0.555, 0.57, 0.59)        # gloss grey on the edges, flaps and spoilers
+WING_BOX = (0.45, 0.465, 0.485)         # the darker, faintly metallic coating between the spars
+WING_LOWER = (0.58, 0.595, 0.61)
+BARE = (0.86, 0.865, 0.875)             # polished aluminium
+
+
+def wing_paint(t, lower, uc, CH, RS, Yw, du, dv, on, root_y, joints=(), spoilers=(), spoiler_u=(0.08, 0.10)):
+    """What every airliner wing here shares: a gloss grey wing whose box between the spars has a
+    darker metallic coating, panels that differ a little in shade, and dark gaps round the
+    spoilers. uc is the chord fraction and CH the chord per pixel, RS the rear spar's fraction."""
+    # The upper box stops at the spoilers' front edge.
+    back = RS - (0.0 if lower else spoiler_u[0] + 0.004)
+    box = np.maximum((0.15 - uc) * CH, (uc - back) * CH)
+    inside = fill(box, du) * on
+    if not lower:
+        t.paint(inside, WING_BOX, rough=0.46, metal=0.35)
+    # Each panel was painted, patched and polished on its own.
+    span = np.floor((Yw - root_y) / 1.24).astype(np.int64)
+    chord = np.digitize(uc, [0.15, 0.34, 0.53]) + 4 * (uc > back)
+    shade = np.random.default_rng(23 + lower).random((64, 8)).astype(F)[span % 64, chord % 8]
+    t.col *= (1 + (shade - 0.5) * 0.06 * on)[..., None]
+    t.rough += (shade - 0.5) * 0.06 * on
+    # Dirt gathers along the spars and joints and trails aft from them.
+    for f_ in (0.15, 0.34, 0.53):
+        aft = (uc - f_) * CH
+        t.paint(((aft > 0) * np.exp(-np.maximum(aft, 0) / 0.12)).astype(F) * on, mul=0.93)
+    for yj in joints:
+        t.paint(np.exp(-np.abs(Yw - yj) / 0.05).astype(F) * inside, mul=0.92)
+    if not lower:
+        for y0, y1 in spoilers:
+            sd = np.maximum.reduce([y0 - Yw, Yw - y1, (RS - spoiler_u[0] - uc) * CH, (uc - RS - spoiler_u[1]) * CH])
+            t.paint(np.exp(-np.abs(sd) / 0.06).astype(F), mul=0.86, ao=0.8)
+            t.paint(stroke(sd, 0.022, du), mul=0.35, height=-0.0015, ao=0.5)

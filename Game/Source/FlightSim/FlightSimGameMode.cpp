@@ -921,12 +921,14 @@ bool AFlightSimGameMode::PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D
 	FString GateRef;
 	FParse::Value(FCommandLine::Get(), TEXT("Gate="), GateRef);
 	const FStand* Stand = GateRef.IsEmpty() ? nullptr : A->FindStand(GateRef);
+	FString PlayerId;
+	FParse::Value(FCommandLine::Get(), TEXT("Aircraft="), PlayerId);
 	for (int32 Pass = 0; Pass < 2 && !Stand; ++Pass)
 	{
 		Best = 1e30;
 		for (const FStand& St : A->Stands)
 		{
-			if ((Pass == 0 && !St.bHasGate) || AAirportActor::IsStandTaken(*A, St))
+			if ((Pass == 0 && (!St.bHasGate || !AAirportActor::FitsAmongParked(*A, St, FAircraftType::Find(PlayerId)))) || AAirportActor::IsStandTaken(*A, St))
 			{
 				continue;
 			}

@@ -18,6 +18,7 @@ import bpy, bmesh
 import numpy as np
 from mathutils import Vector, Matrix
 import kit
+import livery
 from kit import pchip, cosine_space, supercritical, symmetric, section_loop, rigid, mirror, smoothstep
 
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
@@ -1000,11 +1001,16 @@ def main():
     # spinner the other way, and the plan and side view windows not at all, so filtering never
     # pulls the tail's soot onto the nose or the lip's metal onto the nozzle.
     address = {'Paint': ('clamp', 'wrap'), 'Nacelle': ('wrap', 'clamp'), 'Spinner': ('wrap', 'clamp')}
+    # How many times the skin ripple repeats over each texture (u, v).
+    per = lambda w: ((w[1] - w[0]) / livery.RIPPLE_M, w[-1] / livery.RIPPLE_M)
+    ripple = {'Paint': (round(L / livery.RIPPLE_M), 4), 'WingUpper': per(skin.WING_WIN), 'WingLower': per(skin.WING_WIN),
+              'Stab': per(skin.STAB_WIN), 'TailPaint': ((skin.FIN_WIN[1] - skin.FIN_WIN[0]) / livery.RIPPLE_M, (skin.FIN_WIN[3] - skin.FIN_WIN[2]) / livery.RIPPLE_M),
+              'Nacelle': (2, 1)}
     for name, maps in tex.items():
         K.material(name, base=(1, 1, 1), rough=1.0, metal=1.0, tex=maps['BC'], orm=maps['ORM'], normal=maps['N'],
-                   address=address.get(name, ('clamp', 'clamp')))
-    K.material('WingPaint', base=(0.42, 0.45, 0.48), rough=0.42, metal=0.05)
-    K.material('EnginePaint', base=(0.82, 0.83, 0.85), rough=0.3)
+                   address=address.get(name, ('clamp', 'clamp')), coat=1.0, ripple=ripple.get(name))
+    K.material('WingPaint', base=(0.27, 0.286, 0.308), rough=0.4, metal=0.04)
+    K.material('EnginePaint', base=(0.69, 0.70, 0.71), rough=0.3)
     K.material('BareMetal', base=(0.62, 0.63, 0.66), rough=0.3, metal=0.9)
     K.material('Inlet', base=(0.5, 0.52, 0.55), rough=0.35, metal=0.7)
     K.material('DarkMetal', base=(0.03, 0.03, 0.035), rough=0.5, metal=0.6)

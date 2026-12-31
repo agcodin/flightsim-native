@@ -174,7 +174,19 @@ AAirportActor* ATrafficActor::FindAirportActor() const
 const FAircraftType& ATrafficActor::TypeFor(int32 Stand)
 {
 	const TCHAR Code = Airport->Stands.IsValidIndex(Stand) ? Airport->Stands[Stand].Code : 'C';
-	return FAircraftType::ForStand(Code, uint32(Rng.RandRange(0, 9999)));
+	const uint32 Seed = uint32(Rng.RandRange(0, 9999));
+	const FAircraftType& First = FAircraftType::ForStand(Code, Seed);
+	// PickStand made sure a narrowbody has room.
+	return Code < 'C' || !Airport->Stands.IsValidIndex(Stand) || HasRoom(Stand, First) ? First : FAircraftType::Find(Seed % 2 ? TEXT("737") : TEXT("A320"));
+}
+
+bool ATrafficActor::HasRoom(int32 Stand, const FAircraftType& Type) const
+{
+	const FStand& St = Airport->Stands[Stand];
+	return AAirportActor::FitsAmongParked(*Airport, St, Type) && !Planes.ContainsByPredicate([&](const FPlane& Pl)
+	{
+		return Pl.Type && Pl.Stand != Stand && Airport->Stands.IsValidIndex(Pl.Stand) && !AAirportActor::StandsClear(St, Type, Airport->Stands[Pl.Stand], *Pl.Type, 4.5);
+	});
 }
 
 void ATrafficActor::Radio(const FString& Station, const FString& Text, const FString& Spoken, const FString& Voice)
@@ -390,7 +402,7 @@ int32 ATrafficActor::PickFreeStand() const
 		const FStand& St = Airport->Stands[K];
 		auto Busy = [&](int32 I) { return AAirportActor::IsStandTaken(*Airport, Airport->Stands[I]) || Airport->Stands[I].Ref.Equals(PlayerGate, ESearchCase::IgnoreCase)
 			|| Planes.ContainsByPredicate([&](const FPlane& Pl) { return Pl.Stand == I; }); };
-		if (!St.bHasGate || Busy(K) || St.Overlaps.ContainsByPredicate(Busy))
+		if (!St.bHasGate || Busy(K) || St.Overlaps.ContainsByPredicate(Busy) || !HasRoom(K, FAircraftType::Find(TEXT("737"))))
 		{
 			continue;
 		}

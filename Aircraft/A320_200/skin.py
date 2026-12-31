@@ -70,7 +70,7 @@ def paint_all(B, out):
         rs = np.array([B.rear_spar(float(y)) for y in ys], F)
         return le, te - le, rs
     tex.update(AS.wings(dict(prefix='A320', window=WING_WIN, geom=wgeom, root_y=P['sob_y'], slat=0.05,
-                             joints=[6.45], walkway=(2.2, 5.1, 0.2, 0.6), access=(2.6, 16.3, 1.1, [(5.0, 6.6)]),
+                             joints=[6.45], spoilers=P['spoilers'], spoiler_u=(0.09, 0.10), walkway=(2.2, 5.1, 0.2, 0.6), access=(2.6, 16.3, 1.1, [(5.0, 6.6)]),
                              engines=[P['eng_y']], soot_x=(15.4, 19.0)), out))
     hy = [r[0] for r in P['hs_stations']]; hle = [r[1] for r in P['hs_stations']]; hte = [r[2] for r in P['hs_stations']]
     tex['Stab'] = AS.stab(dict(prefix='A320', window=STAB_WIN, le=lambda y: np.interp(y, hy, hle),
@@ -82,7 +82,7 @@ def paint_all(B, out):
     def fin_art(t, X, Z, aa):
         sweep = np.hypot(X - 39.5, Z - 4.0) - 6.6
         t.paint(fill(sweep, aa), AMBER, rough=0.25)
-        t.paint(stroke(sweep + 0.18, 0.09, aa), (0.945, 0.95, 0.955), rough=0.25)
+        t.paint(stroke(sweep + 0.18, 0.09, aa), AS.WHITE, rough=0.25)
         AS.star(t, X, Z, aa, 34.3, 9.3, 0.95, AMBER)
     tex['TailPaint'] = AS.fin(dict(prefix='A320', window=FIN_WIN, le=fle, te=fte, rudder=P['rudder'],
                                    rudder_z0=P['rudder_z0'], base=TEAL, design=fin_art, rough=0.3), out)

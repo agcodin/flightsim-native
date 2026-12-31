@@ -616,6 +616,92 @@ void FAirport::AssignStandCodes(TArray<FStand>& Out)
 	}
 }
 
+void FAirport::ClearStandsOfBuildings(TArray<FStand>& Stands, TArray<FPavement>& Pavements)
+{
+	constexpr double ClearM = 7.5, MostM = 8.0;
+	int32 Moved = 0;
+	for (FStand& S : Stands)
+	{
+		if (!S.bHasGate || S.Code < 'E')
+		{
+			continue;
+		}
+		// The nearest wall on each side, beside where the wings and the engines are.
+		const double Half = FStand::CodeSpanM('E') / 2, H = FMath::DegreesToRadians(S.HeadingDeg);
+		const FVector2D Fwd(FMath::Sin(H), FMath::Cos(H)), Right(Fwd.Y, -Fwd.X);
+		double Room[2] = { 1e9, 1e9 };   // left, right
+		for (const FPavement& B : Pavements)
+		{
+			if (B.Kind != FPavement::EKind::Building || B.LonLat.IsEmpty() || B.MinHeightM > 12.0)
+			{
+				continue;
+			}
+			for (int32 K = 0; K + 1 < B.LonLat.Num(); ++K)
+			{
+				const FVector2D P = Geo::ToLocal(S.Lat, S.Lon, B.LonLat[K].Y, B.LonLat[K].X), Q = Geo::ToLocal(S.Lat, S.Lon, B.LonLat[K + 1].Y, B.LonLat[K + 1].X);
+				if (FMath::Min(P.Size(), Q.Size()) > 400.0)
+				{
+					continue;
+				}
+				const int32 Steps = FMath::Clamp(FMath::CeilToInt32(FVector2D::Distance(P, Q) / 2.0), 1, 400);
+				for (int32 I = 0; I <= Steps; ++I)
+				{
+					const FVector2D At = FMath::Lerp(P, Q, double(I) / Steps);
+					const double Aft = -FVector2D::DotProduct(At, Fwd), Across = FVector2D::DotProduct(At, Right);
+					if (Aft > 28.0 && Aft < 54.0 && FMath::Abs(Across) > 12.0)
+					{
+						double& Side = Room[Across > 0 ? 1 : 0];
+						Side = FMath::Min(Side, FMath::Abs(Across) - Half);
+					}
+				}
+			}
+		}
+		const int32 Tight = Room[1] < Room[0] ? 1 : 0;
+		if (Room[Tight] >= ClearM)
+		{
+			continue;
+		}
+		// Never closer to the other side than this one ends up.
+		const double Move = FMath::Min3(ClearM - Room[Tight], MostM, (Room[1 - Tight] - Room[Tight]) / 2);
+		if (Room[Tight] + Move < 2.0)
+		{
+			S.Code = 'D';   // no room for a 777 even so
+		}
+		if (Move < 0.5)
+		{
+			continue;
+		}
+		double Lat2, Lon2;
+		Geo::Offset(S.Lat, S.Lon, S.HeadingDeg + (Tight == 1 ? -90.0 : 90.0), Move, Lat2, Lon2);
+		// The taxilane leading in goes with it, less and less out to 60 m from the tail.
+		const FVector2D Shift = Right * (Tight == 1 ? -Move : Move), Tail = Fwd * -60.0;
+		for (FPavement& T : Pavements)
+		{
+			if (T.Kind != FPavement::EKind::Taxiway)
+			{
+				continue;
+			}
+			for (FVector2D& LL : T.LonLat)
+			{
+				const FVector2D At = Geo::ToLocal(S.Lat, S.Lon, LL.Y, LL.X);
+				const double Share = 1.0 - FVector2D::Distance(At, Tail) / 60.0;
+				if (Share > 0)
+				{
+					LL = Geo::FromLocal(S.Lat, S.Lon, At + Shift * FMath::Min(1.0, Share * 2.0));
+				}
+			}
+		}
+		S.Lat = Lat2;
+		S.Lon = Lon2;
+		++Moved;
+		UE_LOG(LogTemp, Log, TEXT("Stand %s: wingtip %.1f m from a wall, moved %.1f m %s"), *S.Ref, Room[Tight], Move, Tight == 1 ? TEXT("left") : TEXT("right"));
+	}
+	if (Moved)
+	{
+		UE_LOG(LogTemp, Log, TEXT("%d stands moved away from buildings"), Moved);
+	}
+}
+
 double FStand::CodeSpanM(TCHAR Code)
 {
 	switch (Code)

@@ -12,15 +12,12 @@ paint_all(B) takes the build script's globals (section, wing_frame, P, ...) and 
 import math
 import numpy as np
 import livery
-from livery import Tex, fill, stroke, rrect, ellipse, superellipse, polygon, value_noise, fbm, F
+from livery import WHITE, WING_GREY, WING_LOWER, BARE, wing_paint, Tex, fill, stroke, rrect, ellipse, superellipse, polygon, value_noise, fbm, F
 
 NAVY = (0.035, 0.105, 0.26)
 SKY = (0.20, 0.53, 0.85)
-WHITE = (0.945, 0.95, 0.955)
 BELLY = (0.75, 0.765, 0.78)
 GLASS = (0.04, 0.05, 0.065)
-WING_GREY = (0.66, 0.68, 0.705)
-BARE = (0.80, 0.81, 0.83)
 
 # The texture windows the builder's planar UVs use (metres in the build frame).
 WING_WIN = (23.0, 51.0, 33.0)          # x from, x to, |y| to
@@ -118,7 +115,7 @@ def fuselage(B, out):
         x += P['window_pitch']
     # The radome, a shade off the fuselage's white and a little rougher.
     cs = cols(0, 2.3)
-    t.paint(fill(X[:, cs] - 2.1, du), (0.925, 0.93, 0.935), rough=0.3, sub=(slice(None), cs))
+    t.paint(fill(X[:, cs] - 2.1, du), (0.83, 0.835, 0.84), rough=0.3, sub=(slice(None), cs))
 
     # Doors (both sides): the gap round each, the seal line inside it, its window and handle.
     wz = P['window_z']
@@ -223,12 +220,13 @@ def wings(B, out):
     streaks = value_noise(X / 5.0, Yw, 0.4, seed=11)
     paths = {}
     for name, lower in (('WingUpper', False), ('WingLower', True)):
-        t = Tex(N, N, (0.70, 0.715, 0.73) if lower else WING_GREY, rough=0.44 if lower else 0.4, metal=0.04)
+        t = Tex(N, N, WING_LOWER if lower else WING_GREY, rough=0.44 if lower else 0.4, metal=0.04)
         n = fbm(X, Yw, 3.0, 3, seed=21 + lower)
         t.rough += (n - 0.5) * 0.08
         t.col *= (0.985 + 0.03 * n)[..., None]
+        wing_paint(t, lower, uc, CH, RS, Yw, du, dv, on, 3.1, (8.7, 11.0, 16.0, 22.7, 27.3), B['P']['spoilers'])
         # Bare aluminium leading edge (the slats and the fixed edge ahead of the front spar).
-        t.paint(fill((uc - 0.125) * CH, du), BARE, metal=0.85, rough=0.26)
+        t.paint(fill((uc - 0.125) * CH, du), BARE, metal=1.0, rough=0.3)
         # Spars, skin joints, rib rows and the panel joints at the planform's breaks.
         for f_, w_, m_, h_ in ((0.15, 0.006, 0.8, -0.0006), (0.34, 0.004, 0.9, -0.0003), (0.53, 0.004, 0.9, -0.0003)):
             t.paint(stroke((uc - f_) * CH, w_, du) * on, mul=m_, height=h_)
@@ -280,7 +278,7 @@ def stab(B, out):
     Yw = np.broadcast_to(ys[:, None], (N, N))
     uc = (X - le) / CH
     t = Tex(N, N, WING_GREY, rough=0.4, metal=0.04)
-    t.paint(fill((uc - 0.08) * CH, du), BARE, metal=0.8, rough=0.28)
+    t.paint(fill((uc - 0.08) * CH, du), BARE, metal=1.0, rough=0.3)
     for f_ in (0.12, 0.70, 1 - P['elevator'] - 0.005):
         t.paint(stroke((uc - f_) * CH, 0.005, du), mul=0.8, height=-0.0005)
     rib = np.mod(Yw, 0.5)
@@ -344,7 +342,7 @@ def nacelle(B, out):
     dv = np.abs(np.gradient(Srow))[:, None] + 1e-5
     top = np.minimum(U, 1 - U) * 2 * np.pi * Rrow[:, None]          # metres round from the top line
     bot = np.abs(U - 0.5) * 2 * np.pi * Rrow[:, None]               # from the bottom line
-    t = Tex(W, H, (0.93, 0.935, 0.94), rough=0.27)
+    t = Tex(W, H, WHITE, rough=0.27)
     n = fbm(U * 12.0, S, 1.5, 3, seed=41)
     t.rough += (n - 0.5) * 0.06
     t.paint(fill(S - 0.16, dv), (0.84, 0.85, 0.87), metal=1.0, rough=0.15)

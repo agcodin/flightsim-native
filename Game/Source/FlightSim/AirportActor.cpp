@@ -469,20 +469,151 @@ int32 AAirportActor::SetStopBars(const FString& RunwayIdent, double Lat, double 
 	return Changed;
 }
 
-bool AAirportActor::IsStandTaken(const FAirport& Airport, const FStand& Stand)
+bool AAirportActor::StandsClear(const FStand& A, const FAircraftType& TypeA, const FStand& B, const FAircraftType& TypeB, double GapM, double PushM)
 {
-	FString PlayerGate;
-	FParse::Value(FCommandLine::Get(), TEXT("Gate="), PlayerGate);
-	auto Picked = [&](const FStand& S) { return S.bHasGate && GetTypeHash(S.Ref) % 100 < 45; };
-	if (!IsDeparture(Airport) || FParse::Param(FCommandLine::Get(), TEXT("NoParked")) || !Picked(Stand) || Stand.Ref.Equals(PlayerGate, ESearchCase::IgnoreCase))
+	const FVector2D Between = Geo::ToLocal(A.Lat, A.Lon, B.Lat, B.Lon);
+	if (Between.Size() > 180.0 + PushM)
+	{
+		return true;
+	}
+	// Each aircraft as circles along the fuselage, wings and tailplane, in metres from A's nose.
+	struct FDisc { FVector2D At; double R; };
+	auto Outline = [](const FVector2D& Nose, double HeadingDeg, const FAircraftType& T)
+	{
+		const double H = FMath::DegreesToRadians(HeadingDeg), Half = T.SpanM() / 2, L = T.LengthM(), W = T.HalfWidth();
+		const FVector2D Fwd(FMath::Sin(H), FMath::Cos(H)), Right(Fwd.Y, -Fwd.X);
+		TArray<FDisc> Out;
+		auto Add = [&](double Aft, double Across, double R) { Out.Add({ Nose - Fwd * Aft + Right * Across, R }); };
+		for (double X = W; X < L; X += W)
+		{
+			Add(X, 0, W);
+		}
+		const double RootX = T.MainGearX - 0.08 * T.SpanM(), TipX = T.Lights.Num() ? T.Lights[0].X : RootX;
+		for (int32 K = 1; K <= 12; ++K)
+		{
+			const double F = K / 12.0, R = FMath::Lerp(0.10, 0.02, F) * T.SpanM();
+			for (const double Side : { -1.0, 1.0 })
+			{
+				Add(FMath::Lerp(RootX, TipX, F), Side * (Half * F - R * F), R);
+				Add(L * 0.95, Side * Half * 0.38 * F, 0.03 * T.SpanM());
+			}
+		}
+		return Out;
+	};
+	const TArray<FDisc> Pa = Outline(FVector2D::ZeroVector, A.HeadingDeg, TypeA), Pb = Outline(Between, B.HeadingDeg, TypeB);
+	const double Ha = FMath::DegreesToRadians(A.HeadingDeg);
+	for (double Back = 0; Back <= PushM; Back += 5.0)
+	{
+		const FVector2D Shift = FVector2D(FMath::Sin(Ha), FMath::Cos(Ha)) * -Back;
+		for (const FDisc& P : Pa)
+		{
+			for (const FDisc& Q : Pb)
+			{
+				if (FVector2D::DistSquared(P.At + Shift, Q.At) < FMath::Square(P.R + Q.R + GapM))
+				{
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
+namespace
+{
+	/** The player's stand (null without -Gate= at this airport) and aircraft. */
+	const FStand* PlayerStandAt(const FAirport& Airport, const FAircraftType*& Type)
+	{
+		FString Gate, Id;
+		FParse::Value(FCommandLine::Get(), TEXT("Gate="), Gate);
+		FParse::Value(FCommandLine::Get(), TEXT("Aircraft="), Id);
+		Type = &FAircraftType::Find(Id);
+		return Gate.IsEmpty() || !IsDeparture(Airport) ? nullptr : Airport.FindStand(Gate);
+	}
+	// The wingtip room between parked airliners, and what the player gets, whose pushback also
+	// needs a clear way straight back.
+	constexpr double ParkedGapM = 4.5, PlayerGapM = 7.5, PlayerPushM = 60.0;
+}
+
+const FAircraftType* AAirportActor::ParkedType(const FAirport& Airport, const FStand& Stand)
+{
+	if (!IsDeparture(Airport) || FParse::Param(FCommandLine::Get(), TEXT("NoParked")))
+	{
+		return nullptr;
+	}
+	// Worked out once for the airport's stands and the player's setup, in the stands' order.
+	static TArray<const FAircraftType*> Types;
+	static FString For;
+	const FAircraftType* PlayerType;
+	const FStand* Player = PlayerStandAt(Airport, PlayerType);
+	const FString Key = FString::Printf(TEXT("%s %p %d %d %s"), *Airport.Icao, Airport.Stands.GetData(), Airport.Stands.Num(), Player ? int32(Player - Airport.Stands.GetData()) : -1, *PlayerType->Id);
+	if (Key != For)
+	{
+		For = Key;
+		Types.Init(nullptr, Airport.Stands.Num());
+		int32 Smaller = 0, Empty = 0;
+		for (int32 K = 0; K < Airport.Stands.Num(); ++K)
+		{
+			const FStand& S = Airport.Stands[K];
+			const uint32 Hash = GetTypeHash(S.Ref);
+			if (!S.bHasGate || Hash % 100 >= 45 || &S == Player)
+			{
+				continue;
+			}
+			// Of stands drawn over each other, only the first picked one is taken, and none over the player's.
+			if (S.Overlaps.ContainsByPredicate([&](int32 O) { return Types.IsValidIndex(O) && (Types[O] || &Airport.Stands[O] == Player); }))
+			{
+				continue;
+			}
+			auto Fits = [&](const FAircraftType& T)
+			{
+				if (Player && !StandsClear(*Player, *PlayerType, S, T, PlayerGapM, PlayerPushM))
+				{
+					return false;
+				}
+				for (int32 J = 0; J < K; ++J)
+				{
+					if (Types[J] && !StandsClear(S, T, Airport.Stands[J], *Types[J], ParkedGapM))
+					{
+						return false;
+					}
+				}
+				return true;
+			};
+			// The type picked for the stand, else a narrowbody, else nobody.
+			const FAircraftType& First = FAircraftType::ForStand(S.Code, Hash);
+			const FAircraftType& Narrow = FAircraftType::Find((Hash / 100) % 2 ? TEXT("737") : TEXT("A320"));
+			if (Fits(First))
+			{
+				Types[K] = &First;
+			}
+			else if (S.Code >= 'C' && Fits(Narrow))
+			{
+				Types[K] = &Narrow;
+				++Smaller;
+			}
+			else
+			{
+				++Empty;
+			}
+		}
+		UE_LOG(LogTemp, Log, TEXT("%s: %d stands got a smaller airliner and %d were left empty for wingtip room"), *Airport.Icao, Smaller, Empty);
+	}
+	const int32 Index = int32(&Stand - Airport.Stands.GetData());
+	return Types.IsValidIndex(Index) ? Types[Index] : nullptr;
+}
+
+bool AAirportActor::FitsAmongParked(const FAirport& Airport, const FStand& Stand, const FAircraftType& Type)
+{
+	const FAircraftType* PlayerType;
+	const FStand* Player = PlayerStandAt(Airport, PlayerType);
+	if (Player && Player != &Stand && !StandsClear(*Player, *PlayerType, Stand, Type, PlayerGapM, PlayerPushM))
 	{
 		return false;
 	}
-	// Of stands drawn over each other, only the first picked one is taken, and none over the player's.
-	const int32 Index = int32(&Stand - Airport.Stands.GetData());
-	for (const int32 O : Stand.Overlaps)
+	for (const FStand& O : Airport.Stands)
 	{
-		if (Airport.Stands.IsValidIndex(O) && ((O < Index && Picked(Airport.Stands[O])) || Airport.Stands[O].Ref.Equals(PlayerGate, ESearchCase::IgnoreCase)))
+		if (const FAircraftType* T = &O != &Stand ? ParkedType(Airport, O) : nullptr; T && !StandsClear(Stand, Type, O, *T, ParkedGapM))
 		{
 			return false;
 		}
@@ -1814,7 +1945,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			continue;
 		}
 		const uint32 Hash = GetTypeHash(St.Ref);
-		if (!IsStandTaken(Airport, St))
+		const FAircraftType* Here = ParkedType(Airport, St);
+		if (!Here)
 		{
 			// Spare equipment beside terminal stands, outside the restraint line and clear of the
 			// bridges and the stand beside it: a cart train or a tug at about every second stand.
@@ -1831,7 +1963,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			}
 			continue;
 		}
-		const FAircraftType& T = FAircraftType::ForStand(St.Code, Hash);
+		const FAircraftType& T = *Here;
 		USkeletalMesh* Model = LoadObject<USkeletalMesh>(nullptr, *T.Mesh);
 		if (!Model)
 		{

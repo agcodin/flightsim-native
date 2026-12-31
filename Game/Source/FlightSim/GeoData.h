@@ -133,6 +133,8 @@ struct FAirport
 	 */
 	/** Each stand's code letter and pitch from its neighbours' spacing (see ParseStands). */
 	static void AssignStandCodes(TArray<FStand>& Stands);
+	/** Moves stands for wide bodies up to 8 m sideways, and the taxilane to them, away from a building closer than 7.5 m to the wingtip. */
+	static void ClearStandsOfBuildings(TArray<FStand>& Stands, TArray<FPavement>& Pavements);
 	static void ParseGreenery(const FString& Json, TArray<TArray<FVector2D>>& Woods, TArray<TArray<FVector2D>>& Parks, TArray<FVector2D>& Trees);
 	/** Stands and their gates from the same answer. Any thread. */
 	static TArray<FStand> ParseStands(const FString& Json);

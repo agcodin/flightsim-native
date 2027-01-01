@@ -108,6 +108,7 @@ public:
 		FRotator Rot;
 		FString Text;
 		FColor Colour;
+		double SizeM = 0;   // letter height, or 0 for a taxiway sign's
 	};
 	TArray<FSignLegend> WaitingLegends;
 	void StepSignTexts();

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GeoData.h"
+#include "TaxiwayShape.h"
 #include "Algo/Reverse.h"
 
 /**
@@ -17,6 +18,7 @@ struct FMeshBuilder
 	TArray<int32> I;
 	TArray<FVector> N;
 	TArray<FLinearColor> C;
+	TArray<FVector2D> UV;   // only as far as the last textured quad; see PadUV
 
 	void Quad(const FVector& A, const FVector& B, const FVector& Cc, const FVector& D, const FVector& Up, const FLinearColor& Col)
 	{
@@ -28,6 +30,17 @@ struct FMeshBuilder
 		// front for these meshes. (Checked by rendering: the other order is culled.)
 		I.Append({ Base, Base + 1, Base + 2, Base, Base + 2, Base + 3 });
 	}
+
+	/** An upright quad from A to B along the bottom and Cc to D back along the top, U0 to U1 across it and V0 to V1 up it. */
+	void QuadUV(const FVector& A, const FVector& B, const FVector& Cc, const FVector& D, const FVector& Up, const FLinearColor& Col, double U0, double U1, double V0, double V1)
+	{
+		PadUV();
+		Quad(A, B, Cc, D, Up, Col);
+		UV.Append({ FVector2D(U0, V0), FVector2D(U1, V0), FVector2D(U1, V1), FVector2D(U0, V1) });
+	}
+
+	/** Gives every vertex without a texture coordinate a zero one. */
+	void PadUV() { UV.SetNumZeroed(V.Num()); }
 };
 
 /**
@@ -85,6 +98,39 @@ struct FPavedBuilder
 			const FVector2D P0 = A + Dir * (Len * K / Pieces), P1 = A + Dir * (Len * (K + 1) / Pieces);
 			Tri(P0 - R * HalfWidth, P0 + R * HalfWidth, P1 + R * HalfWidth, Dz, Col);
 			Tri(P0 - R * HalfWidth, P1 + R * HalfWidth, P1 - R * HalfWidth, Dz, Col);
+		}
+	}
+
+	/** A strip between two lines of matching points, one colour each. */
+	void Strip(const TArray<FVector2D>& Left, const TArray<FVector2D>& Right, double Dz, const FLinearColor& ColLeft, const FLinearColor& ColRight)
+	{
+		const int32 Base = Out.V.Num();
+		for (int32 K = 0; K < Left.Num(); ++K)
+		{
+			Out.V.Append({ World(Left[K], Dz), World(Right[K], Dz) });
+			Out.N.Append({ Up, Up });
+			Out.C.Append({ ColLeft, ColRight });
+		}
+		for (int32 K = 0; K + 1 < Left.Num(); ++K)
+		{
+			const int32 L0 = Base + 2 * K, R0 = L0 + 1, L1 = L0 + 2, R1 = L0 + 3;
+			// On the inside of a turn tighter than the strip is wide, a triangle can fold over itself.
+			auto Face = [&](int32 A, int32 B, int32 C, const FVector2D& Pa, const FVector2D& Pb, const FVector2D& Pc)
+			{
+				const bool bFolded = FVector2D::CrossProduct(Pb - Pa, Pc - Pa) < 0;
+				Out.I.Append({ A, bFolded ? C : B, bFolded ? B : C });
+			};
+			Face(L0, R0, R1, Left[K], Right[K], Right[K + 1]);
+			Face(L0, R1, L1, Left[K], Right[K + 1], Left[K + 1]);
+		}
+	}
+
+	/** An unbroken line along P, from Left metres left of it to Right metres right of it, mitred at the bends. */
+	void Ribbon(const TArray<FVector2D>& P, double Left, double Right, double Dz, const FLinearColor& Col)
+	{
+		if (P.Num() >= 2)
+		{
+			Strip(TaxiwayShape::Offset(P, -Left), TaxiwayShape::Offset(P, Right), Dz, Col, Col);
 		}
 	}
 
@@ -187,6 +233,31 @@ inline void AddBox(FPavedBuilder& B, const FVector2D& Centre, const FVector2D& D
 	TopCol.A = BottomCol.A = Col.A;
 	B.Out.Quad(B.World(P[0], Z1), B.World(P[1], Z1), B.World(P[2], Z1), B.World(P[3], Z1), Up, TopCol);
 	B.Out.Quad(B.World(P[0], Z0), B.World(P[3], Z0), B.World(P[2], Z0), B.World(P[1], Z0), -Up, BottomCol);
+}
+
+/** An upright post or drum with flat sides, the first side facing Dir, from Z0 to Z1 above the airport surface. */
+inline void AddPrism(FPavedBuilder& B, const FVector2D& Centre, const FVector2D& Dir, double Radius, int32 Sides, double Z0, double Z1, const FLinearColor& Col)
+{
+	TArray<FVector2D> P;
+	const double First = FMath::Atan2(Dir.Y, Dir.X) - UE_DOUBLE_PI / Sides;
+	for (int32 K = 0; K < Sides; ++K)
+	{
+		const double A = First + K * UE_DOUBLE_TWO_PI / Sides;
+		P.Add(Centre + Radius * FVector2D(FMath::Cos(A), FMath::Sin(A)));
+	}
+	const FVector Up = (B.World(Centre, Z1 + 1.0) - B.World(Centre, Z1)).GetSafeNormal();
+	FLinearColor TopCol = Col * 1.1f, BottomCol = Col * 0.6f;
+	TopCol.A = BottomCol.A = Col.A;
+	for (int32 K = 0; K < Sides; ++K)
+	{
+		const FVector2D& A = P[K];
+		const FVector2D& C = P[(K + 1) % Sides];
+		const FVector2D Mid = (A + C) / 2;
+		const FVector Normal = (B.World(Mid + (Mid - Centre).GetSafeNormal(), Z0) - B.World(Mid, Z0)).GetSafeNormal();
+		B.Out.Quad(B.World(A, Z0), B.World(C, Z0), B.World(C, Z1), B.World(A, Z1), Normal, Col);
+		B.Out.Quad(B.World(Centre, Z1), B.World(A, Z1), B.World(C, Z1), B.World(Centre, Z1), Up, TopCol);
+		B.Out.Quad(B.World(Centre, Z0), B.World(C, Z0), B.World(A, Z0), B.World(Centre, Z0), -Up, BottomCol);
+	}
 }
 
 /**

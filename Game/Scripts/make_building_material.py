@@ -1,8 +1,15 @@
 """Creates /Game/Materials/M_Building, the airport and city buildings' material: the mesh's vertex
 colour with a facade drawn in world space on the walls, and windows that light up at night.
 
-The walls' vertex alpha picks the facade (see AddBuilding in MeshBuild.h and WallColour in
-CityScenery.cpp):
+The walls' vertex alpha picks the facade (see AddBuilding in MeshBuild.h, AddTerminal in
+TerminalBuild.cpp and WallColour in CityScenery.cpp). The first four are a terminal's, and are laid
+out by the mesh's texture coordinates, so that panes start at corners and floors at the floor:
+  below 0.36   the service level (0.34): u counts 1.5 m panels from 8 times the bay's kind (0 louvres,
+               1 a roller door, 2 a door and a window strip, 3 offices), v is metres above the apron
+  below 0.40   metal cladding (0.38): u counts panels, v is metres
+  below 0.44   the glass hall (0.42): u counts panes, v is metres above its floor. Through the glass
+               are the hall's ceiling lights, floor and back wall, in perspective
+  below 0.48   solar panels and skylights (0.46): u counts panels, v runs 0 to 1 over two of them
   below 0.555  curtain wall: glass panes 1.6 m wide between aluminium mullions, an opaque
                spandrel band at each 3.6 m floor (terminals 0.5, tall city buildings 0.52)
   below 0.68   punched windows, 3.2 m by 3.6 m cells (offices and towers 0.6, houses 0.66)
@@ -45,7 +52,108 @@ float3 n = normalize(Nrm);
 float3 Col = C.rgb;
 float Glass = 0.0, Open = 0.0, H = 0.0, Density = 0.0;
 float3 Solid = Col;
-if (abs(n.z) > 0.5)
+float Mirror = 0.0;            // how much of the glass's colour is a mirror's
+float3 Hall = float3(0, 0, 0); // light from the hall behind the glass
+bool Terminal = A < 0.48;
+if (Terminal)
+{
+    float u = UV.x, v = UV.y;
+    float wu = max(abs(ddx(u)), abs(ddy(u))), wv = max(abs(ddx(v)), abs(ddy(v)));
+    float fu = abs(frac(u + 0.5) - 0.5);      // panels to the nearest joint
+    // A thin line of half width w at distance d, as wide as a pixel at least and fainter to match.
+    #define THIN(d, w, px) ((1.0 - smoothstep(max(w, px) * 0.6, max(w, px) * 1.3, d)) * saturate((w) / max(w, px)))
+    float streak = frac(sin(dot(floor(float2(u * 3.0, 1.0)), float2(41.3, 17.7))) * 9341.7);
+    if (A < 0.36)
+    {
+        float kind = floor(u / 8.0 + 0.01), x = u - 8.0 * kind;
+        float joint = max(THIN(fu, 0.012, wu), THIN(abs(frac(v / 1.15 + 0.5) - 0.5) * 1.15, 0.015, wv));
+        Solid = Col * (1.0 - 0.35 * joint) * (0.92 + 0.10 * streak);
+        Solid *= 1.0 - 0.45 * saturate(1.0 - v / 0.55);          // splash and grime along the bottom
+        float inDoor = step(1.0, x) * step(x, 4.0) * step(v, 3.5);
+        if (kind > 0.5 && kind < 1.5)
+        {
+            // A roller door: slats, a dark frame and a yellow bumper either side.
+            float slat = 0.5 + 0.5 * sin(v * 52.0);
+            float3 door = lerp(float3(0.34, 0.35, 0.35), float3(0.25, 0.26, 0.27), lerp(slat, 0.5, saturate(wv * 20.0)));
+            float frame = step(0.92, x) * step(x, 4.08) * step(v, 3.62) * (1.0 - inDoor);
+            Solid = lerp(Solid, door, inDoor);
+            Solid = lerp(Solid, v < 1.1 ? float3(0.55, 0.36, 0.02) : float3(0.06, 0.06, 0.06), frame);
+        }
+        else if (kind > 1.5 && kind < 2.5)
+        {
+            float door = step(0.35, x) * step(x, 1.0) * step(v, 2.15);
+            Solid = lerp(Solid, float3(0.10, 0.14, 0.20), door);
+            Glass = step(1.6, x) * step(x, 5.6) * step(2.5, v) * step(v, 3.6) * step(0.04, fu);
+        }
+        else if (kind > 2.5)
+        {
+            Glass = step(0.5, x) * step(x, 5.5) * step(1.0, v) * step(v, 3.3) * step(0.04, fu);
+        }
+        else
+        {
+            float louvre = step(3.2, x) * step(x, 5.0) * step(1.6, v) * step(v, 3.2);
+            Solid = lerp(Solid, Solid * (0.35 + 0.25 * frac(v * 9.0)), louvre * (1.0 - saturate(wv * 4.0)) + louvre * 0.6 * saturate(wv * 4.0));
+        }
+        H = frac(sin(dot(floor(Pos.xy / 900.0), float2(12.9898, 78.233))) * 43758.5453);
+        Density = 1.0;
+    }
+    else if (A < 0.40)
+    {
+        float joint = max(THIN(fu, 0.010, wu), THIN(abs(frac(v / 1.25 + 0.5) - 0.5) * 1.25, 0.014, wv));
+        float tone = frac(sin(dot(floor(float2(u, v / 1.25)), float2(27.6, 57.5))) * 43758.5);
+        Solid = Col * (0.97 + 0.05 * tone) * (1.0 - 0.45 * joint) * (1.0 - 0.10 * streak * saturate(1.0 - frac(v / 11.0)));
+    }
+    else if (A < 0.44)
+    {
+        // Two storeys behind the glass, 5.4 m each, with a slab's edge between them.
+        const float Storey = 5.4;
+        float fv = frac(v / Storey) * Storey;
+        float mull = THIN(fu, 0.022, wu);
+        float rail = max(THIN(abs(fv - 2.7), 0.035, wv), THIN(abs(fv - 1.05), 0.02, wv));
+        float slab = 1.0 - smoothstep(0.42, 0.42 + max(wv, 0.01), fv);
+        Glass = saturate(1.0 - max(mull, rail)) * (1.0 - slab);
+        Solid = lerp(float3(0.30, 0.31, 0.32), Col * 0.45, slab);
+        Mirror = 0.55;
+        // Where the line of sight meets the hall's ceiling, floor or back wall.
+        float3 d = normalize(Pos - Eye);
+        float3 t = normalize(float3(-n.y, n.x, 0.0));
+        float into = max(-dot(d, n), 0.02), side = dot(d, t);
+        float back = 14.0 / into;
+        float flat_ = abs(d.z) < 1e-4 ? 1e5 : (d.z > 0.0 ? (Storey - 0.3 - fv) : (0.45 - fv)) / d.z;
+        flat_ = max(flat_, 0.0);
+        float far = min(back, flat_);
+        float along = dot(Pos, t) / 100.0 + side * far, deep = into * far;
+        float soft = saturate(0.02 * far);
+        if (back < flat_)
+        {
+            float shop = frac(sin(floor(along / 7.0) * 91.7) * 4375.5);
+            Hall = lerp(float3(0.20, 0.18, 0.15), float3(0.16, 0.19, 0.23), shop) * (0.6 + 0.8 * step(0.55, shop));
+        }
+        else if (d.z > 0.0)
+        {
+            float strip = smoothstep(0.38, 0.46, abs(frac(along / 3.0) - 0.5)) * step(0.15, frac(deep / 4.0));
+            Hall = float3(0.16, 0.16, 0.15) + float3(1.0, 0.93, 0.80) * lerp(strip * 0.9, 0.16, soft);
+        }
+        else
+        {
+            // Seats and people near the window, as dark shapes on the pale floor.
+            float seat = step(0.45, frac(sin(dot(floor(float2(along / 0.8, deep / 1.4)), float2(12.99, 78.23))) * 43758.5)) * step(frac(deep / 4.2), 0.5);
+            Hall = lerp(float3(0.17, 0.165, 0.155), float3(0.05, 0.05, 0.06), lerp(seat, 0.3, soft));
+        }
+        Hall *= 1.0 / (1.0 + 0.05 * deep);
+        H = frac(sin(dot(floor(float2(u, v / Storey)) + floor(Pos.xy / 900.0), float2(12.9898, 78.233))) * 43758.5453);
+    }
+    else
+    {
+        float line_ = max(THIN(fu, 0.025, wu), THIN(min(abs(v - 0.5), min(v, 1.0 - v)), 0.02, wv));
+        float cellu = THIN(abs(frac(u * 6.0 + 0.5) - 0.5), 0.03, wu * 6.0);
+        Glass = 1.0 - line_;
+        Solid = float3(0.35, 0.36, 0.37);
+        Mirror = 0.15;
+        Hall = Col * (1.0 + 0.5 * cellu);
+    }
+}
+else if (abs(n.z) > 0.5)
 {
     // Roofs: faint panels 8 m square, a little lighter or darker each.
     float2 cell = floor(Pos.xy / 800.0);
@@ -101,6 +209,11 @@ else if (A < 0.75)
     }
 }
 float3 GlassCol = Col * 0.3 + float3(0.012, 0.018, 0.026) * (0.8 + 0.4 * H);
+if (Terminal && A >= 0.40)
+{
+    // The glass shows the hall faintly by day, under a mirror image of the sky and the apron.
+    GlassCol = A < 0.44 ? Hall * 0.55 + float3(0.05, 0.065, 0.075) * (0.9 + 0.2 * H) : Hall;
+}
 """
 
 OUTPUTS = {
@@ -110,8 +223,11 @@ OUTPUTS = {
               'return lerp(lerp(0.8, 0.95, Open), 0.06, Glass);'),
     'Spec': (unreal.CustomMaterialOutputType.CMOT_FLOAT1,
              'return lerp(0.5, 1.0, Glass);'),
+    'Metal': (unreal.CustomMaterialOutputType.CMOT_FLOAT1,
+              'return Glass * Mirror;'),
     'Glow': (unreal.CustomMaterialOutputType.CMOT_FLOAT3, """
 if (Night <= 0.001) return float3(0, 0, 0);
+if (Terminal && A >= 0.40) return A < 0.44 ? Hall * float3(1.0, 0.86, 0.66) * Glass * Night * 0.30 : float3(0, 0, 0);
 float lit = Density > 1.5 ? 0.55 + 0.25 * H : step(1.0 - 0.55 * Density, H);
 float3 warm = lerp(float3(1.0, 0.68, 0.38), float3(0.8, 0.88, 1.0), step(0.75, frac(H * 7.13)));
 if (Density > 1.5) warm = float3(0.95, 0.74, 0.48) * 0.28;
@@ -123,6 +239,7 @@ PROPERTY = {
     'Base': unreal.MaterialProperty.MP_BASE_COLOR,
     'Rough': unreal.MaterialProperty.MP_ROUGHNESS,
     'Spec': unreal.MaterialProperty.MP_SPECULAR,
+    'Metal': unreal.MaterialProperty.MP_METALLIC,
     'Glow': unreal.MaterialProperty.MP_EMISSIVE_COLOR,
 }
 
@@ -130,12 +247,14 @@ colour = node(unreal.MaterialExpressionVertexColor, -1100, 0)
 pos = node(unreal.MaterialExpressionWorldPosition, -1100, 250)
 nrm = node(unreal.MaterialExpressionVertexNormalWS, -1100, 400)
 night = node(unreal.MaterialExpressionScalarParameter, -1100, 550, parameter_name='Night', default_value=0.0)
+uv = node(unreal.MaterialExpressionTextureCoordinate, -1100, 700)
+eye = node(unreal.MaterialExpressionCameraPositionWS, -1100, 850)
 for row, (name, (kind, tail)) in enumerate(OUTPUTS.items()):
     custom = node(unreal.MaterialExpressionCustom, -500, row * 200)
     custom.set_editor_property('output_type', kind)
     custom.set_editor_property('description', name)
     inputs = []
-    for n in ('C', 'A', 'Pos', 'Nrm', 'Night'):
+    for n in ('C', 'A', 'Pos', 'Nrm', 'Night', 'UV', 'Eye'):
         ci = unreal.CustomInput()
         ci.set_editor_property('input_name', n)
         inputs.append(ci)
@@ -146,6 +265,8 @@ for row, (name, (kind, tail)) in enumerate(OUTPUTS.items()):
     link(pos, custom, 'Pos')
     link(nrm, custom, 'Nrm')
     link(night, custom, 'Night')
+    link(uv, custom, 'UV')
+    link(eye, custom, 'Eye')
     if not lib.connect_material_property(custom, '', PROPERTY[name]):
         raise RuntimeError(f'could not connect {name}')
 lib.recompile_material(mat)

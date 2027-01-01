@@ -18,6 +18,7 @@
 #include "ProceduralMeshComponent.h"
 #include "Algo/Reverse.h"
 #include "MeshBuild.h"
+#include "TerminalBuild.h"
 #include "AircraftTypes.h"
 #include "AircraftPawn.h"
 #include "GroundVehicles.h"
@@ -27,7 +28,9 @@ using namespace FlightMesh;
 namespace
 {
 	constexpr double UuPerM = 100.0;                // Unreal units per metre
-	const FLinearColor Asphalt(0.035f, 0.035f, 0.038f);
+	// The alpha of the ground colours tells M_Pavement what they are: 0 grass and gravel, 0.35 a
+	// runway, 0.5 to 0.6 a taxiway and its shoulder, 1 concrete.
+	const FLinearColor Asphalt(0.052f, 0.051f, 0.050f, 0.35f);
 	const FLinearColor Paint(0.75f, 0.75f, 0.72f);
 
 	/** A runway's straight frame in world space, bent down to follow the Earth's curve. */
@@ -110,9 +113,10 @@ namespace
 	}
 
 
-	const FLinearColor TaxiAsphalt(0.045f, 0.045f, 0.047f);
-	const FLinearColor ApronConcrete(0.13f, 0.13f, 0.125f);
-	const FLinearColor Yellow(0.8f, 0.55f, 0.02f);
+	const FLinearColor TaxiAsphalt(0.100f, 0.099f, 0.095f, 0.5f);
+	const FLinearColor ShoulderAsphalt(0.135f, 0.132f, 0.125f, 0.6f);
+	const FLinearColor ApronConcrete(0.185f, 0.179f, 0.165f);
+	const FLinearColor Yellow(0.72f, 0.46f, 0.03f), LineBlack(0.012f, 0.012f, 0.012f);
 
 
 	/** The aircraft a stand of this code letter is laid out for: its bridges rest for it. */
@@ -253,7 +257,7 @@ void AAirportActor::SetLightBrightness(double Brightness)
 	}
 	for (USpotLightComponent* F : Floods)
 	{
-		F->SetIntensity(float(22000.0 * Night));
+		F->SetIntensity(float(15500.0 * Night));
 		F->SetVisibility(Night > 0.3);
 	}
 	for (UMaterialInstanceDynamic* Glow : LightMaterials)
@@ -283,7 +287,7 @@ void AAirportActor::StepSignTexts()
 		T->SetRelativeLocationAndRotation(Sign.Pos, Sign.Rot);
 		T->SetHorizontalAlignment(EHTA_Center);
 		T->SetVerticalAlignment(EVRTA_TextCenter);
-		T->SetWorldSize(float(SignGlyphM * UuPerM));
+		T->SetWorldSize(float((Sign.SizeM > 0.0 ? Sign.SizeM : SignGlyphM) * UuPerM));
 		T->SetTextRenderColor(Sign.Colour);
 		if (SignTextMaterial)
 		{
@@ -647,7 +651,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	SetActorLabel(FString::Printf(TEXT("Airport %s"), *Icao));
 #endif
 
-	FMeshBuilder Paved, Marks;
+	FMeshBuilder Paved, Marks, WearMarks;   // WearMarks: tyre marks and oil, drawn over the rest
 	FVector Centre = FVector::ZeroVector;
 	for (const FRunway& R : Airport.Runways)
 	{
@@ -667,8 +671,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		const double L = F.Length, HW = R.WidthM / 2;
 		auto P = [&](double T, double D, double Z) { return F.At(T, D, Z) - Centre; };
 		// Mown grass, or packed gravel and dirt, a little darker and smoother than the field around.
-		const FLinearColor Surface = R.Surface == FRunway::ESurface::Grass ? FLinearColor(0.062f, 0.105f, 0.036f)
-			: R.Surface == FRunway::ESurface::Gravel ? FLinearColor(0.2f, 0.18f, 0.14f) : Asphalt;
+		const FLinearColor Surface = R.Surface == FRunway::ESurface::Grass ? FLinearColor(0.062f, 0.105f, 0.036f, 0.0f)
+			: R.Surface == FRunway::ESurface::Gravel ? FLinearColor(0.2f, 0.18f, 0.14f, 0.0f) : Asphalt;
 
 		// Pavement in 100 m strips, 1.5 m wider than the runway each side.
 		const int32 Strips = FMath::Max(1, FMath::CeilToInt32(L / 100.0));
@@ -796,7 +800,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				}
 			}
 
-			// Tyre rubber where the jets touch down, under the paint: thin dark streaks 8 to 40 m long
+			// Tyre rubber where the jets touch down, over the paint: soft dark streaks 8 to 40 m long
 			// along the main gear tracks, about 5 m either side of the centreline, thickest 300 to
 			// 600 m past the threshold, so the touchdown zone reads as used.
 			if (L > 1500)
@@ -810,9 +814,27 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 					const double Side = Rng.FRand() < 0.5 ? -1.0 : 1.0;
 					const double D = Side * Track + (Rng.FRandRange(-1.0, 1.0) + Rng.FRandRange(-1.0, 1.0)) * 1.6;
 					const double Drift = Rng.FRandRange(-0.25, 0.25);
-					const FLinearColor Rubber = Asphalt * Rng.FRandRange(0.3, 0.75);
-					auto Q = [&](double T, double Dd) { return End == 0 ? P(T, Dd, 0.02) : P(L - T, -Dd, 0.02); };
-					Marks.Quad(Q(T0, D - W / 2), Q(T0, D + W / 2), Q(T0 + Len, D + Drift + W / 2), Q(T0 + Len, D + Drift - W / 2), F.Up, Rubber);
+					const FLinearColor Rubber(float(Rng.FRandRange(0.15, 0.5)), 0, 0), Clean(0, 0, 0);
+					auto Q = [&](double T, double Dd) { return End == 0 ? P(T, Dd, 0.05) : P(L - T, -Dd, 0.05); };
+					// Darkest down the middle of the streak and fading to nothing at its sides and ends.
+					const double Tm = T0 + Len / 2, Dm = D + Drift / 2;
+					const FVector Mid = Q(Tm, Dm), Near = Q(T0, D), Far = Q(T0 + Len, D + Drift);
+					for (const double S : { -1.0, 1.0 })
+					{
+						const FVector Out = Q(Tm, Dm + S * W);
+						const int32 Base = WearMarks.V.Num();
+						WearMarks.V.Append({ Near, Mid, Far, Out });
+						WearMarks.N.Append({ F.Up, F.Up, F.Up, F.Up });
+						WearMarks.C.Append({ Clean, Rubber, Clean, Clean });
+						if (S > 0)
+						{
+							WearMarks.I.Append({ Base, Base + 3, Base + 1, Base + 1, Base + 3, Base + 2 });
+						}
+						else
+						{
+							WearMarks.I.Append({ Base, Base + 1, Base + 3, Base + 1, Base + 2, Base + 3 });
+						}
+					}
 				}
 			}
 
@@ -1074,7 +1096,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 		return G.At + Up * (Dz * UuPerM);
 	};
-	FPavedBuilder Surface{ Taxi, World, Up }, Lines{ TaxiMarks, World, Up };
+	FPavedBuilder Surface{ Taxi, World, Up }, Lines{ TaxiMarks, World, Up }, Wear{ WearMarks, World, Up };
 	TArray<TPair<FVector2D, FVector2D>> RunwayAxes;
 	for (const FRunway& R : Airport.Runways)
 	{
@@ -1090,8 +1112,9 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	TArray<FSignSpot> SignSpots;
 	// Runway holding positions, painted once the text helper exists: where the line crosses the
 	// taxiway, the taxiway's direction away from the runway, its half width and the runway's name.
-	struct FHoldPaint { FVector2D X, Back; double HW; FString Name; };
+	struct FHoldPaint { FVector2D X, Back; double HW; FString Name; int32 Runway; double Side; };
 	TArray<FHoldPaint> HoldPaints;
+	TArray<TArray<FVector2D>> HoldPaths;   // the centreline leading away from each holding line, for its dashed borders
 	struct FNamePaint { FVector2D X, Ahead; FString Ref; double HW; };
 	TArray<FNamePaint> NamePaints;
 	int32 LeadCount = 0;
@@ -1100,26 +1123,36 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// Green centreline lights belong to the big airports with low visibility operations, which here
 	// means a runway of 2,400 m or more. Everywhere else the taxiways get blue edge lights.
 	const bool bTaxiCentreLights = Airport.Runways.ContainsByPredicate([](const FRunway& R) { return R.LengthM >= 2400 && R.WidthM >= 45; });
-	struct FTaxiBand { FVector2D A, B; double HW; int32 Way; FBox2D Near; };   // Near: its reach, for a quick test
 	Stage(TEXT("runway lights"));
-	TArray<FTaxiBand> TaxiBands;
+	TaxiwayShape::FBands TaxiBands;
+	struct FTaxiWay { TArray<FVector2D> P; double HW, Shoulder; int32 Way; bool bEnds[2]; };
+	TArray<FTaxiWay> TaxiWays;
 	TArray<TPair<FVector2D, int32>> EdgeLights;   // candidate blue lights and their way
 	TArray<TArray<FVector2D>> ApronOutlines;
 	struct FFireStation { TArray<FVector2D> Outline; double HeightM; };
 	TArray<FFireStation> FireStations;
 	TArray<TArray<FVector2D>> BuildingOutlines;
-	// Taxiway nodes shared by two or more ways, or the ends of ways: junctions, which get a wide
-	// paved fillet as on the real airfield, so turns and crossings aren't bare grass at the corners.
-	TMap<FIntPoint, int32> TaxiNodeUse;
+	// Which taxiways meet at each mapped point, and every paved area.
+	TaxiwayShape::FNodes TaxiNodes;
+	TaxiwayShape::FAreas PavedAreas;
 	for (const FPavement& Pv : Airport.Pavements)
 	{
+		if (Pv.Kind == FPavement::EKind::Building)
+		{
+			continue;
+		}
+		TArray<FVector2D> P;
+		for (const FVector2D& LL : Pv.LonLat)
+		{
+			P.Add(Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X));
+		}
 		if (Pv.Kind == FPavement::EKind::Taxiway)
 		{
-			for (const FVector2D& LL : Pv.LonLat)
-			{
-				const FVector2D L = Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X);
-				TaxiNodeUse.FindOrAdd(FIntPoint(FMath::RoundToInt32(L.X), FMath::RoundToInt32(L.Y)))++;
-			}
+			TaxiNodes.Add(P, Pv.WidthM / 2);
+		}
+		else
+		{
+			PavedAreas.Add(MoveTemp(P));
 		}
 	}
 	// Taxilanes across an apron carry no centreline lights: the apron's floodlights light them.
@@ -1233,7 +1266,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 					UE_LOG(LogTemp, Log, TEXT("TOWER at world %s, cab floor %.0f m"), *GetActorTransform().TransformPosition(World(Mid, 0.0)).ToString(), H);
 				}
 			}
-			NumBuildings += AddBuilding(Roofs, MoveTemp(P), Pv);
+			NumBuildings += Pv.Use == FPavement::EUse::Terminal && Pv.HeightM > 5.0 ? AddTerminal(Roofs, MoveTemp(P), Pv) : AddBuilding(Roofs, MoveTemp(P), Pv);
 			continue;
 		}
 		if (Pv.IsArea())
@@ -1256,32 +1289,40 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		// lines, and without them the photo's grass showed right up to the yellow edge. They sit under
 		// the aprons, so taxilanes across an apron keep the apron's concrete either side.
 		const double Shoulder = Pv.Kind == FPavement::EKind::Taxiway ? FMath::Clamp(Pv.WidthM / 3.0, 2.0, 7.5) : 0.0;
-		const FLinearColor ShoulderAsphalt = TaxiAsphalt * 1.2f;
-		if (Shoulder > 0.0)
+		// OpenStreetMap's points joined by straight lines made every curve a string of corners, so
+		// the centreline is drawn as a smooth curve through them, as it is painted.
+		const int32 Way = TaxiWays.Num();
+		P = TaxiwayShape::Smooth(P, TaxiNodes);
+		if (P.Num() < 2)
 		{
-			for (int32 K = 0; K + 1 < P.Num(); ++K)
-			{
-				Surface.Band(P[K], P[K + 1], HW + Shoulder, -0.17, ShoulderAsphalt);
-			}
-			for (int32 K = 0; K < P.Num(); ++K)
-			{
-				const int32* Use = TaxiNodeUse.Find(FIntPoint(FMath::RoundToInt32(P[K].X), FMath::RoundToInt32(P[K].Y)));
-				const bool bJunction = (Use && *Use > 1) || K == 0 || K == P.Num() - 1;
-				Surface.Disc(P[K], HW + Shoulder + (bJunction ? 4.0 : 0.0), -0.17, ShoulderAsphalt);
-				if (bJunction)
-				{
-					Surface.Disc(P[K], HW + 6.0, -0.09, TaxiAsphalt);   // the fillet: wider full-strength pavement in the corners
-				}
-			}
+			continue;
 		}
+		const TArray<FVector2D> Fine = TaxiwayShape::Resample(P, 40.0);
+		Surface.Ribbon(Fine, HW + Shoulder, HW + Shoulder, -0.17, ShoulderAsphalt);
+		Surface.Ribbon(Fine, HW, HW, -0.08, TaxiAsphalt);
+		FTaxiWay& Tw = TaxiWays.Add_GetRef({ P, HW, Shoulder, Way, { false, false } });
+		for (const int32 E : { 0, 1 })
+		{
+			// Round where another taxiway meets this end, to fill the wedge outside the bend, and
+			// square where the taxiway stops.
+			const FVector2D X = E ? P.Last() : P[0];
+			const TArray<TaxiwayShape::FNodes::FArm>* Arms = TaxiNodes.Arms.Find(TaxiwayShape::NodeKey(X));
+			if (Arms && Arms->Num() > 1)
+			{
+				Surface.Disc(X, HW + Shoulder, -0.17, ShoulderAsphalt);
+				Surface.Disc(X, HW, -0.08, TaxiAsphalt);
+			}
+			Tw.bEnds[E] = Arms && Arms->Num() == 2;
+		}
+		// A black border either side of the yellow line, as on pale pavement.
+		const TArray<FVector2D> Line = TaxiwayShape::Resample(P, 40.0);
+		Lines.Ribbon(Line, 0.30, 0.30, -0.055, LineBlack);
+		Lines.Ribbon(Line, 0.15, 0.15, -0.035, Yellow);
+		TaxiBands.Add(P, HW, Way);
 		double Carry = 0;  // metres to the next green centreline light, every 30 m along the way
-		const int32 Way = NamedWays.Num() + TaxiBands.Num();
 		for (int32 K = 0; K + 1 < P.Num(); ++K)
 		{
-			Surface.Band(P[K], P[K + 1], HW, -0.08, TaxiAsphalt);
-			Lines.Band(P[K], P[K + 1], 0.15, -0.04, Yellow);
 			const double Len = FVector2D::Distance(P[K], P[K + 1]);
-			TaxiBands.Add({ P[K], P[K + 1], HW, Way, FBox2D(FVector2D::Min(P[K], P[K + 1]), FVector2D::Max(P[K], P[K + 1])).ExpandBy(HW + 1.0) });
 			if (!bTaxiCentreLights)
 			{
 				// Blue edge lights 1 m outside the pavement, every 30 m or closer on short pieces.
@@ -1316,11 +1357,6 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			}
 			Carry -= Len;
 		}
-		for (const FVector2D& Node : P)
-		{
-			Surface.Disc(Node, HW, -0.08, TaxiAsphalt);
-		}
-
 		// Hold-short lines where the taxiway crosses a line parallel to a runway: two dashed lines
 		// on the runway side, two solid on the taxiway side.
 		for (int32 Ri = 0; Ri < Airport.Runways.Num(); ++Ri)
@@ -1346,6 +1382,23 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 						continue;
 					}
 					const FVector2D Away = Left * Side;
+					{
+						// The centreline back from the holding line, round its bends.
+						TArray<FVector2D> Path{ X };
+						const bool bForward = FVector2D::DotProduct(P[K + 1] - P[K], Away) > 0;
+						for (int32 J = bForward ? K + 1 : K; P.IsValidIndex(J); J += bForward ? 1 : -1)
+						{
+							Path.Add(P[J]);
+						}
+						HoldPaths.Add(MoveTemp(Path));
+					}
+					// Curves from both sides of an exit cross the line almost together. One holding
+					// position serves them all, or its dashes would be painted over each other out of step.
+					if (HoldPaints.ContainsByPredicate([&](const FHoldPaint& H)
+						{ return H.Runway == Ri && H.Side == Side && FVector2D::Distance(H.X, X) < FMath::Max(H.HW, HW) * 1.2; }))
+					{
+						continue;
+					}
 					// A runway holding position sign on the left as the pilot taxis towards the
 					// runway, with the taxiway's location sign outboard of it. The runway end whose
 					// threshold is to the pilot's left is named first, as in "10R-28L".
@@ -1364,7 +1417,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 						{
 							Back = -Back;
 						}
-						HoldPaints.Add({ X, Back, HW, SignSpots.Last().Panels.Last().Text });
+						HoldPaints.Add({ X, Back, HW, SignSpots.Last().Panels.Last().Text, Ri, Side });
 					}
 					const double Span = HW * 1.1;
 					// A red stop bar set in the taxiway 2 m short of the holding line, and a pair
@@ -1384,23 +1437,194 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 						const FVector At = World(X + Away * 5.0 + U * Edge * (Span + 3.0), 0.8);
 						Guards.Add({ Light(Amber, At, 0.3), At, Edge > 0 });
 					}
+					Lines.Band(X + Away * 0.675 - U * (Span + 0.15), X + Away * 0.675 + U * (Span + 0.15), 0.975, -0.055, LineBlack);
 					for (int32 L = 0; L < 4; ++L)
 					{
 						const FVector2D O = X + Away * (L * 0.45);
 						if (L >= 2)
 						{
-							Lines.Band(O - U * Span, O + U * Span, 0.15, -0.04, Yellow);
+							Lines.Band(O - U * Span, O + U * Span, 0.15, -0.03, Yellow);
 							continue;
 						}
 						for (double S = -Span; S < Span; S += 1.8)
 						{
-							Lines.Band(O + U * S, O + U * FMath::Min(S + 0.9, Span), 0.15, -0.04, Yellow);
+							Lines.Band(O + U * S, O + U * FMath::Min(S + 0.9, Span), 0.15, -0.03, Yellow);
 						}
 					}
 				}
 			}
 		}
 	}
+	// The corners where taxiways meet, paved on a curve between the two edges, and the curve's edge line.
+	struct FCorner { FVector2D C, A, B; TArray<FVector2D> Arc; };
+	TArray<FCorner> Corners;
+	for (const TPair<FIntPoint, TArray<TaxiwayShape::FNodes::FArm>>& Node : TaxiNodes.Arms)
+	{
+		if (Node.Value.Num() < 3)
+		{
+			continue;
+		}
+		TArray<TaxiwayShape::FNodes::FArm> Arms = Node.Value;
+		Arms.Sort([](const TaxiwayShape::FNodes::FArm& A, const TaxiwayShape::FNodes::FArm& B) { return FMath::Atan2(A.Dir.Y, A.Dir.X) < FMath::Atan2(B.Dir.Y, B.Dir.X); });
+		const FVector2D Meet = Node.Value[0].At;
+		for (int32 K = 0; K < Arms.Num(); ++K)
+		{
+			const TaxiwayShape::FNodes::FArm& A = Arms[K];
+			const TaxiwayShape::FNodes::FArm& B = Arms[(K + 1) % Arms.Num()];
+			const double Cross = FVector2D::CrossProduct(A.Dir, B.Dir), Gap = FMath::Atan2(Cross, FVector2D::DotProduct(A.Dir, B.Dir));
+			if (Gap < 0.7 || Gap > 2.45)
+			{
+				continue;
+			}
+			const double Reach = FMath::Min3(18.0 / FMath::Tan(Gap / 2), A.Length * 0.6, B.Length * 0.6), Shoulder = FMath::Clamp(FMath::Min(A.HalfWidth, B.HalfWidth) * 2.0 / 3.0, 2.0, 7.5);
+			const double Radius = Reach * FMath::Tan(Gap / 2);
+			for (const bool bShoulder : { true, false })
+			{
+				// Where A's left edge meets B's right edge, and the circle that touches both.
+				const double Wa = A.HalfWidth + (bShoulder ? Shoulder : 0.0), Wb = B.HalfWidth + (bShoulder ? Shoulder : 0.0);
+				const double R = bShoulder ? FMath::Max(Radius - Shoulder, 2.0) : Radius, T = R / FMath::Tan(Gap / 2);
+				const FVector2D Ea = Meet + FVector2D(-A.Dir.Y, A.Dir.X) * Wa, Eb = Meet + FVector2D(B.Dir.Y, -B.Dir.X) * Wb;
+				const FVector2D C = Ea + A.Dir * (FVector2D::CrossProduct(Eb - Ea, B.Dir) / Cross);
+				const FVector2D Mid = C + (A.Dir + B.Dir).GetSafeNormal() * (R / FMath::Sin(Gap / 2));
+				const double A0 = FMath::Atan2(C.Y + A.Dir.Y * T - Mid.Y, C.X + A.Dir.X * T - Mid.X);
+				const double Sweep = -(UE_DOUBLE_PI - Gap);
+				TArray<FVector2D> Arc, Inner;
+				for (int32 S = 0; S <= 12; ++S)
+				{
+					const FVector2D D(FMath::Cos(A0 + Sweep * S / 12), FMath::Sin(A0 + Sweep * S / 12));
+					Arc.Add(Mid + D * R);
+					Inner.Add(Mid + D * (R + 0.3));
+				}
+				for (int32 S = 0; S < 12; ++S)
+				{
+					Surface.Tri(C, Arc[S], Arc[S + 1], bShoulder ? -0.17 : -0.08, bShoulder ? ShoulderAsphalt : TaxiAsphalt);
+				}
+				if (!bShoulder && R > 4.0)
+				{
+					Corners.Add({ C, Arc[0], Arc.Last(), Inner });
+				}
+			}
+		}
+	}
+	// The double yellow line along each taxiway's edge, with a black border, left out where the edge
+	// is on another taxiway, an apron or a runway. At the big airports, yellow bars across the
+	// shoulder every 30 m show that it isn't for aircraft.
+	{
+		auto OpenEdge = [&](const FVector2D& X, int32 Way)
+		{
+			return !TaxiBands.Covers(X, Way, 0.6) && !PavedAreas.Contains(X) && !RunwayAxes.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& Ax)
+				{ return FMath::PointDistToSegment(FVector(X, 0), FVector(Ax.Key, 0), FVector(Ax.Value, 0)) < 31.0; });
+		};
+		auto EdgeLine = [&](TArray<FVector2D>& Run)
+		{
+			if (Run.Num() >= 3)
+			{
+				Run = TaxiwayShape::Simplify(Run);
+				Lines.Ribbon(Run, 0.34, 0.34, -0.055, LineBlack);
+				Lines.Ribbon(Run, 0.225, -0.075, -0.035, Yellow);
+				Lines.Ribbon(Run, -0.075, 0.225, -0.035, Yellow);
+			}
+			Run.Reset();
+		};
+		TMap<FIntPoint, TArray<int32>> CornerCells;
+		auto CornerCell = [](const FVector2D& X) { return FIntPoint(FMath::FloorToInt32(X.X / 60.0), FMath::FloorToInt32(X.Y / 60.0)); };
+		for (int32 K = 0; K < Corners.Num(); ++K)
+		{
+			const FIntPoint At = CornerCell(Corners[K].C);
+			for (int32 Dx = -1; Dx <= 1; ++Dx)
+			{
+				for (int32 Dy = -1; Dy <= 1; ++Dy)
+				{
+					CornerCells.FindOrAdd(At + FIntPoint(Dx, Dy)).Add(K);
+				}
+			}
+			TArray<FVector2D> Run;
+			for (const FVector2D& X : Corners[K].Arc)
+			{
+				if (OpenEdge(X, -1))
+				{
+					Run.Add(X);
+				}
+				else
+				{
+					EdgeLine(Run);
+				}
+			}
+			EdgeLine(Run);
+		}
+		for (const FTaxiWay& Tw : TaxiWays)
+		{
+			if (Tw.HW < 5.0)
+			{
+				continue;
+			}
+			const TArray<FVector2D> Fine = TaxiwayShape::Resample(Tw.P, 2.0);
+			for (const double Side : { -1.0, 1.0 })
+			{
+				const TArray<FVector2D> Edge = TaxiwayShape::Offset(Fine, Side * (Tw.HW - 0.3));
+				TArray<FVector2D> Run;
+				double ToBar = 15.0;
+				for (int32 K = 0; K < Edge.Num(); ++K)
+				{
+					const FVector2D& X = Edge[K];
+					bool bOpen = OpenEdge(X, Tw.Way);
+					if (const TArray<int32>* Near = bOpen ? CornerCells.Find(CornerCell(X)) : nullptr)
+					{
+						bOpen = !Near->ContainsByPredicate([&](int32 C)
+						{
+							const FCorner& Cn = Corners[C];
+							return FMath::PointDistToSegment(FVector(X, 0), FVector(Cn.C, 0), FVector(Cn.A, 0)) < 0.8 || FMath::PointDistToSegment(FVector(X, 0), FVector(Cn.C, 0), FVector(Cn.B, 0)) < 0.8;
+						});
+					}
+					if (!bOpen)
+					{
+						EdgeLine(Run);
+						continue;
+					}
+					Run.Add(X);
+					ToBar -= K > 0 ? FVector2D::Distance(Fine[K], Fine[K - 1]) : 0.0;
+					if (bTaxiCentreLights && Tw.Shoulder > 4.0 && ToBar < 0.0 && K > 0)
+					{
+						ToBar = 30.0;
+						const FVector2D D = (Fine[K] - Fine[K - 1]).GetSafeNormal(), Out = FVector2D(D.Y, -D.X) * Side;
+						const FVector2D B0 = X + Out * 0.7, B1 = X + Out * (Tw.Shoulder - 0.6);
+						if (OpenEdge(B0, Tw.Way) && OpenEdge(X + Out * (Tw.Shoulder + 1.0), Tw.Way))
+						{
+							Lines.Band(B0, B1, 0.45, -0.12, Yellow);
+						}
+					}
+				}
+				EdgeLine(Run);
+			}
+			// Where the wheels run: the nose gear's track down the middle and the main gear's either
+			// side, fading out where the taxiway ends or joins others.
+			if (Tw.HW >= 7.0)
+			{
+				const TArray<FVector2D> Path = TaxiwayShape::Resample(Tw.P, 12.0);
+				static const double At[] = { -7.0, -4.2, -2.2, 0.0, 2.2, 4.2, 7.0 };
+				static const float Dark[] = { 0.0f, 0.34f, 0.10f, 0.30f, 0.10f, 0.34f, 0.0f };
+				double Total = 0;
+				TArray<double> Along{ 0.0 };
+				for (int32 K = 1; K < Path.Num(); ++K)
+				{
+					Along.Add(Total += FVector2D::Distance(Path[K - 1], Path[K]));
+				}
+				for (int32 S = 0; S < 6; ++S)
+				{
+					const int32 First = WearMarks.C.Num();
+					const double Scale = FMath::Min(1.0, Tw.HW / 9.0);
+					Wear.Strip(TaxiwayShape::Offset(Path, At[S] * Scale), TaxiwayShape::Offset(Path, At[S + 1] * Scale), -0.02, FLinearColor(Dark[S], 0, 0), FLinearColor(Dark[S + 1], 0, 0));
+					for (int32 K = 0; K < Path.Num(); ++K)
+					{
+						const double In = Tw.bEnds[0] ? 1.0 : FMath::Clamp(Along[K] / 25.0, 0.0, 1.0), Out = Tw.bEnds[1] ? 1.0 : FMath::Clamp((Total - Along[K]) / 25.0, 0.0, 1.0);
+						WearMarks.C[First + 2 * K].R *= float(FMath::Min(In, Out));
+						WearMarks.C[First + 2 * K + 1].R *= float(FMath::Min(In, Out));
+					}
+				}
+			}
+		}
+	}
+	Stage(TEXT("taxiway lines"));
 	// Blue edge lights, dropped where they would stand on another taxiway or apron (at junctions and
 	// where a taxiway meets an apron) or on a runway.
 	int32 NumEdgeLights = 0;
@@ -1427,16 +1651,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	for (const TPair<FVector2D, int32>& E : EdgeLights)
 	{
 		const FVector2D& X = E.Key;
-		const bool bOnTaxi = TaxiBands.ContainsByPredicate([&](const FTaxiBand& T)
-		{
-			if (T.Way == E.Value || !T.Near.IsInside(X))
-			{
-				return false;
-			}
-			const FVector2D D = T.B - T.A;
-			const double F = FMath::Clamp(FVector2D::DotProduct(X - T.A, D) / FMath::Max(D.SizeSquared(), 1e-6), 0.0, 1.0);
-			return FVector2D::Distance(X, T.A + D * F) < T.HW + 0.5;
-		});
+		const bool bOnTaxi = TaxiBands.Covers(X, E.Value, -0.5, true);
 		const bool bOnRunway = RunwayAxes.ContainsByPredicate([&](const TPair<FVector2D, FVector2D>& Ax)
 		{
 			const FVector2D D = Ax.Value - Ax.Key;
@@ -1730,16 +1945,19 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Np.Ahead.X, Np.Ahead.Y)) + 360.0, 360.0));
 		}
 	}
-	for (const FHoldPaint& H : HoldPaints)
+	for (const TArray<FVector2D>& Path : HoldPaths)
 	{
-		const FVector2D Side(-H.Back.Y, H.Back.X);
+		// The black between the dashes is part of the marking.
+		Lines.Ribbon(TaxiwayShape::Part(Path, 3.0, 47.0), 0.68, 0.68, -0.052, LineBlack);
 		for (double D = 3.0; D < 47.0; D += 3.9)
 		{
-			for (const double O : { -0.45, 0.45 })
-			{
-				Lines.Band(H.X + H.Back * D + Side * O, H.X + H.Back * (D + 2.7) + Side * O, 0.075, -0.04, Yellow);
-			}
+			const TArray<FVector2D> Dash = TaxiwayShape::Part(Path, D, D + 2.7);
+			Lines.Ribbon(Dash, 0.525, -0.375, -0.033, Yellow);
+			Lines.Ribbon(Dash, -0.375, 0.525, -0.033, Yellow);
 		}
+	}
+	for (const FHoldPaint& H : HoldPaints)
+	{
 		const double Letter = FMath::Min(3.0, (2.0 * H.HW - 2.4) / (H.Name.Len() * 0.8)), Wide = H.Name.Len() * Letter * 0.8 + 1.2;
 		const FVector2D At = H.X + H.Back * 9.0;
 		Lines.Band(At - H.Back * (Letter / 2 + 0.6), At + H.Back * (Letter / 2 + 0.6), Wide / 2, -0.038, StandRed);
@@ -1758,7 +1976,76 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		const FVector2D F = S.Fwd, R(F.Y, -F.X);
 		auto P = [&](double X, double Y) { return S.Nose - F * X + R * Y; };
 		const double CL = FStand::CodeLengthM(S.Code), CS = FStand::CodeSpanM(S.Code);
-		Lines.Band(P(CL + 12.0, 0), P(-1.0, 0), 0.15, -0.04, Yellow);
+		{
+			// The lead-in line, joined to the taxilane behind the stand by a curve each way, so a
+			// pilot can follow it from either side.
+			const FVector2D Tail = P(CL + 12.0, 0);
+			TArray<TArray<FVector2D>> Leads{ { Tail, P(-1.0, 0) } };
+			FVector2D Lane;
+			const double Ahead = TaxiBands.FirstAhead(Tail, -F, 70.0, Lane);
+			if (Ahead > 0.0 && FMath::Abs(FVector2D::CrossProduct(Lane, F)) > 0.5)
+			{
+				const FVector2D Meet = Tail - F * Ahead;
+				const double Turn = FMath::Min(Ahead + 8.0, 32.0);
+				bool bJoined = false, bBlocked = false;
+				for (double D = 4.0; D < Ahead; D += 6.0)
+				{
+					bBlocked |= InStand(Tail - F * D, 0.0);
+				}
+				for (const double Way : { -1.0, 1.0 })
+				{
+					const FVector2D On = Meet + Lane * (Turn * Way);
+					if (bBlocked || !TaxiBands.OnCentreline(On, 0.6) || !TaxiBands.OnCentreline(Meet + Lane * (Turn * 0.5 * Way), 0.6))
+					{
+						continue;
+					}
+					TArray<FVector2D> Curve;
+					for (int32 T = 0; T <= 14; ++T)
+					{
+						const double U = T / 14.0;
+						Curve.Add((Meet + F * Turn) * FMath::Square(1 - U) + Meet * (2 * U * (1 - U)) + On * FMath::Square(U));
+					}
+					Leads.Add(MoveTemp(Curve));
+					bJoined = true;
+				}
+				if (bJoined && Ahead > Turn)
+				{
+					Leads[0][0] = Meet + F * Turn;
+				}
+			}
+			for (const TArray<FVector2D>& Lead : Leads)
+			{
+				Lines.Ribbon(Lead, 0.28, 0.28, -0.055, LineBlack);
+				Lines.Ribbon(Lead, 0.15, 0.15, -0.037, Yellow);
+			}
+			// Years of parking: the nose gear's track, rubber where the main wheels stop and oil under
+			// the engines, a little different at each stand.
+			const uint32 Seed = GetTypeHash(St.Ref) * 2654435761u;
+			auto Vary = [&](int32 N) { return ((Seed >> (N * 5)) & 31) / 31.0; };
+			auto Blot = [&](double X, double Y, double Rx, double Ry, float Dark)
+			{
+				const int32 Base = WearMarks.C.Num();
+				TArray<FVector2D> Rim, Mid;
+				for (int32 T = 0; T <= 16; ++T)
+				{
+					const double A = T * UE_DOUBLE_TWO_PI / 16;
+					Rim.Add(P(X + Rx * FMath::Cos(A), Y + Ry * FMath::Sin(A)));
+					Mid.Add(P(X, Y));
+				}
+				Wear.Strip(Mid, Rim, -0.02, FLinearColor(Dark, 0, 0), FLinearColor(0, 0, 0));
+			};
+			for (const double Edge : { -1.0, 1.0 })
+			{
+				Wear.Strip({ P(CL + 10.0, 0), P(0.1 * CL, 0) }, { P(CL + 10.0, Edge * 1.3), P(0.1 * CL, Edge * 1.3) }, -0.02, FLinearColor(0.38f, 0, 0), FLinearColor(0, 0, 0));
+				const double Gear = Edge * 0.085 * CS;
+				Wear.Strip({ P(CL + 4.0, Gear), P(0.5 * CL, Gear) }, { P(CL + 4.0, Gear + 1.5), P(0.5 * CL, Gear + 1.5) }, -0.02, FLinearColor(0.34f, 0, 0), FLinearColor(0, 0, 0));
+				Wear.Strip({ P(CL + 4.0, Gear - 1.5), P(0.5 * CL, Gear - 1.5) }, { P(CL + 4.0, Gear), P(0.5 * CL, Gear) }, -0.02, FLinearColor(0, 0, 0), FLinearColor(0.34f, 0, 0));
+				Blot(0.5 * CL, Gear, 3.5, 2.2, 0.75f);
+				Blot((0.36 + 0.05 * Vary(1)) * CL, Edge * (0.16 + 0.02 * Vary(2)) * CS, 3.0 + 2.5 * Vary(3), 1.8 + 1.5 * Vary(4), float(0.45 + 0.4 * Vary(Edge > 0 ? 1 : 3)));
+			}
+			Blot(0.12 * CL, 0, 2.4, 1.5, 0.7f);
+			Blot(0.62 * CL, (Vary(0) - 0.5) * 6.0, 4.0, 2.5, float(0.3 + 0.4 * Vary(2)));
+		}
 		// The stand's name on the lead-in line where it leaves the taxilane, yellow on a black box,
 		// reading the right way for a pilot turning in.
 		if (!St.Ref.IsEmpty() && St.Ref.Len() <= 4)
@@ -2356,7 +2643,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	int32 NumFencePosts = 0;
 	{
 		const FLinearColor FenceGrey(0.32f, 0.33f, 0.33f);
-		const FLinearColor PerimeterRoad(0.06f, 0.06f, 0.062f);
+		const FLinearColor PerimeterRoad(0.06f, 0.06f, 0.062f, 0.5f);
 		for (const TArray<FVector2D>& Ring : Airport.Boundary)
 		{
 			TArray<FVector2D> P;
@@ -2732,6 +3019,26 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 	}
 
+	// The gate's number over each stand's first jet bridge, on the terminal's side, facing the stand.
+	for (const FBridge& Br : JetBridges)
+	{
+		const FStandInfo& S = StandInfo[Br.Stand];
+		if (Br.Door != 0 || S.Ref.IsEmpty() || S.Ref.Len() > 5)
+		{
+			continue;
+		}
+		const FVector2D Face = (S.Nose - S.Fwd * 12.0 - Br.Gate).GetSafeNormal(), Right(-Face.Y, Face.X);
+		const FVector2D At = Br.Gate + Face * 0.6;
+		const double Z = Br.Floor0 + 4.5, Wide = S.Ref.Len() * 1.3 * 0.62 + 1.0;
+		AddBox(Roofs, At, Face, 0.25, 0.25, Br.Floor0 + 3.3, Z - 0.9, FLinearColor(0.2f, 0.2f, 0.2f));
+		AddBox(Boards, At, Right, Wide, 0.3, Z - 0.9, Z + 0.9, FLinearColor(0.01f, 0.02f, 0.05f));
+		for (const double Side : { 1.0, -1.0 })
+		{
+			const FVector Out = (World(At + Face * Side * 2.0, 0) - World(At, 0)).GetSafeNormal2D();
+			WaitingLegends.Add({ World(At + Face * Side * 0.17, Z), Out.Rotation(), S.Ref, FColor(255, 205, 30), 1.3 });
+		}
+	}
+
 	bBuiltWithOsm = Airport.Osm == FAirport::EOsm::Loaded;
 	BuiltPavementsVersion = Airport.PavementsVersion;
 
@@ -2742,11 +3049,13 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	Mesh->CreateMeshSection_LinearColor(1, Marks.V, Marks.I, Marks.N, {}, Marks.C, {}, /*bCreateCollision=*/false);
 	Mesh->CreateMeshSection_LinearColor(2, Taxi.V, Taxi.I, Taxi.N, {}, Taxi.C, {}, /*bCreateCollision=*/true);
 	Mesh->CreateMeshSection_LinearColor(3, TaxiMarks.V, TaxiMarks.I, TaxiMarks.N, {}, TaxiMarks.C, {}, /*bCreateCollision=*/false);
+	Mesh->CreateMeshSection_LinearColor(4, WearMarks.V, WearMarks.I, WearMarks.N, {}, WearMarks.C, {}, /*bCreateCollision=*/false);
 	Buildings->ClearAllMeshSections();
+	Built.PadUV();
 	const int32 BuiltTriangles = Built.I.Num() / 3;
 	FinishBuild = [this, Walls = MakeShared<FMeshBuilder>(MoveTemp(Built))]
 	{
-		Buildings->CreateMeshSection_LinearColor(0, Walls->V, Walls->I, Walls->N, {}, Walls->C, {}, /*bCreateCollision=*/false);
+		Buildings->CreateMeshSection_LinearColor(0, Walls->V, Walls->I, Walls->N, Walls->UV, Walls->C, {}, /*bCreateCollision=*/false);
 	};
 	if (!Mesh->bUseAsyncCooking)
 	{
@@ -2786,6 +3095,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		Pave->SetScalarParameterValue(TEXT("Snow"), Cond == 2 ? 0.85f : Cond == 3 ? 0.15f : 0.0f);
 		Mesh->SetMaterial(0, Pave);
 		Mesh->SetMaterial(2, Pave);
+		if (UMaterialInterface* StainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_PavementStain.M_PavementStain")))
+		{
+			Mesh->SetMaterial(4, StainMat);
+		}
 	}
 	if (UMaterialInterface* BuildingMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Building.M_Building")))
 	{
@@ -2865,36 +3178,97 @@ void AAirportActor::BuildBridgeSection(FBridge& Br)
 	const FVector2D Back = Cab - CabDir * 1.7;
 	const double Len = FVector2D::Distance(Back, Br.Gate);
 	const FVector2D Dir = (Back - Br.Gate).GetSafeNormal();
-	const FLinearColor Steel(0.28f, 0.29f, 0.30f), Tunnel(0.36f, 0.37f, 0.38f), Dark(0.04f, 0.04f, 0.045f), Glass(0.05f, 0.07f, 0.09f);
+	const FLinearColor Steel(0.34f, 0.35f, 0.36f), Tunnel(0.50f, 0.50f, 0.48f), Dark(0.04f, 0.04f, 0.045f), Glass(0.03f, 0.045f, 0.06f), Trim(0.20f, 0.21f, 0.22f);
 	auto FloorAt = [&](double S) { return FMath::Lerp(Floor0, Floor1, FMath::Clamp((S - 2.3) / FMath::Max(Len - 2.3, 1.0), 0.0, 1.0)); };
-	// Rotunda on a column.
-	AddBox(B, Br.Gate, Dir, 1.4, 1.4, -1.0, Floor0, Steel);
-	AddBox(B, Br.Gate, Dir, 4.6, 4.6, Floor0 - 0.3, Floor0 + 3.2, Steel);
-	// Tunnel: the outer section from the rotunda, the inner one sliding out of it to the cab,
-	// sloping from the rotunda's floor down (or up) to the door sill.
-	const double Start = 2.3, Split = Start + (Len - Start) * 0.5;
-	FlightGse::AddBeam(B, Br.Gate + Dir * Start, FloorAt(Start) - 0.2, Br.Gate + Dir * Split, FloorAt(Split) - 0.2, 3.2, 3.2, Tunnel);
-	FlightGse::AddBeam(B, Br.Gate + Dir * (Split - 0.5), FloorAt(Split - 0.5), Br.Gate + Dir * Len, FloorAt(Len), 2.8, 2.8, Tunnel * 0.9f);
-	FlightGse::AddBeam(B, Br.Gate + Dir * (Split + 0.3), FloorAt(Split + 0.3) + 1.4, Br.Gate + Dir * (Len - 0.4), FloorAt(Len - 0.4) + 1.4, 2.84, 0.7, Glass);
-	// Cab with dark glass, and the canopy (the bellows) on its front that closes round the door.
-	AddBox(B, Cab, CabDir, 3.4, 4.0, Floor1 - 0.2, Floor1 + 3.0, Steel);
-	AddBox(B, Cab, CabDir, 3.5, 3.2, Floor1 + 1.2, Floor1 + 2.4, Glass);
-	AddBox(B, Cab + CabDir * 1.85, CabDir, 0.4, 3.0, Floor1 - 0.1, Floor1 + 2.7, Dark);
-	// Support leg three quarters of the way out: two columns on a wheeled bogie.
-	const double LegS = Start + (Len - Start) * 0.72;
-	const FVector2D LegPos = Br.Gate + Dir * LegS;
 	const FVector2D Across(-Dir.Y, Dir.X);
+	using FlightGse::AddBeam;
+	auto Along = [&](double S, double Side) { return Br.Gate + Dir * S + Across * Side; };
+	// Rotunda: a drum with a lid on a round column with a footing.
+	AddPrism(B, Br.Gate, Dir, 1.2, 12, -0.5, 0.35, Trim);
+	AddPrism(B, Br.Gate, Dir, 0.6, 12, 0.35, Floor0 - 0.3, Steel);
+	AddPrism(B, Br.Gate, Dir, 2.5, 16, Floor0 - 0.3, Floor0 + 3.0, Tunnel);
+	AddPrism(B, Br.Gate, Dir, 2.7, 16, Floor0 + 3.0, Floor0 + 3.25, Trim);
+	// Tunnel: the outer section from the rotunda, the inner one sliding out of it to the cab,
+	// sloping from the rotunda's floor down (or up) to the door sill. Each has a steel sill along
+	// the bottom, a strip of windows and a cable tray on the roof, and a frame where they meet.
+	const double Start = 2.3, Split = Start + (Len - Start) * 0.5;
+	struct FTube { double From, To, Width, Height, Drop; };
+	for (const FTube& T2 : { FTube{ Start, Split, 3.2, 3.1, 0.2 }, FTube{ Split - 0.5, Len, 2.8, 2.75, 0.0 } })
+	{
+		const double Z0 = FloorAt(T2.From) - T2.Drop, Z1 = FloorAt(T2.To) - T2.Drop;
+		AddBeam(B, Along(T2.From, 0), Z0, Along(T2.To, 0), Z1, T2.Width, T2.Height, Tunnel);
+		AddBeam(B, Along(T2.From, 0), Z0 + T2.Height, Along(T2.To, 0), Z1 + T2.Height, T2.Width + 0.12, 0.08, Trim);
+		for (const double Side : { -1.0, 1.0 })
+		{
+			AddBeam(B, Along(T2.From, Side * T2.Width / 2), Z0 - 0.18, Along(T2.To, Side * T2.Width / 2), Z1 - 0.18, 0.16, 0.36, Trim);
+			// Windows in pairs, with the wall between them.
+			for (double S = T2.From + 1.2; S + 2.2 < T2.To; S += 3.4)
+			{
+				const double Za = FloorAt(S) - T2.Drop + 1.25, Zb = FloorAt(S + 1.9) - T2.Drop + 1.25;
+				AddBeam(B, Along(S, Side * T2.Width / 2), Za, Along(S + 1.9, Side * T2.Width / 2), Zb, 0.06, 0.85, Glass);
+			}
+		}
+	}
+	AddBeam(B, Along(Start, 0.5), FloorAt(Start) + 2.98, Along(Split, 0.5), FloorAt(Split) + 2.98, 0.45, 0.22, Steel);
+	AddBox(B, Along(Split, 0), Dir, 0.35, 3.6, FloorAt(Split) - 0.5, FloorAt(Split) + 3.2, Steel);
+	// Cab: an eight-sided room with a band of dark glass, a flat lid, and the folded canopy (the
+	// bellows) on its front that closes round the door.
+	AddPrism(B, Cab, CabDir, 2.15, 8, Floor1 - 0.25, Floor1 + 2.9, Tunnel);
+	AddPrism(B, Cab, CabDir, 2.19, 8, Floor1 + 1.15, Floor1 + 2.3, Glass);
+	AddPrism(B, Cab, CabDir, 2.35, 8, Floor1 + 2.9, Floor1 + 3.08, Trim);
+	for (int32 K = 0; K < 4; ++K)
+	{
+		const double Fold = K % 2 ? 0.0 : 0.14;
+		AddBox(B, Cab + CabDir * (1.55 + 0.17 * K), CabDir, 0.17, 2.9 + Fold * 2, Floor1 - 0.12 - Fold, Floor1 + 2.65 + Fold, K % 2 ? Dark : Dark * 1.9f);
+	}
+	// An amber beacon on the lid, and the cabin air unit slung under the tunnel behind the cab.
+	AddPrism(B, Cab, CabDir, 0.12, 6, Floor1 + 3.08, Floor1 + 3.35, FLinearColor(0.8f, 0.3f, 0.02f));
+	AddBox(B, Along(FMath::Max(Len - 3.2, Split + 1.0), 0), Dir, 2.6, 1.5, FloorAt(Len - 3.2) - 1.35, FloorAt(Len - 3.2) - 0.12, Steel * 1.2f);
+	// Support leg three quarters of the way out: two columns either side of the tunnel, which climbs
+	// them on a cross beam, on a bogie with four wheels.
+	const double LegS = Start + (Len - Start) * 0.72, LegFloor = FloorAt(LegS);
 	for (const double Side : { -1.0, 1.0 })
 	{
-		AddBox(B, LegPos + Across * Side * 1.0, Dir, 0.45, 0.45, 0.8, FloorAt(LegS) - 0.2, Steel * 0.8f);
-		AddBox(B, LegPos + Across * Side * 1.3, Dir, 1.0, 0.5, -0.1, 0.9, Dark);
+		AddBox(B, Along(LegS, Side * 1.75), Dir, 0.42, 0.42, 0.7, LegFloor + 2.3, Steel);
+		AddBox(B, Along(LegS, Side * 1.75), Dir, 0.30, 0.30, LegFloor + 2.3, LegFloor + 2.9, Trim);
+		for (const double Ahead : { -0.62, 0.62 })
+		{
+			AddBox(B, Along(LegS + Ahead, Side * 1.75), Dir, 0.95, 0.42, -0.02, 0.95, Dark);
+		}
 	}
-	AddBox(B, LegPos, Dir, 1.4, 3.4, 0.25, 0.9, Steel * 0.7f);
-	// The steel in M_Building's ribbed cladding (alpha 0.72), as real tunnels are corrugated; the
-	// glass and the dark parts (rubber, wheels) plain.
+	AddBox(B, Along(LegS, 0), Dir, 0.5, 3.9, LegFloor - 0.6, LegFloor - 0.2, Steel);
+	AddBox(B, Along(LegS, 0), Dir, 1.1, 3.9, 0.35, 0.8, FLinearColor(0.55f, 0.36f, 0.02f));
+	// The crew's stairs, from a landing beside the cab down to the apron, on the side away from the
+	// aircraft: treads on two strings, with handrails.
+	const FVector2D Fwd(-Br.DockDir.Y, Br.DockDir.X);
+	const double Away = FVector2D::DotProduct(Across, Fwd) >= 0 ? 1.0 : -1.0, Lane = Away * 2.95;
+	const double Top = FloorAt(Len) - 0.05, Run = Top * 1.25, S0 = Len - 1.3, S1 = S0 - Run;
+	if (Top > 1.5 && S1 > Start + 2.0)
+	{
+		AddBox(B, Along(S0 + 0.6, Away * 2.3), Dir, 1.3, 2.3, Top - 0.12, Top, Steel);
+		const int32 Steps = FMath::CeilToInt32(Top / 0.24);
+		for (int32 K = 0; K < Steps; ++K)
+		{
+			const double U = (K + 0.5) / Steps;
+			AddBox(B, Along(FMath::Lerp(S0, S1, U), Lane), Dir, 0.28, 0.9, Top * (1 - U) - 0.03, Top * (1 - U) + 0.02, Steel);
+		}
+		for (const double Side : { -0.48, 0.48 })
+		{
+			AddBeam(B, Along(S0, Lane + Side), Top - 0.25, Along(S1, Lane + Side), -0.05, 0.05, 0.28, Trim);
+			AddBeam(B, Along(S0, Lane + Side), Top + 1.0, Along(S1, Lane + Side), 1.0, 0.05, 0.05, Trim);
+			AddBeam(B, Along(S0, Lane + Side), Top + 0.5, Along(S1, Lane + Side), 0.5, 0.04, 0.04, Trim);
+			for (int32 K = 0; K <= 4; ++K)
+			{
+				const double U = K / 4.0;
+				AddBox(B, Along(FMath::Lerp(S0, S1, U), Lane + Side), Dir, 0.05, 0.05, Top * (1 - U), Top * (1 - U) + 1.02, Trim);
+			}
+		}
+	}
+	// The pale walls are in M_Building's ribbed cladding (alpha 0.72), as real tunnels are
+	// corrugated; the glass, steel and rubber are plain.
 	for (FLinearColor& C : Out.C)
 	{
-		C.A = C.R < 0.1f ? 1.0f : 0.72f;
+		C.A = C.R > 0.45f && C.B > 0.3f ? 0.72f : 1.0f;
 	}
 	Bridges->CreateMeshSection_LinearColor(Br.Section, Out.V, Out.I, Out.N, {}, Out.C, {}, /*bCreateCollision=*/false);
 	if (UMaterialInterface* Mat = BuildingMaterial ? BuildingMaterial.Get() : LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Building.M_Building")))

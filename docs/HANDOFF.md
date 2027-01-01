@@ -19,6 +19,9 @@ The second stutter fix has two parts. A patch to Cesium stops it computing tange
 - The stall was not measured with `-OpenImagery`.
 - There are no pictures of the shadow settings from above about 17,000 ft, where nothing casts a shadow on the ground any more.
 
+- The new terminals, taxiway lines and pavement were checked in pictures at KSFO and KJFK only. Terminal shapes are typical ones placed on the mapped outlines, not copies of the real buildings.
+- The README and manual pictures of the airports still show the older look.
+
 ## What to do next
 
 1. Look at the shadows from high up. In motion they were checked on 25 December and nothing needed changing (the manual has the details), but no clip had a sharp cloud shadow edge crossing the ground. If the aircraft's need to be better, the three settings are in `DefaultEngine.ini`, and `ApplySun` sharpens them under a low sun. The manual lists what the alternatives cost.

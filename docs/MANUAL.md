@@ -222,7 +222,7 @@ reversers, which logs the stopping distance (about 1,140 m from brake release).
 
 For looking at the airport, `-FlightTestParked` keeps the aircraft still with the parking brake on,
 and `-NoHud` hides the HUD. `-ChaseYaw=`, `-ChasePitch=` and `-ChaseDist=` (degrees and metres) move
-the chase camera round the aircraft. `-ShotCam=east,north,up,heading,pitch` holds the camera still
+the chase camera round the aircraft. `-ShotCam=east,north,up,heading,pitch` (several with semicolons between them take turns, a picture each) holds the camera still
 at that many metres from where the aircraft started, looking along that heading and pitch.
 
 `-FlightTestAutopilot` checks the modes after a take-off. From 1,000 ft the autopilot climbs to
@@ -781,7 +781,12 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   flash in turn about 50 times a minute. The stop bars switch off with the take-off clearance (see
   air traffic control) and throw a red glow on the pavement at night. For the last 45 m before each
   one the centreline has dashed yellow lines either side (the enhanced centreline), and the runway's
-  name is painted across the taxiway in white on red, 9 m before the line. Aprons are triangulated as concrete. Everything sits on one
+  name is painted across the taxiway in white on red, 9 m before the line. The centreline is a smooth
+  curve through the mapped points (`TaxiwayShape.cpp`), with a black border, and it runs on into the
+  next taxiway without a corner. Curves that cross a holding line together share one line, sign and
+  stop bar. The outer edges have a double yellow line, and at the big airports yellow bars cross the
+  shoulder every 30 m. Corners between taxiways are paved on a curve. Each stand's lead-in line joins
+  the taxilane behind it with a curve each way, where that lane is straight enough. Aprons are triangulated as concrete. Everything sits on one
   surface height per airport, blended from the runways' profiles, a few centimetres below the
   runways so they stay on top. The terrain server flattens the ground under these too, from level
   12 tiles up, so only airports near the camera cost a query. The start waits up to 100 s for the
@@ -790,7 +795,12 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   the box, plus anything tagged as a terminal or hangar. Each closed outline is extruded with
   walls and an ear-clipped flat roof. The height comes from OSM's `height` tag, else 3.2 m per
   `building:levels`, else a guess by use: 18 m for terminals, 20 m for hangars, 40 m for towers,
-  12 m for car parks and 8 m otherwise. Terminals are a dark blue-grey and hangars a light grey.
+  12 m for car parks and 8 m otherwise. Hangars are a light grey.
+  Terminals over 5 m tall are built up in parts (`TerminalBuild.cpp`): a solid service level with
+  roller doors and louvres, a ledge, a glass hall between upright fins, and a pale roof that
+  overhangs by 2.2 m and carries solar panels, skylights and air handlers. The hall's lights, floor
+  and back wall are drawn behind the glass in perspective. The parts are placed by a hash of the
+  OpenStreetMap id, after aerial photos of SFO, so they are typical and not a copy of each building.
   Walls run 3 m into the ground, and the terrain is flattened under the outlines as it is under
   aprons. Canopies (`building=roof`), carports and ruins are left out, and so are holes in
   multipolygons. A multipolygon's outline is often split over several ways (SFO's International
@@ -944,9 +954,9 @@ At night the airport is lit as well as dotted with lights.
 ![Pushing back from B12 at 21:00](screens/ksfo_apron_night.png)
 
 Stands whose gate is mapped on the terminal get a jet bridge, and code E and F stands get a second
-one to the aircraft's second door. Each bridge is a rotunda on a column at the gate, a sloped
-two-part telescoping tunnel with a band of windows, a support leg on a wheeled bogie and a glazed
-cab. A bridge at an empty stand waits drawn back from where its door would be. At a parked aircraft
+one to the aircraft's second door. Each bridge is a round hub on a column at the gate, a sloped
+two-part telescoping tunnel with windows, two columns on a wheeled bogie, an eight-sided cab with a
+folded canopy, and stairs down to the apron. The gate's number is on a lit sign above the hub. A bridge at an empty stand waits drawn back from where its door would be. At a parked aircraft
 it is docked at the door, with the cab floor at the door sill, so it slopes up or down to suit the
 type. SFO gets 122.
 
@@ -985,6 +995,19 @@ The runway material (`make_materials.py`) feeds vertex colours into the base col
 version named a pin that doesn't exist, which left the colour unconnected, and the triangles were
 wound the wrong way, so before this the generated runways were invisible and only the photo's
 own paint showed. Rendered checks now look for the dark asphalt to tell the two apart.
+
+### Worn pavement
+
+`M_Pavement` draws the wear in world space, and the vertex alpha says what the surface is. Taxiways
+have paving lanes of different ages, rectangular repairs and sealed cracks. Concrete has slabs of
+slightly different tones with dirty joints, a crack across some, and oil spots. Everything has a
+bumpy normal. Lines thinner than a pixel are widened and faded to match, so they don't shimmer.
+`M_PavementStain` multiplies what is under it, and draws the rubber on the runways, the wheel tracks
+along the taxiways and the oil on the stands. Both come from `make_pavement_material.py`.
+
+The concrete is paler than it was (0.18 of the light, from 0.13), so the apron floodlights were cut
+from 22,000 to 15,500 lumens. Together with the terminals this costs about 1.3 ms a frame at
+SFO's gate B12 (114 fps before, 100 after) and under 2 fps in flight.
 
 ### Buildings and trees outside the airports
 

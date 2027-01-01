@@ -2433,13 +2433,19 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 	}
 	ChaseArm->SetRelativeRotation(FRotator(LookPitch, LookYaw, 0.0));
 	// -ShotCam=east,north,up,heading,pitch: for screenshots, the outside camera held still that
-	// many metres from where the aircraft started, looking along that heading and pitch.
+	// many metres from where the aircraft started, looking along that heading and pitch. Several
+	// cameras with semicolons between them take turns, one for each -FlightTestShots picture from the
+	// second on.
 	static FString ShotCam;
 	static const bool bShotCam = FParse::Value(FCommandLine::Get(), TEXT("ShotCam="), ShotCam, false);
 	if (bShotCam)
 	{
-		TArray<FString> V;
-		ShotCam.ParseIntoArray(V, TEXT(","));
+		TArray<FString> V, Cams;
+		ShotCam.ParseIntoArray(Cams, TEXT(";"));
+		if (Cams.Num())
+		{
+			Cams[FMath::Clamp(FMath::CeilToInt32((TestTime - 8.1) / 6.0), 0, Cams.Num() - 1)].ParseIntoArray(V, TEXT(","));
+		}
 		if (V.Num() == 5)
 		{
 			if (ShotCamOrigin.IsZero())

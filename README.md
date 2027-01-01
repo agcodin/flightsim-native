@@ -6,13 +6,14 @@ A desktop flight simulator for macOS, written in C++ on Unreal Engine 5.8. JSBSi
 and Cesium for Unreal streams the globe. You can fly a Boeing 777-300ER, a Boeing 737-800, an Airbus
 A320-200 or a Cessna 172S from airports around the world.
 
-It is about 33,000 lines of C++ for the game and 6,000 lines of Python that build the aircraft in
+It is about 36,000 lines of C++ for the game and 6,000 lines of Python that build the aircraft in
 Blender. JSBSim, Cesium and Unreal are other people's work and are credited below.
 
 | | |
 | --- | --- |
-| ![The 777 flight deck on final](docs/screens/deck_777_final.jpg) | ![The 777 at gate B12](docs/screens/gate_b12.jpg) |
-| ![The A320 over San Francisco Bay](docs/screens/a320_final.jpg) | ![The Cessna 172 over the bay with SFO ahead](docs/screens/c172_bay.jpg) |
+| ![The 777 over San Francisco Bay](docs/screens/b777_front.jpg) | ![The A320 over San Francisco Bay](docs/screens/a320_final.jpg) |
+| ![Runway 28L at night from the 777's flight deck](docs/screens/deck_777_night.jpg) | ![The 777 crossing the approach lights of runway 28L at night](docs/screens/final_28L_night.jpg) |
+| ![The 777 flight deck on final](docs/screens/deck_777_final.jpg) | ![The Cessna 172 over the bay with SFO ahead](docs/screens/c172_bay.jpg) |
 
 ## What is in it
 
@@ -35,8 +36,8 @@ Blender. JSBSim, Cesium and Unreal are other people's work and are credited belo
 
 `tools/suite.py` flies 23 scripted cases without a window and reads the results from the log. They
 cover take-offs, rejected take-offs, autolands, pushback, taxi, a cold start, TCAS and windshear. All
-23 passed on 25 December 2026. In that run the 777 touched down 393 m past the threshold, 0.5 m off
-the centreline and at 57 feet per minute.
+23 passed on 1 January 2027. In that run the 777 touched down 389 m past the threshold, 0.5 m off
+the centreline and at 304 feet per minute.
 
 The [performance notes](docs/MANUAL.md#performance) go through how the stutters were found and fixed.
 In the last pass, cheaper shadows took the median frame on a San Francisco take-off from 14.6 ms to

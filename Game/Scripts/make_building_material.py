@@ -320,7 +320,7 @@ if (A < 0.36)
     float x = UV.x - 8.0 * floor(UV.x / 8.0 + 0.01), drop = max(4.5 - UV.y, 0.0), across = (x - 3.0) * 1.5 / (0.6 + 0.55 * drop);
     spill *= 0.10 + 1.1 * exp(-across * across) / (1.0 + 0.30 * drop);
 }
-else spill *= A < 0.40 ? 0.14 : A < 0.44 ? 0.10 : (A > 0.735 && A < 0.7435 && abs(n.z) < 0.5) ? 0.05 + 0.45 * exp(3.0 * (min(UV.y, 1.0) - 1.0)) : (A > 0.71 && A < 0.75) ? 0.045 : (A < 0.75 && abs(n.z) < 0.5) ? 0.06 : 0.018;
+else spill *= A < 0.40 ? 0.14 * exp(-max(UV.y - 8.0, 0.0) / 16.0) : A < 0.44 ? 0.10 : (A > 0.735 && A < 0.7435 && abs(n.z) < 0.5) ? 0.05 + 0.45 * exp(3.0 * (min(UV.y, 1.0) - 1.0)) : (A > 0.71 && A < 0.75) ? 0.045 : (A < 0.75 && abs(n.z) < 0.5) ? 0.06 : 0.018;
 if (A >= 0.44 && A < 0.48) return Col.g > 0.05 ? float3(1.0, 0.86, 0.66) * Glass * Night * 0.10 : spill;
 if (Terminal && A >= 0.40) return spill + (A < 0.44) *  Hall * float3(1.0, 0.86, 0.66) * Glass * Night * 0.30;
 if (A > 0.7435 && A < 0.75 && abs(n.z) < 0.5) return Hall * float3(1.0, 0.95, 0.86) * Night * 0.55;

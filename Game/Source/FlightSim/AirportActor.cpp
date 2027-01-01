@@ -20,6 +20,7 @@
 #include "MeshBuild.h"
 #include "TerminalBuild.h"
 #include "HangarBuild.h"
+#include "TowerBuild.h"
 #include "AircraftTypes.h"
 #include "AircraftPawn.h"
 #include "GroundVehicles.h"
@@ -1230,47 +1231,12 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			}
 			if (Pv.Use == FPavement::EUse::Tower && Pv.HeightM >= 15.0 && P.Num() >= 3)
 			{
-				// A control tower's cab: an eight-sided glass room wider than the shaft, a roof that
-				// overhangs it and an antenna mast. The outline's height is the cab's floor.
-				FVector2D Mid = FVector2D::ZeroVector;
-				for (const FVector2D& X : P)
-				{
-					Mid += X / P.Num();
-				}
-				double Radius = 0;
-				for (const FVector2D& X : P)
-				{
-					Radius = FMath::Max(Radius, FVector2D::Distance(X, Mid));
-				}
-				const double R = FMath::Clamp(Radius * 1.3, 5.0, 12.0), H = Pv.HeightM;
-				const FLinearColor CabGlass(0.03f, 0.05f, 0.07f, 0.5f), CabFrame(0.3f, 0.3f, 0.29f);
-				auto Octagon = [&](double Rad)
-				{
-					TArray<FVector2D> O;
-					for (int32 K = 0; K < 8; ++K)
-					{
-						const double A = (K + 0.5) * UE_DOUBLE_PI / 4;
-						O.Add(Mid + FVector2D(FMath::Cos(A), FMath::Sin(A)) * Rad);
-					}
-					return O;
-				};
-				auto Ring = [&](double Rad, double Z0, double Z1, const FLinearColor& Col)
-				{
-					FPavement Part;
-					Part.Kind = FPavement::EKind::Building;
-					Part.Use = FPavement::EUse::Tower;
-					Part.MinHeightM = Z0;
-					Part.HeightM = Z1;
-					AddBuilding(Roofs, Octagon(Rad), Part, &Col);
-				};
-				Ring(R, H, H + 0.8, CabFrame);
-				Ring(R, H + 0.8, H + 5.0, CabGlass);
-				Ring(R + 1.0, H + 5.0, H + 5.7, CabFrame);
-				AddBox(Roofs, Mid, FVector2D(1, 0), 0.3, 0.3, H + 5.7, H + 13.0, CabFrame);
+				NumBuildings += AddControlTower(Roofs, P, Pv);
 				if (FParse::Param(FCommandLine::Get(), TEXT("LogSigns")))
 				{
-					UE_LOG(LogTemp, Log, TEXT("TOWER at world %s, cab floor %.0f m"), *GetActorTransform().TransformPosition(World(Mid, 0.0)).ToString(), H);
+					UE_LOG(LogTemp, Log, TEXT("TOWER at %.0f east, %.0f north, cab floor %.0f m"), P[0].X, P[0].Y, Pv.HeightM);
 				}
+				continue;
 			}
 			if (Pv.Use == FPavement::EUse::Hangar && Pv.HeightM > 3.5 && Pv.MinHeightM <= 0.5)
 			{
@@ -1642,6 +1608,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// OpenStreetMap's aprons often stop short of the taxiway beside them, which left slivers of the
 	// photo's pale concrete between the two. Where an apron lies within 30 m of the shoulder the gap
 	// is paved as more of the apron, unless another taxiway comes first.
+	TArray<TArray<FVector2D>> Filled;
 	for (const FTaxiWay& Tw : TaxiWays)
 	{
 		const TArray<FVector2D> Fine = TaxiwayShape::Resample(Tw.P, 8.0);
@@ -1672,6 +1639,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				{
 					Surface.Tri(WasIn, WasOut, Ex, -0.16, ApronConcrete);
 					Surface.Tri(WasIn, Ex, In, -0.16, ApronConcrete);
+					Filled.Add({ WasIn, WasOut, Ex, In, WasIn });
 				}
 				Was = Gap;
 				WasIn = In;
@@ -1679,9 +1647,13 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			}
 		}
 	}
+	for (TArray<FVector2D>& Quad : Filled)
+	{
+		PavedAreas.Add(MoveTemp(Quad));   // so the search below sees only what is still bare
+	}
 	// What is left are slivers shut in between aprons and taxiways. They are found on a 4 m grid by
 	// spreading out from the aprons' edges, and paved if they are under about 7,000 m2 and a third or
-	// more of their edge is apron. Anything bigger, or a grass island among taxiways, is left alone.
+	// more of their edge is apron, or under about 1,000 m2 and any of it is. Anything bigger, or a grass island among taxiways, is left alone.
 	{
 		constexpr double Cell = 4.0;
 		constexpr int32 MostCells = 450;
@@ -1731,7 +1703,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 							}
 						}
 					}
-					const bool bPave = bShut && ByApron * 2 > ByLane;
+					const bool bPave = bShut && (ByApron * 2 > ByLane || (Hole.Num() <= 60 && ByApron > 0));
 					for (const FIntPoint& C : Hole)
 					{
 						Ground.Add(C, bPave ? Apron : Outside);

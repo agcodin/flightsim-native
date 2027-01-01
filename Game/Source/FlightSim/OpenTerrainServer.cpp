@@ -1140,6 +1140,7 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 			Async(EAsyncExecution::ThreadPool, [Weak, Ap, Width, bFailed, Parts]
 			{
 				TArray<FPavement> P = FAirport::ParseOverpass(Parts->Json[0], Width);
+				FAirport::FindUnmarkedTower(P);
 				TArray<FStand> St = FAirport::ParseStands(Parts->Json[1]);
 				FAirport::ClearStandsOfBuildings(St, P);
 				TArray<TArray<FVector2D>> Bd = FAirport::ParseBoundary(Parts->Json[2]);

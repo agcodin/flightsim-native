@@ -1,6 +1,7 @@
 #include "Obstacles.h"
 #include "GeoData.h"
 #include "MeshBuild.h"
+#include "TowerBuild.h"
 #include "OpenTerrainServer.h"
 #include "CesiumGeoreference.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -69,6 +70,19 @@ TArray<AObstacleActor::FObstacle> AObstacleActor::Parse(const FString& Json)
 		{
 			H *= 0.3048;
 		}
+		FString Aeroway, Building, Name;
+		(*Tags)->TryGetStringField(TEXT("aeroway"), Aeroway);
+		(*Tags)->TryGetStringField(TEXT("building"), Building);
+		(*Tags)->TryGetStringField(TEXT("name"), Name);
+		if (ManMade == TEXT("tower") && Building.IsEmpty() && H >= 15.0
+			&& (Aeroway == TEXT("tower") || Aeroway == TEXT("control_tower") || TowerType == TEXT("aircraft_control") || TowerType == TEXT("control")))
+		{
+			// A control tower the airport doesn't draw, as it isn't tagged as a building.
+			O.Kind = 4;
+			O.HeightM = FMath::Min(H, 150.0);
+			Out.Add(O);
+			continue;
+		}
 		if (Power == TEXT("generator") && Source == TEXT("wind"))
 		{
 			O.Kind = 3;
@@ -105,7 +119,8 @@ TArray<AObstacleActor::FObstacle> AObstacleActor::Parse(const FString& Json)
 		O.HeightM = H;
 		Out.Add(O);
 	}
-	Out.Sort([](const FObstacle& A, const FObstacle& B) { return A.HeightM > B.HeightM; });
+	// Control towers first, so that what stands on them can be left out.
+	Out.Sort([](const FObstacle& A, const FObstacle& B) { return (A.Kind == 4) != (B.Kind == 4) ? A.Kind == 4 : A.HeightM > B.HeightM; });
 	if (Out.Num() > 300)
 	{
 		Out.SetNum(300);
@@ -125,6 +140,13 @@ void AObstacleActor::Init(TSharedPtr<FOpenTerrainServer> InTerrain, const FAirpo
 	SetLightBrightness(Brightness);
 	const double Lat = Airport.Lat, Lon = Airport.Lon;
 	const FString Icao = Airport.Icao;
+	for (const FPavement& Pv : Airport.Pavements)
+	{
+		if (Pv.Kind == FPavement::EKind::Building && Pv.Use == FPavement::EUse::Tower && !Pv.LonLat.IsEmpty())
+		{
+			DrawnTowers.Add(Pv.LonLat[0]);
+		}
+	}
 	TWeakObjectPtr<AObstacleActor> Self(this);
 	InTerrain->RequestObstacles(Icao, Lat, Lon, 15000.0, [Self, Lat, Lon](FString&& Json)
 	{
@@ -164,6 +186,7 @@ void AObstacleActor::Build()
 		return;
 	}
 	FlightMesh::FMeshBuilder Out;
+	FlightMesh::FMeshBuilder Control;
 	TArray<FTransform> SteadyAt, FlashAt;
 	const FLinearColor Orange(0.75f, 0.12f, 0.02f), White(0.75f, 0.75f, 0.72f), Steel(0.35f, 0.36f, 0.37f), Brick(0.32f, 0.16f, 0.1f), Turbine(0.8f, 0.8f, 0.8f);
 	// A box standing on the ground: half-width W metres, from Z0 to Z1 metres up, each face both
@@ -189,6 +212,37 @@ void AObstacleActor::Build()
 		const FVector E = Esu.TransformVector(FVector::XAxisVector).GetSafeNormal();
 		const FVector N = -Esu.TransformVector(FVector::YAxisVector).GetSafeNormal();
 		const FVector U = Esu.TransformVector(FVector::ZAxisVector).GetSafeNormal();
+		const double Kx = 111320.0 * FMath::Cos(FMath::DegreesToRadians(O.Lat));
+		auto TowerWithin = [&](double M)
+		{
+			return DrawnTowers.ContainsByPredicate([&](const FVector2D& D) { return FVector2D::Distance(FVector2D(D.X * Kx, D.Y * 110540.0), FVector2D(O.Lon * Kx, O.Lat * 110540.0)) < M; });
+		};
+		if (O.Kind <= 1 && TowerWithin(60.0))
+		{
+			continue;   // the control tower again, mapped as a tower or for the mast on its roof
+		}
+		if (O.Kind == 4)
+		{
+			// Parts of one tower are often mapped one by one.
+			if (TowerWithin(150.0))
+			{
+				continue;
+			}
+			DrawnTowers.Add(FVector2D(O.Lon, O.Lat));
+			FlightMesh::FPavedBuilder B{ Control, [&](const FVector2D& M, double Z) { return Base + (E * M.X + N * M.Y + U * Z) * 100.0; }, U };
+			FPavement Tower;
+			Tower.Kind = FPavement::EKind::Building;
+			Tower.Use = FPavement::EUse::Tower;
+			Tower.HeightM = FMath::Max(O.HeightM - 5.5, 12.0);   // the map gives the roof's height
+			Tower.OsmId = int64(O.Lon * 1e5);
+			const double R = FMath::Clamp(O.HeightM * 0.07, 3.0, 5.5);
+			AddControlTower(B, { { -R, -R }, { R, -R }, { R, R }, { -R, R } }, Tower);
+			if (O.HeightM > 45.0)
+			{
+				SteadyAt.Add(FTransform(FQuat::Identity, Base + U * (Tower.HeightM + 13.3) * 100.0, FVector(1.0)));
+			}
+			continue;
+		}
 		const double H = O.HeightM;
 		const bool bBanded = H > 60.0 && O.Kind != 3;
 		if (O.Kind == 3)
@@ -242,6 +296,21 @@ void AObstacleActor::Build()
 		Mesh->SetMaterial(0, Mat);
 	}
 	Mesh->RegisterComponent();
+	if (Control.I.Num())
+	{
+		Control.PadUV();
+		Towers = NewObject<UProceduralMeshComponent>(this);
+		Towers->SetupAttachment(RootComponent);
+		Towers->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Towers->CreateMeshSection_LinearColor(0, Control.V, Control.I, Control.N, Control.UV, Control.C, {}, false);
+		if (UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Building.M_Building")))
+		{
+			TowerMaterial = UMaterialInstanceDynamic::Create(Mat, this);
+			TowerMaterial->SetScalarParameterValue(TEXT("Spill"), 1.0f);
+			Towers->SetMaterial(0, TowerMaterial);
+		}
+		Towers->RegisterComponent();
+	}
 	auto Lights = [&](const TArray<FTransform>& At)
 	{
 		UInstancedStaticMeshComponent* L = NewObject<UInstancedStaticMeshComponent>(this);
@@ -260,13 +329,15 @@ void AObstacleActor::Build()
 	Steady = Lights(SteadyAt);
 	Flashing = Lights(FlashAt);
 	SetLightBrightness(Brightness);
-	int32 Counts[4] = {};
+	int32 Counts[5] = {};
+	double Highest = 0;
 	for (const FObstacle& O : Obstacles)
 	{
 		Counts[O.Kind]++;
+		Highest = FMath::Max(Highest, O.HeightM);
 	}
-	UE_LOG(LogObstacles, Log, TEXT("Obstacles: %d masts, %d towers, %d chimneys, %d wind turbines (tallest %.0f m), %d steady and %d flashing red lights"),
-		Counts[0], Counts[1], Counts[2], Counts[3], Obstacles[0].HeightM, SteadyAt.Num(), FlashAt.Num());
+	UE_LOG(LogObstacles, Log, TEXT("Obstacles: %d masts, %d towers, %d chimneys, %d wind turbines, %d control towers (tallest %.0f m), %d steady and %d flashing red lights"),
+		Counts[0], Counts[1], Counts[2], Counts[3], Counts[4], Highest, SteadyAt.Num(), FlashAt.Num());
 }
 
 void AObstacleActor::SetLightBrightness(double InBrightness)
@@ -275,6 +346,10 @@ void AObstacleActor::SetLightBrightness(double InBrightness)
 	if (Glow)
 	{
 		Glow->SetScalarParameterValue(TEXT("Brightness"), float(Brightness * 1.5));
+	}
+	if (TowerMaterial)
+	{
+		TowerMaterial->SetScalarParameterValue(TEXT("Night"), float(FMath::Clamp((400.0 - Brightness) / (400.0 - 2.5), 0.0, 1.0)));
 	}
 	const bool bNight = (400.0 - Brightness) / (400.0 - 2.5) > 0.3;
 	if (Steady)

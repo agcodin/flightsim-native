@@ -125,6 +125,11 @@ struct FAirport
 	double SurfaceHeight(double Lat, double Lon) const;
 	/** Taxiway width for ways OpenStreetMap gives none for, from the longest runway. */
 	double DefaultTaxiwayWidthM() const;
+	/**
+	 * Some control towers are mapped as a plain building (JFK's and LaGuardia's). With no tower mapped,
+	 * an airport's one slender building over 45 m that stands well above all the rest is taken for it.
+	 */
+	static void FindUnmarkedTower(TArray<FPavement>& Pavements);
 	/** Pavements and buildings from an Overpass JSON answer. Any thread; touches nothing else. */
 	static TArray<FPavement> ParseOverpass(const FString& Json, double DefaultWidthM);
 	/**

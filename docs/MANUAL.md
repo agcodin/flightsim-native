@@ -798,6 +798,12 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   walls and an ear-clipped flat roof. The height comes from OSM's `height` tag, else 3.2 m per
   `building:levels`, else a guess by use: 18 m for terminals, 20 m for hangars, 40 m for towers,
   12 m for car parks and 8 m otherwise.
+  Control towers (`TowerBuild.cpp`) get a round shaft with stair windows, a railed walkway and a cab
+  whose dark glass leans outward under a wide roof. The shape is the game's own, sized from the map,
+  and is not a copy of the real tower. A mapped height over 20 m is taken as the roof's, so the cab floor
+  sits 5.5 m below it. Towers mapped as radar, radio or cooling towers stay plain buildings.
+  Where no tower is mapped at all, one slender building over 45 m that stands 1.6 times as tall as
+  anything else at the airport is taken for it, which is how JFK and LaGuardia get theirs.
   Hangars are built up by `HangarBuild.cpp`: ribbed metal walls with a coloured trim, sliding doors in
   leaves on the sides that face an apron or a taxiway, and a gabled or arched metal roof with
   skylights where the outline is close to a rectangle. A third of the wider doorways stand open, and
@@ -1551,7 +1557,9 @@ is built at its tagged height. Without a height tag, a guyed lattice mast is tak
 radio masts as 35 m and chimneys as 40 m. Floodlight masts are left out. Anything over 60 m is
 banded orange and white, and anything over 45 m has a steady red light on top at night. From
 150 m the top light flashes 30 times a minute and there is a steady light half way up, and wind
-turbines all flash together. KSFO has 56 of them. `-NoObstacles` leaves them out.
+turbines all flash together. Control towers that the map doesn't tag as buildings, such as the
+one at SFO, arrive with this data and are drawn in the same style as the airports' own.
+KSFO has 56 obstacles in all. `-NoObstacles` leaves them out.
 
 **Landmarks.** The Golden Gate Bridge is built from boxes at its real size, with the tower and
 anchorage positions taken from OpenStreetMap. It has 227 m towers 1,283 m apart, the deck 67 m

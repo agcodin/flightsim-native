@@ -728,6 +728,49 @@ double FStand::CodeLengthM(TCHAR Code)
 	}
 }
 
+void FAirport::FindUnmarkedTower(TArray<FPavement>& Pavements)
+{
+	FPavement* Tallest = nullptr;
+	double Next = 0;
+	for (FPavement& P : Pavements)
+	{
+		if (P.Kind != FPavement::EKind::Building)
+		{
+			continue;
+		}
+		if (P.Use == FPavement::EUse::Tower)
+		{
+			return;
+		}
+		if (!Tallest || P.HeightM > Tallest->HeightM)
+		{
+			Next = Tallest ? Tallest->HeightM : 0.0;
+			Tallest = &P;
+		}
+		else
+		{
+			Next = FMath::Max(Next, P.HeightM);
+		}
+	}
+	if (!Tallest || Tallest->HeightM < 45.0 || Tallest->HeightM < Next * 1.6 || Tallest->Use != FPavement::EUse::Other || Tallest->LonLat.Num() < 4)
+	{
+		return;
+	}
+	const FVector2D O = Tallest->LonLat[0];
+	const double Kx = 111320.0 * FMath::Cos(FMath::DegreesToRadians(O.Y));
+	double Area = 0;
+	for (int32 K = 0; K + 1 < Tallest->LonLat.Num(); ++K)
+	{
+		const FVector2D A = (Tallest->LonLat[K] - O) * FVector2D(Kx, 110540.0), B = (Tallest->LonLat[K + 1] - O) * FVector2D(Kx, 110540.0);
+		Area += FVector2D::CrossProduct(A, B) / 2;
+	}
+	if (FMath::Abs(Area) < 3000.0)
+	{
+		Tallest->Use = FPavement::EUse::Tower;
+		Tallest->HeightM -= 5.5;   // from the roof's height to the cab's floor
+	}
+}
+
 TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWidthM)
 {
 	TArray<FPavement> Out;
@@ -804,9 +847,14 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 			Template.Kind = FPavement::EKind::Building;
 			Template.bHouse = Building == TEXT("house") || Building == TEXT("detached") || Building == TEXT("semidetached_house")
 				|| Building == TEXT("terrace") || Building == TEXT("bungalow") || Building == TEXT("garage") || Building == TEXT("shed");
-			Template.Use = Aeroway == TEXT("terminal") || Building == TEXT("terminal") || Building == TEXT("transportation") ? FPavement::EUse::Terminal
+			// Radar, cooling and radio towers are buildings like any other, without a glass cab on top.
+			const FString TowerType = Str((*Tags), TEXT("tower:type")), TowerName = Str((*Tags), TEXT("name"));
+			const bool bControlTower = Aeroway == TEXT("control_tower") || Aeroway == TEXT("tower") || Building == TEXT("control_tower")
+				|| TowerType == TEXT("aircraft_control") || TowerType == TEXT("control_tower") || TowerType == TEXT("control")
+				|| (TowerType.IsEmpty() && (Str((*Tags), TEXT("man_made")) == TEXT("tower") || TowerName.EndsWith(TEXT("Control Tower"))));
+			Template.Use = Aeroway == TEXT("terminal") || Building == TEXT("terminal") || (Building == TEXT("transportation") && !bControlTower) ? FPavement::EUse::Terminal
 				: Aeroway == TEXT("hangar") || Building == TEXT("hangar") ? FPavement::EUse::Hangar
-				: Aeroway == TEXT("control_tower") || Building == TEXT("control_tower") || Aeroway == TEXT("tower") || Str((*Tags), TEXT("tower:type")) == TEXT("aircraft_control") || Str((*Tags), TEXT("man_made")) == TEXT("tower") ? FPavement::EUse::Tower
+				: bControlTower ? FPavement::EUse::Tower
 				: Building == TEXT("parking") || Str((*Tags), TEXT("amenity")) == TEXT("parking") ? FPavement::EUse::Parking
 				: Str((*Tags), TEXT("amenity")) == TEXT("fire_station") || Building == TEXT("fire_station") || Str((*Tags), TEXT("emergency")) == TEXT("fire_station") ? FPavement::EUse::FireStation
 				: FPavement::EUse::Other;
@@ -823,6 +871,10 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 			bGuessedHangar = !(H > 2 && H < 300) && Levels < 1 && Template.Use == FPavement::EUse::Hangar;
 			// A control tower's levels are its rooms, not its shaft, so they say nothing of its height.
 			Template.HeightM = H > 2 && H < 300 ? H : Levels >= 1 && !(Template.Use == FPavement::EUse::Tower && Levels < 12) ? Levels * 3.2 + 1.0 : Guess[int32(Template.Use)];
+			if (Template.Use == FPavement::EUse::Tower && H > 20.0)
+			{
+				Template.HeightM -= 5.5;   // the map gives the roof's height, and here it means the cab's floor
+			}
 			Template.MinHeightM = FMath::Clamp(Metres(TEXT("min_height")), 0.0, Template.HeightM - 1.0);
 		}
 		else if (bApron)

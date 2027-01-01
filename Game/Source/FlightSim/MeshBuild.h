@@ -300,6 +300,13 @@ inline int32 AddBuilding(FPavedBuilder& Roofs, TArray<FVector2D> P, const FPavem
 	FLinearColor Col = WallColour ? *WallColour : Wall[int32(B.Use)];
 	FLinearColor RoofCol = WallColour ? FLinearColor(0.2f, 0.2f, 0.2f) * (0.7f + 0.6f * WallColour->G) : Col * 1.3f;
 	const uint32 Hash = GetTypeHash(B.OsmId) * 2654435761u;
+	if (!WallColour && B.Use == FPavement::EUse::Other)
+	{
+		// An airport's offices, sheds and cargo buildings: concrete, off-white, buff, blue grey or brick.
+		static const FLinearColor Others[] = { FLinearColor(0.27f, 0.265f, 0.25f), FLinearColor(0.42f, 0.42f, 0.40f), FLinearColor(0.31f, 0.27f, 0.21f), FLinearColor(0.22f, 0.25f, 0.28f), FLinearColor(0.20f, 0.11f, 0.08f) };
+		Col = Others[(Hash >> 6) % UE_ARRAY_COUNT(Others)];
+		RoofCol = FLinearColor(0.33f, 0.33f, 0.32f) * (0.7f + 0.5f * ((Hash >> 12) % 100) / 100.0f);
+	}
 	// City buildings the size of a house (under 350 m2 and 12 m, standing on the ground) whose
 	// outline nearly fills its smallest bounding rectangle get a hipped roof over that rectangle,
 	// pitched about 35 degrees with a 35 cm overhang, the walls stopping at the eaves. Their

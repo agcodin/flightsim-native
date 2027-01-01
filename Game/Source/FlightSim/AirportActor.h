@@ -299,6 +299,8 @@ private:
 	/** Spotlights on the apron floodlight masts (night only). */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<class USpotLightComponent>> Floods;
+	/** How bright each is, less where they stand close together. */
+	TArray<float> FloodShare;
 	/** M_Building: vertex colours, and windows lit at night on the walls. */
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> BuildingMaterial;

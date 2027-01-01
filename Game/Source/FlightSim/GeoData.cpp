@@ -806,7 +806,7 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 				|| Building == TEXT("terrace") || Building == TEXT("bungalow") || Building == TEXT("garage") || Building == TEXT("shed");
 			Template.Use = Aeroway == TEXT("terminal") || Building == TEXT("terminal") || Building == TEXT("transportation") ? FPavement::EUse::Terminal
 				: Aeroway == TEXT("hangar") || Building == TEXT("hangar") ? FPavement::EUse::Hangar
-				: Aeroway == TEXT("control_tower") || Building == TEXT("control_tower") || Str((*Tags), TEXT("man_made")) == TEXT("tower") ? FPavement::EUse::Tower
+				: Aeroway == TEXT("control_tower") || Building == TEXT("control_tower") || Aeroway == TEXT("tower") || Str((*Tags), TEXT("tower:type")) == TEXT("aircraft_control") || Str((*Tags), TEXT("man_made")) == TEXT("tower") ? FPavement::EUse::Tower
 				: Building == TEXT("parking") || Str((*Tags), TEXT("amenity")) == TEXT("parking") ? FPavement::EUse::Parking
 				: Str((*Tags), TEXT("amenity")) == TEXT("fire_station") || Building == TEXT("fire_station") || Str((*Tags), TEXT("emergency")) == TEXT("fire_station") ? FPavement::EUse::FireStation
 				: FPavement::EUse::Other;
@@ -821,7 +821,8 @@ TArray<FPavement> FAirport::ParseOverpass(const FString& Json, double DefaultWid
 			static_assert(UE_ARRAY_COUNT(Guess) == int32(FPavement::EUse::FireStation) + 1, "one height guess per building use");
 			const double H = Metres(TEXT("height"));
 			bGuessedHangar = !(H > 2 && H < 300) && Levels < 1 && Template.Use == FPavement::EUse::Hangar;
-			Template.HeightM = H > 2 && H < 300 ? H : Levels >= 1 ? Levels * 3.2 + 1.0 : Guess[int32(Template.Use)];
+			// A control tower's levels are its rooms, not its shaft, so they say nothing of its height.
+			Template.HeightM = H > 2 && H < 300 ? H : Levels >= 1 && !(Template.Use == FPavement::EUse::Tower && Levels < 12) ? Levels * 3.2 + 1.0 : Guess[int32(Template.Use)];
 			Template.MinHeightM = FMath::Clamp(Metres(TEXT("min_height")), 0.0, Template.HeightM - 1.0);
 		}
 		else if (bApron)

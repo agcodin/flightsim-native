@@ -763,6 +763,44 @@ TSharedPtr<const FOpenTerrainServer::FHeights> FOpenTerrainServer::Decode(const 
 	const int32 Zoom = int32(Key >> 48), TileY = int32(Key & 0xFFFFFF);
 	if (Zoom < 12)
 	{
+		// The coarse tiles, which the distance is drawn from, hold single readings hundreds of metres
+		// too high (a dozen in the pine flats of New Jersey), which stood on the horizon as pyramids.
+		// A bump no more than three samples wide on ground that is flat all round it is filled in.
+		if (Zoom >= 7)
+		{
+			TArray<float>& C = *H;
+			const TArray<float> Raw = C;
+			for (int32 Y = 0; Y < 256; ++Y)
+			{
+				for (int32 X = 0; X < 256; ++X)
+				{
+					const float Here = Raw[Y * 256 + X];
+					// Nearly everywhere the ground two samples away is enough to rule a spike out.
+					if (Here < 50.0f || Here - Raw[Y * 256 + (X >= 2 ? X - 2 : X + 2)] < 45.0f || Here - Raw[Y * 256 + (X < 254 ? X + 2 : X - 2)] < 45.0f)
+					{
+						continue;
+					}
+					TArray<float, TInlineAllocator<16>> Ring;
+					for (int32 Dy = -2; Dy <= 2; ++Dy)
+					{
+						for (int32 Dx = -2; Dx <= 2; ++Dx)
+						{
+							if (FMath::Max(FMath::Abs(Dx), FMath::Abs(Dy)) == 2 && X + Dx >= 0 && X + Dx < 256 && Y + Dy >= 0 && Y + Dy < 256)
+							{
+								Ring.Add(Raw[(Y + Dy) * 256 + X + Dx]);
+							}
+						}
+					}
+					Ring.Sort();
+					// A second spike may stand near, so the ring's top two samples don't count.
+					const float Low = Ring[0], High = Ring[Ring.Num() - 3];
+					if (High - Low < 45.0f && Here - High > 45.0f + (High - Low))
+					{
+						C[Y * 256 + X] = Ring[Ring.Num() / 2];
+					}
+				}
+			}
+		}
 		return H;
 	}
 	// Some coastal tiles (Jamaica Bay, for one) hold blocks of garbage: specks thousands of metres deep

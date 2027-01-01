@@ -739,7 +739,9 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   of garbage, specks thousands of metres deep beside sea-level water fringed by false ramps up to
   50 m high (Jamaica Bay beside JFK has several). Each speck is grown through the ground around it
   that isn't at sea level, out to 60 m, and the patch is filled in from the ground around it, which
-  took away the mounds that stood on the bay shore. If the port is taken it tries the next nine.
+  took away the mounds that stood on the bay shore. The coarser tiles (zoom 7 to 11) hold single
+  readings hundreds of metres too high, which stood on the horizon as pyramids near Trenton. A bump
+  at most three samples wide on ground that is flat all round it is filled in. If the port is taken it tries the next nine.
 - **Imagery.** Esri World Imagery tiles drape over that terrain through a URL template overlay. With
   `-OpenImagery` the pictures come from `OpenImageryServer.cpp` instead, at `/imagery` on the terrain
   server's port. They need no licence from Esri, but they are softer. In the US they are the USGS
@@ -786,7 +788,7 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   next taxiway without a corner. Curves that cross a holding line together share one line, sign and
   stop bar. The outer edges have a double yellow line, and at the big airports yellow bars cross the
   shoulder every 30 m. Corners between taxiways are paved on a curve. Each stand's lead-in line joins
-  the taxilane behind it with a curve each way, where that lane is straight enough. Aprons are triangulated as concrete. Everything sits on one
+  the taxilane behind it with a curve each way, where that lane is straight enough. Aprons are triangulated as concrete, and a gap of up to 30 m between an apron and the taxiway beside it is paved. So are holes under about 7,000 m² that aprons mostly enclose. Everything sits on one
   surface height per airport, blended from the runways' profiles, a few centimetres below the
   runways so they stay on top. The terrain server flattens the ground under these too, from level
   12 tiles up, so only airports near the camera cost a query. The start waits up to 100 s for the
@@ -795,7 +797,12 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   the box, plus anything tagged as a terminal or hangar. Each closed outline is extruded with
   walls and an ear-clipped flat roof. The height comes from OSM's `height` tag, else 3.2 m per
   `building:levels`, else a guess by use: 18 m for terminals, 20 m for hangars, 40 m for towers,
-  12 m for car parks and 8 m otherwise. Hangars are a light grey.
+  12 m for car parks and 8 m otherwise.
+  Hangars are built up by `HangarBuild.cpp`: ribbed metal walls with a coloured trim, sliding doors in
+  leaves on the sides that face an apron or a taxiway, and a gabled or arched metal roof with
+  skylights where the outline is close to a rectangle. A third of the wider doorways stand open, and
+  the material draws the lit inside in perspective. The colours, roof and door style come from the
+  building's OpenStreetMap id, so a hangar looks the same every time but is not a copy of the real one.
   Terminals over 5 m tall are built up in parts (`TerminalBuild.cpp`): a solid service level with
   roller doors and louvres, a ledge, a glass hall between upright fins, and a pale roof that
   overhangs by 2.2 m and carries solar panels, skylights and air handlers. The hall's lights, floor
@@ -933,19 +940,23 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
 
 At night the airport is lit as well as dotted with lights.
 
-- **Lit windows.** The buildings use `M_Building` (from `make_materials.py`). It draws a grid of
-  windows 3.2 m wide on storeys 3.6 m high across the walls, and a hash of each window decides
-  whether it is lit. Terminals light about half of theirs, offices fewer and hangars and garages
-  few, mostly warm and some cool white, at slightly different brightness. The walls' vertex alpha
-  carries the building's use to the material.
-- **Apron floodlights.** A 25 m mast with a lamp head stands at every second gate stand (up to 80
-  an airport). It goes at the head of the stand on the line between it and the next, else at the
-  tail corner, else behind the tail past the taxilane. A spot is refused if it is inside any stand's
-  box, within 24 m of a taxiway, 7 m of a jet bridge or 50 m of another mast. Near a runway the mast
-  is cut down to stay under the 1:7 transitional surface that rises from 140 m off the centreline,
-  and a spot that would need a mast under 12 m is refused.
-  Each has a real spotlight, warm white and shadowless, that lights a pool of apron about 90 m
-  across.
+- **Lit windows.** `M_Building` (from `make_building_material.py`) draws the walls of every building
+  and decides which windows are lit. A terminal's hall glows through its glass, its skylights glow on
+  the roof, and lamps under the ledge throw a scallop of light down each bay of the service level.
+  Jet bridge windows glow warm. Offices light some of their windows, mostly warm and some cool white.
+  The walls' vertex alpha carries the kind of wall to the material, and the `Spill` parameter, which
+  only airports set, adds a little of the lamps' light to their walls and roofs.
+- **Apron floodlights.** Each jet bridge stand has a lamp over its gate. Stands without a bridge get
+  a mast with three lamps, and so do the edges of aprons with no stands mapped (22 m tall and 85 m
+  apart where a runway is 45 m wide or more, 12 m tall and 60 m apart elsewhere). Hangars and
+  terminals have lamps on the walls that face an apron or a taxiway, so small fields without mapped
+  stands are lit too. A mast is refused inside a building, near a taxiway, a jet bridge or another
+  mast, and is cut down near a runway to stay under the 1:7 transitional surface. An airport has at
+  most 400 lights, and they fade out from 10 to 14 km away. Lamps close together are dimmed so a
+  widebody stand with two bridges isn't washed out. Each airport has white, neutral or sodium lamps,
+  picked from its code. The lights cast no shadows.
+  `r.UseClusteredDeferredShading_ToBeRemoved=1` draws them all in one pass. At KLAX from the air that
+  took the view from 56 to 70 fps, the same as with the floodlights off.
 - **Glow on the ground.** Every runway edge, centreline, approach and taxiway light has a soft
   pool of its colour on the pavement under it (`M_LightPool`, additive quads). Together they make
   the lines of lights glow and look as though the pavement reflects them.

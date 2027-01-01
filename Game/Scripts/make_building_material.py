@@ -10,16 +10,23 @@ out by the mesh's texture coordinates, so that panes start at corners and floors
   below 0.44   the glass hall (0.42): u counts panes, v is metres above its floor. Through the glass
                are the hall's ceiling lights, floor and back wall, in perspective
   below 0.48   solar panels and skylights (0.46): u counts panels, v runs 0 to 1 over two of them
+  below 0.495  a jet bridge's window (0.488), which glows at night
   below 0.555  curtain wall: glass panes 1.6 m wide between aluminium mullions, an opaque
                spandrel band at each 3.6 m floor (terminals 0.5, tall city buildings 0.52)
   below 0.68   punched windows, 3.2 m by 3.6 m cells (offices and towers 0.6, houses 0.66)
   below 0.71   a car park's open decks, dark between 3 m slabs (0.7)
-  below 0.75   a hangar's ribbed cladding (0.72)
+  below 0.725  ribbed cladding (0.72)
+  below 0.735  a hangar's metal wall or roof (0.73): u and v in metres
+  below 0.7435 a leaf of its sliding doors (0.74): u counts panels from 16 times the kind (0 plain,
+               1 a row of windows, 2 pale panels at the top), v runs 0 to 1 up the leaf
+  below 0.75   its inside through the open doors (0.747): u and v in metres, in perspective. The
+               colour's red is its height over 40 m, and its green its depth over 100 m
   0.75 and up  plain walls; roofs (alpha 1) get faint 8 m panels so they aren't one flat tone
 Glass is dark and smooth with a stronger specular, so it picks up the sky. Past the distance where
 a pane is a few pixels wide the pattern fades to its average, so it doesn't shimmer. A hash of each
 pane decides whether it lights at night, more of them the lower the alpha, most warm and some cool
-white, scaled by the Night parameter (0 to 1).
+white, scaled by the Night parameter (0 to 1). Spill, set on airports only, adds the light their
+lamps throw on walls and roofs.
 
 usage: UnrealEditor-Cmd Game/FlightSim.uproject -run=pythonscript -script=Game/Scripts/make_building_material.py
 """
@@ -123,7 +130,7 @@ if (Terminal)
         flat_ = max(flat_, 0.0);
         float far = min(back, flat_);
         float along = dot(Pos, t) / 100.0 + side * far, deep = into * far;
-        float soft = saturate(0.02 * far);
+        float soft = saturate(max(0.02 * far, max(wu, wv) * 5.0));
         if (back < flat_)
         {
             float shop = frac(sin(floor(along / 7.0) * 91.7) * 4375.5);
@@ -153,12 +160,24 @@ if (Terminal)
         Hall = Col * (1.0 + 0.5 * cellu);
     }
 }
+else if (A < 0.495)
+{
+    Glass = 1.0;   // a jet bridge's window
+}
 else if (abs(n.z) > 0.5)
 {
     // Roofs: faint panels 8 m square, a little lighter or darker each.
     float2 cell = floor(Pos.xy / 800.0);
     float r = frac(sin(dot(cell, float2(27.619, 57.583))) * 43758.5453);
     Solid = Col * (0.95 + 0.1 * r);
+    if (A > 0.725 && A < 0.735)
+    {
+        // A metal roof: standing seams, and sheets that have weathered differently.
+        float px = max(abs(ddx(UV.x)), abs(ddy(UV.x)));
+        float seam = 1.0 - smoothstep(0.03, 0.03 + max(px, 0.01), abs(frac(UV.x / 0.6 + 0.5) - 0.5) * 0.6);
+        float sheet = frac(sin(floor(UV.x / 4.2) * 78.23) * 43758.5);
+        Solid = Col * (0.88 + 0.16 * sheet) * (1.0 - 0.3 * seam * saturate(0.12 / max(px, 0.01)));
+    }
 }
 else if (A < 0.75)
 {
@@ -201,6 +220,71 @@ else if (A < 0.75)
         H = frac(sin(dot(float2(floor(u / 8.0), floor(v / 3.0)), float2(12.9898, 78.233))) * 43758.5453);
         Density = 0.4;
     }
+    else if (A > 0.725)
+    {
+        u = UV.x;
+        v = UV.y;
+        wu = max(abs(ddx(u)), abs(ddy(u)));
+        wv = max(abs(ddx(v)), abs(ddy(v)));
+        if (A < 0.735)
+        {
+            // Trapezoid ribs 30 cm apart, a lap every 5 m up, a block plinth, and streaks of dirt.
+            float fade = saturate((wu / 0.3 - 0.15) / 0.35);
+            float rib = lerp(smoothstep(0.15, 0.3, abs(frac(u / 0.3) - 0.5)), 0.55, fade);
+            float streak = frac(sin(floor(u / 0.9) * 41.3) * 9341.7);
+            float lap = 1.0 - smoothstep(0.02, 0.02 + max(wv, 0.02), abs(frac(v / 5.0 + 0.5) - 0.5) * 5.0);
+            Solid = Col * (0.84 + 0.18 * rib) * (0.95 + 0.07 * streak) * (1.0 - 0.25 * lap * saturate(0.06 / max(wv, 0.01)));
+            Solid = lerp(Solid, float3(0.20, 0.195, 0.185), step(v, 1.1));
+            Solid *= 1.0 - 0.3 * saturate(1.0 - v / 0.5);
+        }
+        else if (A < 0.7435)
+        {
+            // Framed panels, and a black rubber foot.
+            float kind = floor(u / 16.0 + 0.01), x = u - 16.0 * kind;
+            float fu = abs(frac(x + 0.5) - 0.5);
+            float joint = max(1.0 - smoothstep(0.03, 0.03 + max(wu, 0.01), fu), 1.0 - smoothstep(0.006, 0.006 + max(wv, 0.003), abs(frac(v * 4.0 + 0.5) - 0.5) / 4.0));
+            float tone = frac(sin(dot(floor(float2(x, v * 4.0)), float2(27.6, 57.5))) * 43758.5);
+            Solid = Col * (0.94 + 0.08 * tone) * (1.0 - 0.35 * joint);
+            Solid = lerp(Solid, float3(0.03, 0.03, 0.03), step(v, 0.02));
+            float frame_ = step(0.09, fu);
+            if (kind > 0.5 && kind < 1.5) Glass = step(0.27, v) * step(v, 0.40) * frame_;
+            if (kind > 1.5) Solid = lerp(Solid, float3(0.50, 0.53, 0.52), step(0.77, v) * step(v, 0.98) * frame_);
+            H = frac(sin(dot(floor(Pos.xy / 3000.0), float2(12.9898, 78.233))) * 43758.5453);
+            Density = 0.9;
+            Open = 0.0;
+        }
+        else
+        {
+            // Where the line of sight meets the roof, the floor or the back wall of the hangar.
+            float High = Col.r * 40.0, Deep = Col.g * 100.0;
+            float3 d = normalize(Pos - Eye);
+            float into = max(-dot(d, n), 0.02), side = dot(d, t);
+            float back = Deep / into, flat_ = abs(d.z) < 1e-4 ? 1e5 : max((d.z > 0.0 ? High - v : -v) / d.z, 0.0);
+            float far = min(back, flat_), along = u + side * far, deep = into * far, up = v + d.z * far;
+            float soft = saturate(max(wu, wv) * 4.0);
+            if (back < flat_)
+            {
+                float rib = lerp(step(0.5, frac(along / 1.2)), 0.5, soft);
+                Hall = float3(0.30, 0.30, 0.28) * (0.8 + 0.2 * rib) * (up < 2.6 ? 0.55 : 1.0);
+                // Shelves and carts along the wall.
+                float bay = frac(sin(floor(along / 4.0) * 91.7) * 4375.5);
+                if (bay > 0.5 && up < 1.0 + 2.0 * bay) Hall = lerp(float3(0.20, 0.05, 0.03), float3(0.04, 0.08, 0.16), step(0.75, bay));
+            }
+            else if (d.z > 0.0)
+            {
+                float truss = 1.0 - smoothstep(0.02, 0.05, abs(frac(deep / 7.0) - 0.5));
+                float lamp = step(abs(frac(along / 7.0) - 0.5), 0.10) * step(abs(frac(deep / 7.0) - 0.15), 0.06);
+                Hall = float3(0.11, 0.11, 0.11) * (1.0 - 0.5 * truss) + float3(3.0, 2.9, 2.6) * lerp(lamp, 0.03, soft);
+            }
+            else
+            {
+                float line_ = step(abs(frac(along / 12.0) - 0.5), 0.008 + 0.2 * soft * 0.04);
+                Hall = lerp(float3(0.30, 0.30, 0.29), float3(0.50, 0.36, 0.03), line_) * (0.9 + 0.2 * frac(sin(dot(floor(float2(along, deep) / 6.0), float2(12.99, 78.23))) * 43758.5));
+            }
+            Hall *= 1.0 / (1.0 + 0.012 * deep);
+            Solid = Hall * 0.30;   // by day it is a dim hole in a bright wall
+        }
+    }
     else
     {
         float fade = saturate((wu / 0.6 - 0.1) / 0.3);
@@ -227,12 +311,24 @@ OUTPUTS = {
               'return Glass * Mirror;'),
     'Glow': (unreal.CustomMaterialOutputType.CMOT_FLOAT3, """
 if (Night <= 0.001) return float3(0, 0, 0);
-if (Terminal && A >= 0.40) return A < 0.44 ? Hall * float3(1.0, 0.86, 0.66) * Glass * Night * 0.30 : float3(0, 0, 0);
+// Light spilled on an airport's own walls and roofs by all its lamps, a little everywhere.
+float3 spill = Solid * (1.0 - Glass) * float3(1.0, 0.88, 0.70) * Spill * Night;
+if (A >= 0.48 && A < 0.495) return float3(1.0, 0.84, 0.62) * 0.22 * Night;
+if (A < 0.36)
+{
+    // A lamp under the ledge in the middle of each bay, throwing a scallop down the wall.
+    float x = UV.x - 8.0 * floor(UV.x / 8.0 + 0.01), drop = max(4.5 - UV.y, 0.0), across = (x - 3.0) * 1.5 / (0.6 + 0.55 * drop);
+    spill *= 0.10 + 1.1 * exp(-across * across) / (1.0 + 0.30 * drop);
+}
+else spill *= A < 0.40 ? 0.14 : A < 0.44 ? 0.10 : (A > 0.735 && A < 0.7435 && abs(n.z) < 0.5) ? 0.05 + 0.45 * exp(3.0 * (min(UV.y, 1.0) - 1.0)) : (A > 0.71 && A < 0.75) ? 0.045 : (A < 0.75 && abs(n.z) < 0.5) ? 0.06 : 0.018;
+if (A >= 0.44 && A < 0.48) return Col.g > 0.05 ? float3(1.0, 0.86, 0.66) * Glass * Night * 0.10 : spill;
+if (Terminal && A >= 0.40) return spill + (A < 0.44) *  Hall * float3(1.0, 0.86, 0.66) * Glass * Night * 0.30;
+if (A > 0.7435 && A < 0.75 && abs(n.z) < 0.5) return Hall * float3(1.0, 0.95, 0.86) * Night * 0.55;
 float lit = Density > 1.5 ? 0.55 + 0.25 * H : step(1.0 - 0.55 * Density, H);
 float3 warm = lerp(float3(1.0, 0.68, 0.38), float3(0.8, 0.88, 1.0), step(0.75, frac(H * 7.13)));
 if (Density > 1.5) warm = float3(0.95, 0.74, 0.48) * 0.28;
 float3 sodium = float3(1.0, 0.62, 0.25);
-return (warm * Glass + sodium * Open * 0.5) * lit * Night * (0.25 + 0.35 * frac(H * 3.7));
+return spill + (warm * Glass + sodium * Open * 0.5) * lit * Night * (0.25 + 0.35 * frac(H * 3.7));
 """),
 }
 PROPERTY = {
@@ -248,13 +344,14 @@ pos = node(unreal.MaterialExpressionWorldPosition, -1100, 250)
 nrm = node(unreal.MaterialExpressionVertexNormalWS, -1100, 400)
 night = node(unreal.MaterialExpressionScalarParameter, -1100, 550, parameter_name='Night', default_value=0.0)
 uv = node(unreal.MaterialExpressionTextureCoordinate, -1100, 700)
+spill = node(unreal.MaterialExpressionScalarParameter, -1100, 950, parameter_name='Spill', default_value=0.0)
 eye = node(unreal.MaterialExpressionCameraPositionWS, -1100, 850)
 for row, (name, (kind, tail)) in enumerate(OUTPUTS.items()):
     custom = node(unreal.MaterialExpressionCustom, -500, row * 200)
     custom.set_editor_property('output_type', kind)
     custom.set_editor_property('description', name)
     inputs = []
-    for n in ('C', 'A', 'Pos', 'Nrm', 'Night', 'UV', 'Eye'):
+    for n in ('C', 'A', 'Pos', 'Nrm', 'Night', 'UV', 'Eye', 'Spill'):
         ci = unreal.CustomInput()
         ci.set_editor_property('input_name', n)
         inputs.append(ci)
@@ -267,6 +364,7 @@ for row, (name, (kind, tail)) in enumerate(OUTPUTS.items()):
     link(night, custom, 'Night')
     link(uv, custom, 'UV')
     link(eye, custom, 'Eye')
+    link(spill, custom, 'Spill')
     if not lib.connect_material_property(custom, '', PROPERTY[name]):
         raise RuntimeError(f'could not connect {name}')
 lib.recompile_material(mat)

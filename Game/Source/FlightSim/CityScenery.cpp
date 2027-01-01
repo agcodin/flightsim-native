@@ -469,6 +469,30 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 		{
 			return;
 		}
+		// A mistyped height makes one building a tower over a low town (400 m beside Delhi's airport). The
+		// tallest in a tile loses its height if it is over 250 m and four times anything else there. Real
+		// towers are mapped in parts of much the same height, or have tall neighbours.
+		double Tallest = 0, Next = 0;
+		int32 TallestAt = INDEX_NONE;
+		for (int32 I = 0; I < P->Buildings.Num(); ++I)
+		{
+			const double H = P->Buildings[I].HeightM;
+			if (H > Tallest)
+			{
+				Next = Tallest;
+				Tallest = H;
+				TallestAt = I;
+			}
+			else
+			{
+				Next = FMath::Max(Next, H);
+			}
+		}
+		if (Tallest > 250.0 && P->Buildings.Num() > 50 && Tallest > 4.0 * Next)
+		{
+			P->Buildings[TallestAt].HeightM = 12.0;
+			P->Buildings[TallestAt].MinHeightM = 0.0;
+		}
 		const double Start = FPlatformTime::Seconds();
 		const double Lat0 = (S + N) / 2, Lon0 = (W + E) / 2;
 		const double H0 = T->GroundHeightNow(Lat0, Lon0);
@@ -723,6 +747,10 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 			{
 				Ground = B.Ground;
 				const FLinearColor Wall = WallColour(B.B);
+				if (B.B.HeightM > 100.0 && FParse::Param(FCommandLine::Get(), TEXT("LogSigns")))
+				{
+					UE_LOG(LogTemp, Log, TEXT("TALL building %lld at %.5f, %.5f: %.0f to %.0f m, %.0f m2"), B.B.OsmId, B.B.LonLat[0].Y, B.B.LonLat[0].X, B.B.MinHeightM, B.B.HeightM, Area(B.P));
+				}
 				Count += AddBuilding(Roofs, MoveTemp(B.P), B.B, &Wall);
 			}
 			AsyncTask(ENamedThreads::GameThread, [Weak, TileKey, Built, Trees = MoveTemp(Trees), Frame, Count, PrepMs]

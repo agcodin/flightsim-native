@@ -1,4 +1,6 @@
-# Handoff, 31 December 2026
+# Handoff, 1 January 2027
+
+Overnight work on every airport is under way, with the night lighting as part of it. The user asked for it to go on until they say stop, without heating the laptop. So far gates, aprons, terminals and jet bridges are lit at night everywhere, hangars have real doors and roofs (`HangarBuild.cpp`), gaps between aprons and taxiways are paved, and false hills and one false 400 m tower were taken out. The manual has the details. Pictures were checked at KSFO, KLAX, KORD, KDEN, KBOS, KTTN, KVNY, KHVN, 39N, EGLL, EDDF, EHAM, LSZH, RJTT and VIDP.
 
 The aircraft now look painted instead of matte, and big gates have room for the wings. The meshes had never used their glossy materials because of a fault in `import_aircraft.py`, which is fixed. The paint also has a clear coat, better wing greys, polished slats and rivets on the C172. The fuselage, engines and tail mirror the sky above and sunlit ground below. The manual has the details under wingtip room and in the section on the four aircraft. The imported assets are not in git, so a fresh clone has to build and import all four.
 
@@ -19,7 +21,8 @@ The second stutter fix has two parts. A patch to Cesium stops it computing tange
 - The stall was not measured with `-OpenImagery`.
 - There are no pictures of the shadow settings from above about 17,000 ft, where nothing casts a shadow on the ground any more.
 
-- The new terminals, taxiway lines and pavement were checked in pictures at KSFO and KJFK only. Terminal shapes are typical ones placed on the mapped outlines, not copies of the real buildings.
+- One run at VIDP on 1 January crashed 46 frames in, on a worker thread, with a stack trace that names no function. It did not come back in six tries or in any run since. At the time `DefaultEngine.ini` used the outdated name of the clustered shading setting, which logged an error at every start. That is fixed, but nothing shows it was the cause.
+- Terminal and hangar shapes are typical ones placed on the mapped outlines, not copies of the real buildings.
 - The README and manual pictures of the airports still show the older look.
 
 ## What to do next

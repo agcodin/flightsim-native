@@ -2322,7 +2322,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		// Lamps are LED white, neutral or the older sodium orange, one kind to an airport.
 		static const FLinearColor Lamps[] = { FLinearColor(1.0f, 0.93f, 0.82f), FLinearColor(1.0f, 0.86f, 0.68f), FLinearColor(1.0f, 0.93f, 0.82f), FLinearColor(1.0f, 0.74f, 0.45f) };
 		const FLinearColor Lamp0 = Lamps[GetTypeHash(Icao) % UE_ARRAY_COUNT(Lamps)];
-		auto AddFlood = [&](const FVector3d& Lamp, const FVector3d& Target, float Cone, float RadiusM = 140.0f)
+		auto AddFlood = [&](const FVector3d& Lamp, const FVector3d& Target, float Cone, float RadiusM = 175.0f)
 		{
 			USpotLightComponent* Fl = NewObject<USpotLightComponent>(this);
 			Fl->SetupAttachment(Mesh);
@@ -2340,7 +2340,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			Fl->MaxDrawDistance = 1400000.0f;
 			Fl->MaxDistanceFadeRange = 400000.0f;
 			Fl->SetOuterConeAngle(Cone);
-			Fl->SetInnerConeAngle(Cone * 0.55f);
+			Fl->SetInnerConeAngle(Cone * 0.15f);   // fades all the way out, or the pools show as scallops
 			Fl->SetCastShadows(false);
 			Fl->SetVisibility(false);
 			Floods.Add(Fl);
@@ -2370,7 +2370,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			{
 				Light(White, World(C + R * Side + Face * 0.4, MastH + 0.1), 0.45);
 			}
-			AddFlood(World(C + Face * 0.5, MastH - 0.2), World(C + Face * MastH * 1.2, 0.0), 66.0f);
+			AddFlood(World(C + Face * 0.5, MastH - 0.2), World(C + Face * MastH * 1.2, 0.0), 78.0f);
 		};
 		for (int32 K = 0; K < StandInfo.Num() && Floods.Num() < MaxFloods; ++K)
 		{
@@ -2391,7 +2391,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				const double H = Br.Floor0 + 9.0;
 				AddBox(Roofs, At, Out, 0.9, 0.5, H - 0.35, H + 0.35, FLinearColor(0.18f, 0.18f, 0.18f));
 				Light(White, World(At + Out * 0.3, H - 0.4), 0.45);
-				AddFlood(World(At + Out * 0.4, H - 0.5), World(StandMid, 0.0), 58.0f);
+				AddFlood(World(At + Out * 0.4, H - 0.5), World(StandMid, 0.0), 72.0f);
 				continue;
 			}
 			const double Half = S.Pitch > 0 ? S.Pitch / 2 : FStand::CodeSpanM(S.Code) / 2 + 6.0;
@@ -2434,7 +2434,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				Masts.Add(At);
 				AddBox(Roofs, At, Face, 0.8, 0.5, LampH - 0.15, LampH + 0.15, FLinearColor(0.18f, 0.18f, 0.18f));
 				Light(White, World(At + Face * 0.3, LampH - 0.25), 0.35);
-				AddFlood(World(At + Face * 0.5, LampH - 0.3), World(At + Face * LampH * 1.3, 0.0), 68.0f, 75.0f);
+				AddFlood(World(At + Face * 0.5, LampH - 0.3), World(At + Face * LampH * 1.3, 0.0), 78.0f, 90.0f);
 			}
 		}
 		// Aprons with no stands mapped (cargo, maintenance, small airfields) get masts round their

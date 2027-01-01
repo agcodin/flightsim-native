@@ -964,6 +964,8 @@ At night the airport is lit as well as dotted with lights.
   most 800 lights, and they fade out from 10 to 14 km away. Lamps close together are dimmed so a
   widebody stand with two bridges isn't washed out. Each airport has white, neutral or sodium lamps,
   picked from its code. The lights cast no shadows.
+  Each lamp's light fades all the way from the middle of its pool to the edge and reaches the next
+  pool, so an apron is lit evenly instead of in scallops.
   `r.UseClusteredDeferredShading_ToBeRemoved=1` draws them all in one pass. At KLAX from the air that
   took the view from 56 to 70 fps, the same as with the floodlights off.
 - **Light thrown back by the apron.** The lamps only reach an aircraft from one side, which left the

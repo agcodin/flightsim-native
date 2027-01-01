@@ -27,6 +27,8 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Engine/DirectionalLight.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
@@ -1073,6 +1075,10 @@ void AFlightSimGameMode::UpdateNightSky(const FVector& Up, double Night)
 	// Only once the dusk sky has faded enough for it to show; the stars come out last.
 	const bool bShow = Night > 0.3;
 	NightSky->SetActorHiddenInGame(!bShow);
+	if (NightGlow)
+	{
+		NightGlow->GetLightComponent()->SetVisibility(bShow);
+	}
 	if (!bShow)
 	{
 		return;
@@ -1084,6 +1090,22 @@ void AFlightSimGameMode::UpdateNightSky(const FVector& Up, double Night)
 	}
 	const double Dark = FMath::SmoothStep(0.3, 1.0, Night);
 	NightSkyMaterial->SetVectorParameterValue(TEXT("Up"), FLinearColor(Up));
+	// The sky sphere is only drawn, and lights nothing, which left grass and fields pure black where
+	// the glow of towns and stars leaves a real one just visible. So a faint light with no shadow
+	// shines straight down.
+	if (!NightGlow)
+	{
+		NightGlow = World->SpawnActor<ADirectionalLight>();
+		NightGlow->SetMobility(EComponentMobility::Movable);
+		UDirectionalLightComponent* L = Cast<UDirectionalLightComponent>(NightGlow->GetLightComponent());
+		L->SetCastShadows(false);
+		L->SetAtmosphereSunLight(false);
+		L->SetSpecularScale(0.0f);
+		L->SetLightColor(FLinearColor(0.80f, 0.86f, 1.0f));
+		FParse::Value(FCommandLine::Get(), TEXT("-NightGlow="), NightGlowLux);
+	}
+	NightGlow->SetActorRotation((-Up).Rotation());
+	NightGlow->GetLightComponent()->SetIntensity(float(NightGlowLux * Dark));
 	NightSkyMaterial->SetVectorParameterValue(TEXT("Zenith"), FLinearColor(0.0011f, 0.0021f, 0.0058f) * float(Dark));
 	NightSkyMaterial->SetVectorParameterValue(TEXT("Glow"), FLinearColor(0.018f, 0.011f, 0.006f) * float(Dark));
 	NightSkyMaterial->SetScalarParameterValue(TEXT("Stars"), float(FMath::Pow(Dark, 3.0) * SkyClear));

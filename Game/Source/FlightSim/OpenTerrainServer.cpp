@@ -1671,22 +1671,110 @@ void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, T
 	A->bVectorPavements = false;
 	A->Pavements = MoveTemp(Pavements);
 	A->Stands = MoveTemp(Stands);
-	// A concrete pad under each stand, 70 m wide from 5 m ahead of the nose to 85 m behind it.
-	// OpenStreetMap's aprons often stop short of the terminal, and an aircraft parked off them
-	// would stand on raw terrain; as apron the pad is drawn, collides and flattens the ground.
+	// OpenStreetMap's aprons often stop short of the terminal, and an aircraft parked off them would
+	// stand on raw terrain. So each stand gets a concrete pad from 5 m ahead of the nose, as wide as
+	// the aircraft it is for and its clearance, wider or longer only where that reaches more apron, and
+	// never past the taxiway behind it. One wholly on a mapped apron with no gap to close gets none. As
+	// apron the pad is drawn, collides and flattens the ground. A pad of one size under every stand
+	// left saw teeth round small aprons.
+	TArray<FPavement> Pads;
 	for (const FStand& S : A->Stands)
 	{
-		FPavement Pad;
-		Pad.Kind = FPavement::EKind::Apron;
-		for (const FVector2D& C : { FVector2D(5, -35), FVector2D(5, 35), FVector2D(-85, 35), FVector2D(-85, -35), FVector2D(5, -35) })
+		auto LonLatAt = [&](double Ahead, double Right)
 		{
 			double Lat, Lon;
-			Geo::Offset(S.Lat, S.Lon, S.HeadingDeg, C.X, Lat, Lon);
-			Geo::Offset(Lat, Lon, S.HeadingDeg + 90.0, C.Y, Lat, Lon);
-			Pad.LonLat.Add(FVector2D(Lon, Lat));
+			Geo::Offset(S.Lat, S.Lon, S.HeadingDeg, Ahead, Lat, Lon);
+			Geo::Offset(Lat, Lon, S.HeadingDeg + 90.0, Right, Lat, Lon);
+			return FVector2D(Lon, Lat);
+		};
+		auto OnMapped = [&](double Ahead, double Right, bool bTaxiways, bool bAprons)
+		{
+			const FVector2D X = LonLatAt(Ahead, Right);
+			const double PerLon = 111320.0 * FMath::Cos(FMath::DegreesToRadians(S.Lat)), PerLat = 111320.0;
+			for (const FPavement& P : A->Pavements)
+			{
+				if (P.Kind == FPavement::EKind::Building || P.LonLat.Num() < 2)
+				{
+					continue;
+				}
+				if (P.IsArea())
+				{
+					if (!bAprons)
+					{
+						continue;
+					}
+					bool bIn = false;
+					for (int32 I = 0, J = P.LonLat.Num() - 1; I < P.LonLat.Num(); J = I++)
+					{
+						const FVector2D& U = P.LonLat[I];
+						const FVector2D& V = P.LonLat[J];
+						if ((U.Y > X.Y) != (V.Y > X.Y) && X.X < (V.X - U.X) * (X.Y - U.Y) / (V.Y - U.Y) + U.X)
+						{
+							bIn = !bIn;
+						}
+					}
+					if (bIn)
+					{
+						return true;
+					}
+				}
+				else if (bTaxiways)
+				{
+					for (int32 I = 0; I + 1 < P.LonLat.Num(); ++I)
+					{
+						const FVector2D U((P.LonLat[I].X - X.X) * PerLon, (P.LonLat[I].Y - X.Y) * PerLat), V((P.LonLat[I + 1].X - X.X) * PerLon, (P.LonLat[I + 1].Y - X.Y) * PerLat);
+						const double T = FMath::Clamp(FVector2D::DotProduct(-U, V - U) / FMath::Max((V - U).SizeSquared(), 1e-6), 0.0, 1.0);
+						if ((U + (V - U) * T).Size() < P.WidthM / 2)
+						{
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		};
+		auto OnTaxiway = [&](double Ahead) { return OnMapped(Ahead, 0.0, true, false); };
+		auto OnApron = [&](double Ahead, double Right) { return OnMapped(Ahead, Right, false, true); };
+		const double Half = FMath::Min(FStand::CodeSpanM(S.Code) / 2 + 3.0, 35.0), Length = FMath::Min(FStand::CodeLengthM(S.Code) + 3.0, 80.0);
+		bool bMapped = true;
+		for (double Ahead = 5.0; Ahead > -Length - 5.0 && bMapped; Ahead -= 10.0)
+		{
+			bMapped = OnApron(Ahead, -Half) && OnApron(Ahead, 0.0) && OnApron(Ahead, Half);
 		}
-		A->Pavements.Add(MoveTemp(Pad));
+		// Back to the taxiway behind, if there is one. Otherwise over any gap to an apron 85 m back.
+		double Back = 20.0;
+		while (Back < 85.0 && !OnTaxiway(-Back))
+		{
+			Back += 2.0;
+		}
+		if (Back >= 85.0)
+		{
+			Back = 85.0;
+			if (!OnApron(-85.0, 0.0))
+			{
+				for (Back = Length; Back < 85.0 && !OnApron(-Back, 0.0) && !bMapped; Back += 3.0)
+				{
+				}
+			}
+		}
+		Back = FMath::Min(Back + 2.0, 85.0);
+		// Out to 35 m on a side where there is apron again, which closes the gaps between stands.
+		auto Side = [&](double Sign)
+		{
+			const int32 Hits = int32(OnApron(-8.0, 35.0 * Sign)) + int32(OnApron(-Back / 2, 35.0 * Sign)) + int32(OnApron(5.0 - Back, 35.0 * Sign));
+			return (Hits >= 2 ? 35.0 : Half) * Sign;
+		};
+		const double Left = Side(-1.0), Right = Side(1.0);
+		if (bMapped && Back <= Length + 2.0 && Left > -35.0 && Right < 35.0)
+		{
+			continue;
+		}
+		FPavement& Pad = Pads.AddDefaulted_GetRef();
+		Pad.Kind = FPavement::EKind::Apron;
+		Pad.LonLat = { LonLatAt(5.0, Left), LonLatAt(5.0, Right), LonLatAt(-Back, Right), LonLatAt(-Back, Left), LonLatAt(5.0, Left) };
 	}
+	UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d of %d stands got a concrete pad"), *A->Icao, Pads.Num(), A->Stands.Num());
+	A->Pavements.Append(MoveTemp(Pads));
 	A->Osm = FAirport::EOsm::Loaded;
 	int32 Ways = 0, Areas = 0, Buildings = 0;
 	for (const FPavement& P : A->Pavements)

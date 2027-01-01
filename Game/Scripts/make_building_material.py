@@ -21,6 +21,7 @@ out by the mesh's texture coordinates, so that panes start at corners and floors
                1 a row of windows, 2 pale panels at the top), v runs 0 to 1 up the leaf
   below 0.75   its inside through the open doors (0.747): u and v in metres, in perspective. The
                colour's red is its height over 40 m, and its green its depth over 100 m
+  0.85         ground vehicles, which the floodlit apron lights from below
   0.75 and up  plain walls; roofs (alpha 1) get faint 8 m panels so they aren't one flat tone
 Glass is dark and smooth with a stronger specular, so it picks up the sky. Past the distance where
 a pane is a few pixels wide the pattern fades to its average, so it doesn't shimmer. A hash of each
@@ -313,6 +314,7 @@ OUTPUTS = {
 if (Night <= 0.001) return float3(0, 0, 0);
 // Light spilled on an airport's own walls and roofs by all its lamps, a little everywhere.
 float3 spill = Solid * (1.0 - Glass) * float3(1.0, 0.88, 0.70) * Spill * Night;
+if (A > 0.83 && A < 0.87) return spill * (0.11 - 0.07 * n.z);
 if (A >= 0.48 && A < 0.495) return float3(1.0, 0.84, 0.62) * 0.22 * Night;
 if (A < 0.36)
 {

@@ -270,6 +270,8 @@ private:
 		uint32 Item = 0;   // the EService part it belongs to
 	};
 	TArray<FMover> Movers;
+	/** Counts down to the next time the moving vehicles' apron light is set. */
+	double VehicleLightClock = 0;
 	/** Apron traffic: tugs with baggage carts, fuel and catering trucks driving the service road in front of the stands, stand to neighbouring stand. */
 	struct FRoamer
 	{

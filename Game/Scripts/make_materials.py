@@ -23,6 +23,18 @@ rough = lib.create_material_expression(mat, unreal.MaterialExpressionConstant, -
 rough.set_editor_property('r', 0.85)
 if not lib.connect_material_property(rough, '', unreal.MaterialProperty.MP_ROUGHNESS):
     raise RuntimeError('could not connect the roughness')
+# Light thrown back up by a floodlit apron, which the game sets on each moving ground vehicle (custom
+# primitive data 0 to 2), as M_AircraftPBR has it for aircraft.
+bounce = lib.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -600, 300)
+bounce.set_editor_property('parameter_name', 'ApronBounce')
+bounce.set_editor_property('default_value', unreal.LinearColor(0, 0, 0, 0))
+bounce.set_editor_property('use_custom_primitive_data', True)
+bounce.set_editor_property('primitive_data_index', 0)
+thrown = lib.create_material_expression(mat, unreal.MaterialExpressionMultiply, -300, 300)
+lib.connect_material_expressions(colour, '', thrown, 'A')
+lib.connect_material_expressions(bounce, '', thrown, 'B')
+if not lib.connect_material_property(thrown, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR):
+    raise RuntimeError('could not connect the apron light')
 lib.recompile_material(mat)
 unreal.EditorAssetLibrary.save_asset(f'{PATH}/{NAME}')
 assert lib.get_material_property_input_node(mat, unreal.MaterialProperty.MP_BASE_COLOR)

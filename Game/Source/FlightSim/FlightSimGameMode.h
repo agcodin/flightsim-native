@@ -135,6 +135,10 @@ private:
 	/** Every aircraft type's model and gear clip, kept loaded so AI traffic never waits on the disk. */
 	UPROPERTY() TArray<TObjectPtr<UObject>> AircraftAssets;
 	UPROPERTY() TObjectPtr<class AStaticMeshActor> NightSky;
+	/** The night's faint light on the ground, and its strength in lux. */
+	UPROPERTY()
+	TObjectPtr<class ADirectionalLight> NightGlow;
+	double NightGlowLux = 0.1;
 	UPROPERTY() TObjectPtr<class UMaterialInstanceDynamic> NightSkyMaterial;
 	void UpdateNightSky(const FVector& Up, double Night);
 public:

@@ -1,5 +1,6 @@
 #include "GroundVehicles.h"
 
+#include "Misc/ScopeExit.h"
 #include "AircraftTypes.h"
 
 using namespace FlightMesh;
@@ -69,10 +70,19 @@ double LengthOf(EKind Kind)
 
 void AddVehicle(FPavedBuilder& B, const FSpot& S)
 {
+	const int32 First = B.Out.C.Num();
 	const FVector2D F = S.Fwd.GetSafeNormal(), L(-F.Y, F.X), C = S.At;
 	auto Box = [&](double Along, double Across, double Len, double Wid, double Z0, double Z1, const FLinearColor& Col)
 	{
 		AddBox(B, C + F * Along + L * Across, F, Len, Wid, Z0, Z1, Col);
+	};
+	// The alpha tells the building material this is a vehicle, which the apron lights from below.
+	ON_SCOPE_EXIT
+	{
+		for (int32 K = First; K < B.Out.C.Num(); ++K)
+		{
+			B.Out.C[K].A = 0.85f;
+		}
 	};
 	switch (S.Kind)
 	{

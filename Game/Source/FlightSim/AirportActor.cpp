@@ -357,6 +357,25 @@ void AAirportActor::Tick(float DeltaSeconds)
 	}
 	StepSignTexts();
 	StepTurnarounds(DeltaSeconds);
+	if ((VehicleLightClock -= DeltaSeconds) < 0)
+	{
+		VehicleLightClock = 0.5;
+		auto Light = [&](UPrimitiveComponent* C)
+		{
+			if (C)
+			{
+				SetApronBounce(C, ApronBounceAt(C->GetComponentLocation()));
+			}
+		};
+		for (const FMover& Mv : Movers)
+		{
+			Light(Mv.Mesh);
+		}
+		for (const FRoamer& Ro : Roamers)
+		{
+			Light(Ro.Mesh);
+		}
+	}
 	if (!Flashes.IsEmpty())
 	{
 		const double Now = GetWorld()->GetTimeSeconds();

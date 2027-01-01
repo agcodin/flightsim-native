@@ -825,8 +825,10 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   bigger pavement cache stays valid. Most stands are mapped as lead-in lines. The nose stops at the
   end nearer the stand's gate, which is the gate with the same ref or else the nearest one, and
   faces along the last 15 m of the line. A stand mapped as a point faces its gate. SFO has 115
-  stands. Each one also gets a concrete pad 70 m wide, from 5 m ahead of the nose to 85 m behind
-  it, because OpenStreetMap's aprons often stop short of the terminal. Without the pad, the nose
+  stands. Each one also gets a concrete pad from 5 m ahead of the nose, because OpenStreetMap's
+  aprons often stop short of the terminal. The pad is as wide as the aircraft the stand is for, up to
+  70 m wide or 85 m long where that reaches more apron, and it ends at the taxiway behind. A stand
+  wholly on a mapped apron with no gap to close gets none. Without the pad, the nose
   gear's ground trace found raw terrain a metre above the apron and threw the aircraft into the
   air as soon as the terrain tiles loaded.
 - **Stand sizes.** Each stand gets an ICAO code letter from the distance to its nearest neighbour
@@ -967,6 +969,11 @@ At night the airport is lit as well as dotted with lights.
   other side black beside a bright apron. The aircraft paint now has an `ApronBounce` light, strongest
   on the belly and sides, that the game sets on parked aircraft and on yours. It is full within 45 m
   of a lamp and gone by 90 m. `add_apron_bounce.py` adds it to an aircraft material built earlier.
+  Ground vehicles get the same light, parked ones through the building material (vertex alpha 0.85)
+  and moving ones through `M_VertexColor`.
+- **The dark itself.** A light of 0.1 lux with no shadow shines straight down at night, standing in
+  for the glow of towns and stars, so fields and unlit taxiways are just visible instead of pure
+  black. `-NightGlow=` changes it.
 - **Glow on the ground.** Every runway edge, centreline, approach and taxiway light has a soft
   pool of its colour on the pavement under it (`M_LightPool`, additive quads). Together they make
   the lines of lights glow and look as though the pavement reflects them.

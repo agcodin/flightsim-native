@@ -24,8 +24,8 @@ def node(cls, x, y, **props):
     return n
 
 
-colour = node(unreal.MaterialExpressionConstant3Vector, -400, 0, constant=unreal.LinearColor(0.85, 0.88, 0.92, 1))
-opacity = node(unreal.MaterialExpressionScalarParameter, -400, 150, parameter_name='Opacity', default_value=0.5)
+colour = node(unreal.MaterialExpressionConstant3Vector, -400, 0, constant=unreal.LinearColor(0.06, 0.07, 0.08, 1))
+opacity = node(unreal.MaterialExpressionScalarParameter, -400, 150, parameter_name='Opacity', default_value=0.28)
 rough = node(unreal.MaterialExpressionConstant, -400, 300, r=0.04)
 spec = node(unreal.MaterialExpressionConstant, -400, 400, r=1.0)
 for n, p in ((colour, unreal.MaterialProperty.MP_BASE_COLOR), (opacity, unreal.MaterialProperty.MP_OPACITY),

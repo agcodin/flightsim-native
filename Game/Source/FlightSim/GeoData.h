@@ -116,7 +116,11 @@ struct FAirport
 	 * there) from the node nearest one point to the node nearest another. Via names the taxiways
 	 * in order, with unnamed ones left out. False without taxiway data or if the two aren't joined.
 	 */
-	bool FindTaxiRoute(double FromLat, double FromLon, double ToLat, double ToLon, TArray<FVector2D>& LonLatPath, TArray<FString>& Via) const;
+	/** The shortest way along the taxiways. Any other Vary than 0 favours some taxiways over others, so
+	 *  the way differs from flight to flight, but never by more than a third of the shortest. */
+	bool FindTaxiRoute(double FromLat, double FromLon, double ToLat, double ToLon, TArray<FVector2D>& LonLatPath, TArray<FString>& Via, uint32 Vary = 0) const;
+	/** The length of a path of (lon, lat) points at this airport, in metres. */
+	double PathMetres(const TArray<FVector2D>& LonLatPath) const;
 
 	/**
 	 * Ellipsoid height of the airport's paved surface at a point: each runway's own profile on and

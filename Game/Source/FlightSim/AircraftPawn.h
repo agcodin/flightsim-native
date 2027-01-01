@@ -345,6 +345,8 @@ public:
 	void SetSquawk(int32 Code) { XpdrCode = Code; }
 	/** The runways' condition from the weather (-RunwayCondition=dry|wet|snow|ice, else -Precip=): 0 dry, 1 wet, 2 snow, 3 ice. */
 	static int32 GetRunwayCondition();
+	/** Thunder from a flash this many kilometres off. */
+	void Thunder(float DistanceKm) const;
 	/** "wet", "snow" or "ice" (empty when dry), and the braking action a controller would report. */
 	static FString RunwayConditionText();
 	static FString BrakingActionText();

@@ -10,13 +10,13 @@ struct FFlightSetup
 	FString Aircraft = TEXT("777");
 	FString Airport = TEXT("KSFO");
 	int32 Start = 0;   // 0 runway, 1 gate, 2 on final
-	FString Runway = TEXT("28L"), Gate = TEXT("B12"), FinalNm = TEXT("5");
+	FString Runway = TEXT("AUTO"), Gate = TEXT("B12"), FinalNm = TEXT("5");
 	FString Time = TEXT("13"), Wind, Gust, Clouds, Visibility, Route, Cruise;
 	bool bTraffic = true, bParked = true;
 	/** From a gate, with every switch off, on ground power (the 777). */
 	bool bColdDark = false;
-	/** Fill the weather the fields leave empty from the airport's latest METAR. */
-	bool bLiveWeather = false;
+	/** What fills the weather the fields leave empty: RANDOM, LIVE (the airport's latest METAR), CLEAR or one of FlightWeather::Kinds. */
+	FString Weather = TEXT("RANDOM");
 
 	/** Reads the flags already on the command line, so the menu shows what the last flight used. */
 	static FFlightSetup FromCommandLine(const TCHAR* CommandLine);
@@ -59,6 +59,7 @@ private:
 	/** The chosen aircraft has its systems modelled, so it can start cold and dark (the 777). */
 	bool HasSystems() const;
 
+	TArray<TSharedPtr<FString>> WeatherItems;
 	TArray<TSharedPtr<FString>> AirportItems, RunwayItems, GateItems;
 	TMap<FString, TCHAR> GateCodes;
 	TSharedPtr<SComboBox<TSharedPtr<FString>>> RunwayCombo, GateCombo;

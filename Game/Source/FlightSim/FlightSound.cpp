@@ -34,6 +34,13 @@ void FFlightSynth::Thump(float SinkFpm)
 	ThumpPhase = 0;
 }
 
+void FFlightSynth::Thunder(float DistanceKm)
+{
+	ThunderWait = DistanceKm / 0.34f;
+	ThunderHz = FMath::Clamp(420.0f / (1.0f + DistanceKm), 45.0f, 260.0f);
+	ThunderFade = 1.6f + 0.35f * DistanceKm;
+}
+
 void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 {
 	const float Rate = SampleRate;
@@ -225,6 +232,18 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 			ThumpAmp *= ThumpDecay;
 		}
 
+		float Rolling = 0.0f;
+		if (ThunderWait >= 0.0f && (ThunderWait -= 1.0f / Rate) < 0.0f)
+		{
+			ThunderAmp = FMath::Clamp(260.0f / ThunderHz * 1.4f, 1.2f, 6.0f) * FMath::Clamp(ThunderHz / 90.0f, 0.5f, 1.6f);
+		}
+		if (ThunderAmp > 0.002f)
+		{
+			const float Roll = 0.45f + 3.0f * FMath::Abs(OnePole(ThunderRoll, Noise() * 12.0f, 2.2f, Rate));
+			Rolling = ThunderAmp * Roll * OnePole(ThunderLp2, OnePole(ThunderLp, Noise(), ThunderHz, Rate), ThunderHz, Rate);
+			ThunderAmp *= FMath::Exp(-1.0f / (ThunderFade * Rate));
+		}
+
 		// Stick shaker: an eccentric weight on the column at about 22 Hz, felt more than heard, so a
 		// low rattle of filtered noise switched on and off by the weight's turn.
 		float Warn = 0.0f;
@@ -254,7 +273,7 @@ void FFlightSynth::Render(float* Out, int32 Frames, int32 Channels)
 		// far better than the high, which the oscillators alone left thin.
 		L += 0.8f * OnePole(ShelfL, L, 180.0f, Rate);
 		R += 0.8f * OnePole(ShelfR, R, 180.0f, Rate);
-		const float Common = Wind + Rumble + Motor + Thud + Warn;
+		const float Common = Wind + Rumble + Motor + Thud + Warn + Rolling;
 		const float Gain = 0.55f * Now.Volume;
 		L += Common;
 		R += Common;
@@ -313,6 +332,11 @@ void UFlightSoundComponent::Update(const FFlightSoundState& State)
 void UFlightSoundComponent::Thump(float SinkFpm)
 {
 	SynthCommand([this, SinkFpm]() { Synth.Thump(SinkFpm); });
+}
+
+void UFlightSoundComponent::Thunder(float DistanceKm)
+{
+	SynthCommand([this, DistanceKm]() { Synth.Thunder(DistanceKm); });
 }
 
 bool UFlightSoundComponent::RenderTest(const FString& Path)

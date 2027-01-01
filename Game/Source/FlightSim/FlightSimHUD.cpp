@@ -1,4 +1,5 @@
 #include "FlightSimHUD.h"
+#include "FlightWeather.h"
 #include "Radio.h"
 #include "Traffic.h"
 #include "AirportActor.h"
@@ -1444,6 +1445,11 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 				const int32 BaseFt = FCString::Atoi(*Clouds.Mid(3)) * 100;
 				SkyText = FString::Printf(TEXT("%s %d"), **Cover, BaseFt);
 				SkySpoken = FString::Printf(TEXT("%s %s"), **Cover, BaseFt >= 1000 ? *FString::Printf(TEXT("%d thousand%s"), BaseFt / 1000, BaseFt % 1000 ? *FString::Printf(TEXT(" %d hundred"), (BaseFt % 1000) / 100) : TEXT("")) : *FString::Printf(TEXT("%d hundred"), BaseFt / 100));
+			}
+			if (const FString Wx = FlightWeather::Describe(); !Wx.IsEmpty())
+			{
+				SkyText = Wx + TEXT(", ") + SkyText;
+				SkySpoken = Wx + TEXT(", ") + SkySpoken;
 			}
 			FString Rwy = Ident;
 			if (!Near->Icao.Equals(Icao) && App.bValid && AppIcao.Equals(Near->Icao))

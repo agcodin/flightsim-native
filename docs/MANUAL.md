@@ -4,7 +4,8 @@ Everything the sim does and how to build it. The short version is the [README](.
 
 New to the sim? [docs/GETTING_STARTED.md](GETTING_STARTED.md) walks through a first flight.
 
-The ground in this manual's pictures is Esri World Imagery (Esri, Maxar, Earthstar Geographics).
+The ground in this manual's older pictures is Esri World Imagery (Esri, Maxar, Earthstar Geographics).
+A picture with a credit line along its bottom edge uses the sources named there.
 
 A desktop flight simulator built on Unreal Engine 5.8, with Cesium for Unreal streaming the globe
 and JSBSim flying the aircraft. The globe works without any account, from open terrain data, Esri
@@ -372,10 +373,16 @@ OpenStreetMap become a graph where ways that share a node join, and a shortest-p
 from the node nearest the stand to the node nearest the runway's end. The map draws the route in
 green with the taxiways to follow along the bottom, such as "TAXI 28L VIA Y A G L F" (2.8 km from
 B12 at SFO). K plans a new route from wherever the aircraft is, and pressing it again clears it.
-After a landing K plans the route to a gate at the nearest airport instead. It picks the `-Gate=`
-stand if that airport has it, else the nearest stand with a jet bridge that no parked airliner
-holds. `-TaxiToGate` makes K do this before landing too, and with `-FlightTest` it plans one a
-second in. From 28L at SFO that gives "TAXI GATE D7 VIA F L W A".
+After a landing K plans the route to a gate at the nearest airport instead. It picks a free stand at
+random from those the aircraft fits, never the one the flight started from, and keeps to it for the
+rest of the flight so the map, the tower and the AI traffic agree. `-TaxiToGate` makes K do this before landing
+too, and with `-FlightTest` it plans one a second in. From 28L at SFO one run gave "TAXI GATE C3 VIA F
+L W A 5B".
+
+Routes vary from flight to flight. Each taxiway gets a random extra cost of up to 60%, so the search
+may take a parallel one, and the result is dropped for the shortest route if it comes out more than a
+third longer. `-VaryTaxi=N` repeats one choice of route and gate. Scripted tests (`-FlightTest`) keep
+the shortest route and the start gate unless they pass it.
 
 Space pauses the aircraft and Tab steps the simulation rate through 1x, 2x, 4x, 10x and 100x
 (`-SimRate=` sets it from the start, anywhere from 0.25x to 100x). Both work through the pawn's time
@@ -634,7 +641,7 @@ in the gusts.
 `-Clouds=BKN015` adds one cloud layer, written as in a METAR, with FEW, SCT, BKN or OVC and the
 base in hundreds of feet above the runway. Unreal's volumetric clouds draw it with the engine's
 simple cloud material. Scattered and broken layers are 1,500 m deep and an overcast is 600 m.
-Thicker cover lets less direct sun through and lets the cameras expose up to two stops darker,
+Thicker cover lets less direct sun through and lets the cameras expose up to three stops darker,
 while the sky light is captured in real time so the clouds dim the ambient light as well.
 `-Visibility=800` (metres) adds height fog thick enough that a dark object fades to 2% contrast at
 that distance. It thins with height and takes its light from the sky, so it is grey by day and
@@ -656,7 +663,23 @@ stays right on a flight across the world. Above 1x the HUD shows the local solar
 rate, and the Options panel has a button that shows the time and freezes or restarts the clock.
 `-FreezeTime` starts with it frozen, as the time used to be.
 
-`-LiveWeather` (or the Live weather box on the start menu) fetches the departure airport's latest
+`-Weather=` picks a kind of weather instead of each number: `CLEAR`, `FEW`, `SCATTERED`, `BROKEN`,
+`OVERCAST`, `RAIN`, `STORM`, `SNOW`, `FOG`, or `RANDOM` for one that suits the airport's latitude and
+the time of year. It fills in only the flags left out, and the filled-in flags replace it on the
+command line, so a saved flight or a replay gets the same weather back (`FlightWeather.cpp`). The start
+menu offers the same list and starts on "Surprise me".
+
+Rain and snow also fall round the camera, as 1,100 thin streaks in a 26 m box that moves with it. A
+streak is as long as the drop moves past in a blink, so rain falls straight at the gate and comes at
+the windscreen in flight. None is drawn inside the aircraft or above the clouds. The rain eases to
+about half and picks up again every six minutes. A thunderstorm adds lightning every 7 to 26 s, 2 to
+9 km away, with thunder that arrives three seconds later for each kilometre. Lightning does not
+strike the aircraft, and there is no icing. Broken and thinner cloud layers open and close slowly over
+about ten minutes. `-LightningTest` holds each flash, for pictures.
+
+![Lightning beyond gate B12 in a thunderstorm](screens/gate_b12_storm.jpg)
+
+`-LiveWeather` (or Live weather on the start menu) fetches the departure airport's latest
 METAR from aviationweather.gov and fills in the wind, gusts, cloud, visibility, altimeter and
 temperature the command line or the menu leaves empty, so anything typed still wins. Reports are
 cached in `Game/Saved/MetarCache` for 30 minutes, and a stale one up to six hours old is used if
@@ -728,7 +751,8 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
 `FlightSimGameMode` sets the world up before anything begins play.
 
 - **Start.** `-Airport=` takes an ICAO code (default KSFO) and `-Runway=` a runway end (default 28L,
-  else the airport's longest runway). The aircraft is lined up 70 m in from that end, and both
+  else the airport's longest runway). `-Runway=AUTO`, which the menu shows as Any, picks one at random
+  from those long enough for the aircraft and within 60 degrees of the wind. The aircraft is lined up 70 m in from that end, and both
   georeferences move to the threshold so flying starts near Unreal's origin.
 - **Terrain.** With no Cesium ion token, or with `-OpenWorld`, the ion tilesets are replaced by a
   tileset loading `http://127.0.0.1:8517/terrain/layer.json`. `OpenTerrainServer.cpp` serves Cesium
@@ -742,7 +766,9 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   took away the mounds that stood on the bay shore. The coarser tiles (zoom 7 to 11) hold single
   readings hundreds of metres too high, which stood on the horizon as pyramids near Trenton. A bump
   at most three samples wide on ground that is flat all round it is filled in. If the port is taken it tries the next nine.
-- **Imagery.** Esri World Imagery tiles drape over that terrain through a URL template overlay. With
+- **Imagery.** Esri World Imagery tiles drape over that terrain through a URL template overlay. Where
+  Esri has no close-up photo, the next one up is stretched over the ground. Sept-Îles used to get
+  white tiles reading "Map data not yet available" there. With
   `-OpenImagery` the pictures come from `OpenImageryServer.cpp` instead, at `/imagery` on the terrain
   server's port. They need no licence from Esri, but they are softer. In the US they are the USGS
   National Map's aerial photos at about 2 m a pixel, so grass and pavement look soft from close up.
@@ -937,7 +963,8 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
 - **Perimeter fence.** A third small Overpass query per airport fetches its `aeroway=aerodrome`
   outline, cached in `<ICAO>.boundary.json`. A fence of 2.4 m posts every 3 m, with a top rail and
   three strands, runs along it, left open where it crosses a runway strip or a taxiway. A 6 m perimeter road runs
-  9 m inside it, left out on aprons and near runways and taxiways. SFO gets
+  9 m inside it, left out on aprons, beside buildings and near runways and taxiways. A stretch under
+  200 m is left out too, as it would lead nowhere. SFO gets
   about 5,000 posts.
 - **ILS antennas.** Each end of runways 1,800 m or longer gets a localizer array (16 masts on a
   frame 40 m wide, 300 m past the far end, with red lights on its ends) and a red and white
@@ -969,7 +996,7 @@ At night the airport is lit as well as dotted with lights.
   apart where a runway is 45 m wide or more, 12 m tall and 60 m apart elsewhere). Hangars and
   terminals have lamps on the walls that face an apron or a taxiway, so small fields without mapped
   stands are lit too. A mast is refused inside a building, near a taxiway, a jet bridge or another
-  mast, and is cut down near a runway to stay under the 1:7 transitional surface. An airport has at
+  mast, within 14 m of a stand or 20 m of its lead-in line, and is cut down near a runway to stay under the 1:7 transitional surface. An airport has at
   most 800 lights, and they fade out from 10 to 14 km away. Lamps close together are dimmed so a
   widebody stand with two bridges isn't washed out. Each airport has white, neutral or sodium lamps,
   picked from its code. The lights cast no shadows.
@@ -1070,7 +1097,7 @@ heights under the buildings match the globe. `-NoCity` turns it off.
 
 Started with no flags, the game opens on a start menu (`StartMenu.*`, a Slate widget) over a paused
 world. It asks for the airport by ICAO code and where to start, which can be a runway end, a gate
-or a distance out on final from 1 to 20 nm. It also takes the hour, the wind and gusts, the clouds,
+or a distance out on final from 1 to 20 nm. It also takes the hour, a kind of weather, the wind and gusts, the clouds,
 the visibility, a `-Route=` and cruise level, and whether to have AI traffic and parked airliners.
 The menu checks the airport, the runway and the numbers before it lets you fly, and Fly turns the
 choices into the same command-line flags the rest of this README describes and reloads the level
@@ -1079,7 +1106,7 @@ with them. F10 in flight comes back to the menu with the last flight's settings 
 (`-FlightTest`, `-unattended`) never show it unless asked. `-MenuAutoFly` takes a screenshot of
 the menu and presses Fly by itself, which is how it was tested.
 
-![The start menu, set for Oakland runway 30 at 7 pm](screens/start_menu.png)
+![The start menu, with any runway and random weather](screens/start_menu.png)
 
 ## Cockpit
 

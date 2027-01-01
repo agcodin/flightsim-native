@@ -396,11 +396,14 @@ int32 ATrafficActor::PickFreeStand() const
 	}
 	FString PlayerGate;
 	FParse::Value(FCommandLine::Get(), TEXT("Gate="), PlayerGate);
+	const AFlightSimGameMode* GameMode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>();
+	const FString GivenGate = GameMode ? GameMode->GetArrivalGate(Airport->Icao) : FString();
 	TArray<int32> Free;
 	for (int32 K = 0; K < Airport->Stands.Num(); ++K)
 	{
 		const FStand& St = Airport->Stands[K];
 		auto Busy = [&](int32 I) { return AAirportActor::IsStandTaken(*Airport, Airport->Stands[I]) || Airport->Stands[I].Ref.Equals(PlayerGate, ESearchCase::IgnoreCase)
+			|| (!GivenGate.IsEmpty() && Airport->Stands[I].Ref.Equals(GivenGate, ESearchCase::IgnoreCase))
 			|| Planes.ContainsByPredicate([&](const FPlane& Pl) { return Pl.Stand == I; }); };
 		if (!St.bHasGate || Busy(K) || St.Overlaps.ContainsByPredicate(Busy) || !HasRoom(K, FAircraftType::Find(TEXT("737"))))
 		{

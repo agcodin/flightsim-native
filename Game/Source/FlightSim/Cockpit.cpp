@@ -1,4 +1,6 @@
 #include "Cockpit.h"
+#include "FlightWeather.h"
+#include "FlightSimGameMode.h"
 #include "Components/LightComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -744,7 +746,9 @@ void UCockpitComponent::Update(const AAircraftPawn* Plane, double Night)
 		// floor opens 13 EV from day to night, so the fill halves with each of those (fading in a
 		// straight line instead, it was still half on at dusk while the exposure had opened some
 		// 6 EV, and the whole deck burned out white).
-		Fill->SetIntensity(float(FillCandela * FMath::Pow(2.0, -13.0 * Night) * (1.0 - Night)));
+		// Under cloud the light through the windows falls with the day outside.
+		const AFlightSimGameMode* Mode = GetWorld()->GetAuthGameMode<AFlightSimGameMode>();
+		Fill->SetIntensity(float(FillCandela * FMath::Pow(2.0, -13.0 * Night - (Mode ? 0.8 * Mode->GetCloudEv() : 0.0)) * (1.0 - Night)));
 	}
 	// The light knobs start where a crew would leave them: off by day, the backlighting and a
 	// little flood at night. From then on only the knobs change them.
@@ -1504,18 +1508,7 @@ void UCockpitComponent::UpdateRain(const AAircraftPawn* Plane, double Dt, const 
 	}
 	// How hard it rains from the weather group: + heavy, - light, drizzle lighter still. It falls
 	// below the clouds only, taken as the lowest 12,000 ft.
-	static const double Intensity = []
-	{
-		FString P;
-		FParse::Value(FCommandLine::Get(), TEXT("Precip="), P, false);
-		P = P.ToUpper();
-		const bool bWet = P.Contains(TEXT("RA")) || P.Contains(TEXT("DZ")) || P.Contains(TEXT("SH")) || P.Contains(TEXT("TS")) || P.Contains(TEXT("SN")) || P.Contains(TEXT("PL"));
-		if (!bWet)
-		{
-			return 0.0;
-		}
-		return (P.StartsWith(TEXT("+")) ? 1.0 : P.StartsWith(TEXT("-")) ? 0.35 : 0.65) * (P.Contains(TEXT("DZ")) && !P.Contains(TEXT("RA")) ? 0.5 : 1.0);
-	}();
+	const double Intensity = FlightWeather::RainNow();
 	const FAircraftState& St = Plane->FDM->AircraftState;
 	const double Kt = FMath::Max(0.0, St.CalibratedAirSpeedKts);
 	const double Rate = St.AltitudeAGLFt < 12000.0 ? Intensity * (6.0 + 0.35 * Kt) : 0.0;   // drops a second on each side

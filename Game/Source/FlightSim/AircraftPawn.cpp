@@ -1,4 +1,5 @@
 #include "AircraftPawn.h"
+#include "FlightWeather.h"
 #include "Cesium3DTileset.h"
 #include "CesiumCameraManager.h"
 #include "EngineUtils.h"
@@ -3687,30 +3688,33 @@ void AAircraftPawn::UpdateHold()
 	}
 }
 
+void AAircraftPawn::Thunder(float DistanceKm) const
+{
+	if (Sound)
+	{
+		Sound->Thunder(DistanceKm);
+	}
+}
+
 int32 AAircraftPawn::GetRunwayCondition()
 {
-	static const int32 Condition = []
+	FString C;
+	if (FParse::Value(FCommandLine::Get(), TEXT("RunwayCondition="), C))
 	{
-		FString C, P;
-		if (FParse::Value(FCommandLine::Get(), TEXT("RunwayCondition="), C))
-		{
-			C = C.ToLower();
-			return C == TEXT("wet") ? 1 : C == TEXT("snow") ? 2 : C == TEXT("ice") ? 3 : 0;
-		}
-		FParse::Value(FCommandLine::Get(), TEXT("Precip="), P, false);
-		P = P.ToUpper();
-		// Freezing rain or drizzle glazes the runway; snow, snow grains and ice pellets cover it.
-		if (P.Contains(TEXT("FZ")))
-		{
-			return 3;
-		}
-		if (P.Contains(TEXT("SN")) || P.Contains(TEXT("SG")) || P.Contains(TEXT("PL")))
-		{
-			return 2;
-		}
-		return P.Contains(TEXT("RA")) || P.Contains(TEXT("DZ")) || P.Contains(TEXT("TS")) || P.Contains(TEXT("SH")) ? 1 : 0;
-	}();
-	return Condition;
+		C = C.ToLower();
+		return C == TEXT("wet") ? 1 : C == TEXT("snow") ? 2 : C == TEXT("ice") ? 3 : 0;
+	}
+	const FString& P = FlightWeather::Precip();
+	// Freezing rain or drizzle glazes the runway; snow, snow grains and ice pellets cover it.
+	if (P.Contains(TEXT("FZ")))
+	{
+		return 3;
+	}
+	if (P.Contains(TEXT("SN")) || P.Contains(TEXT("SG")) || P.Contains(TEXT("PL")))
+	{
+		return 2;
+	}
+	return P.Contains(TEXT("RA")) || P.Contains(TEXT("DZ")) || P.Contains(TEXT("TS")) || P.Contains(TEXT("SH")) ? 1 : 0;
 }
 
 FString AAircraftPawn::RunwayConditionText()

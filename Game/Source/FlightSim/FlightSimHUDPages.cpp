@@ -4,6 +4,7 @@
 // and the printer that the audio and aisle stand panels ask for.
 
 #include "FlightSimHUD.h"
+#include "FlightWeather.h"
 #include "AircraftPawn.h"
 #include "AircraftSystems.h"
 #include "AircraftTypes.h"
@@ -159,7 +160,7 @@ void AFlightSimHUD::DrawWeatherRadar(const AAircraftPawn* Plane, int32 Side, con
 	}
 	// The weather's precipitation (-Precip=, from the METAR's weather group): thunderstorms paint
 	// red cores, rain and snow green and amber. Clear air gives nothing back.
-	static const FString Precip = [] { FString P; FParse::Value(FCommandLine::Get(), TEXT("Precip="), P); return P.ToUpper(); }();
+	const FString& Precip = FlightWeather::Precip();
 	const double Intensity = Precip.Contains(TEXT("TS")) ? 3.0 : Precip.Contains(TEXT("+")) ? 2.2 : Precip.Contains(TEXT("RA")) || Precip.Contains(TEXT("SN")) ? (Precip.Contains(TEXT("-")) ? 1.0 : 1.5)
 		: Precip.Contains(TEXT("DZ")) ? 0.6 : 0.0;
 	const double TopFt = 10000.0 + 9000.0 * Intensity;

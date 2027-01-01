@@ -221,8 +221,42 @@ const FStand* FAirport::FindStand(const FString& Ref) const
 	return Stands.FindByPredicate([&](const FStand& S) { return S.Ref.Equals(Ref, ESearchCase::IgnoreCase); });
 }
 
-bool FAirport::FindTaxiRoute(double FromLat, double FromLon, double ToLat, double ToLon, TArray<FVector2D>& LonLatPath, TArray<FString>& Via) const
+namespace
 {
+	// Set while FindTaxiRoute looks for a way other than the shortest.
+	thread_local uint32 VaryTaxi = 0;
+}
+
+double FAirport::PathMetres(const TArray<FVector2D>& LonLatPath) const
+{
+	double Total = 0;
+	for (int32 K = 1; K < LonLatPath.Num(); ++K)
+	{
+		Total += FVector2D::Distance(Geo::ToLocal(Lat, Lon, LonLatPath[K - 1].Y, LonLatPath[K - 1].X), Geo::ToLocal(Lat, Lon, LonLatPath[K].Y, LonLatPath[K].X));
+	}
+	return Total;
+}
+
+bool FAirport::FindTaxiRoute(double FromLat, double FromLon, double ToLat, double ToLon, TArray<FVector2D>& LonLatPath, TArray<FString>& Via, uint32 Vary) const
+{
+	if (Vary != 0)
+	{
+		TArray<FVector2D> Short;
+		TArray<FString> ShortVia;
+		if (!FindTaxiRoute(FromLat, FromLon, ToLat, ToLon, Short, ShortVia))
+		{
+			return false;
+		}
+		VaryTaxi = Vary;
+		const bool bFound = FindTaxiRoute(FromLat, FromLon, ToLat, ToLon, LonLatPath, Via);
+		VaryTaxi = 0;
+		if (!bFound || PathMetres(LonLatPath) > 1.33 * PathMetres(Short))
+		{
+			LonLatPath = MoveTemp(Short);
+			Via = MoveTemp(ShortVia);
+		}
+		return true;
+	}
 	LonLatPath.Reset();
 	Via.Reset();
 	// Nodes keyed by their coordinates to 1e-7 degrees: OSM ways that share a node carry the
@@ -254,7 +288,8 @@ bool FAirport::FindTaxiRoute(double FromLat, double FromLon, double ToLat, doubl
 		for (int32 K = 1; K < P.LonLat.Num(); ++K)
 		{
 			const int32 Cur = NodeOf(P.LonLat[K]);
-			const double Len = FVector2D::Distance(Metres(Nodes[Prev]), Metres(Nodes[Cur]));
+			const double Len = FVector2D::Distance(Metres(Nodes[Prev]), Metres(Nodes[Cur]))
+				* (VaryTaxi && !P.Ref.IsEmpty() ? 1.0 + 0.6 * (HashCombine(GetTypeHash(P.Ref), VaryTaxi * 2654435761u) % 1000) / 1000.0 : 1.0);
 			Adj[Prev].Add({ Cur, Len, W });
 			Adj[Cur].Add({ Prev, Len, W });
 			Prev = Cur;

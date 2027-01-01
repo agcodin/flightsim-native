@@ -30,6 +30,7 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Components/VolumetricCloudComponent.h"
+#include "FlightWeather.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -106,7 +107,7 @@ namespace
 	bool IsSetupFlag(const FString& P, bool bWithSession)
 	{
 		static const TCHAR* Flags[] = { TEXT("-Aircraft="), TEXT("-Airport="), TEXT("-Runway="), TEXT("-Gate="), TEXT("-Approach="), TEXT("-Time="), TEXT("-Wind="),
-			TEXT("-Gust="), TEXT("-Clouds="), TEXT("-Visibility="), TEXT("-Route="), TEXT("-Cruise="), TEXT("-NoTraffic"), TEXT("-NoParked"), TEXT("-ColdDark"),
+			TEXT("-Gust="), TEXT("-Clouds="), TEXT("-Visibility="), TEXT("-Weather="), TEXT("-Route="), TEXT("-Cruise="), TEXT("-NoTraffic"), TEXT("-NoParked"), TEXT("-ColdDark"),
 			TEXT("-LiveWeather"), TEXT("-Altimeter="), TEXT("-Temperature="), TEXT("-Precip="), TEXT("-Fail="), TEXT("-FailAfter="), TEXT("-Windshear"),
 			TEXT("-TcasTest"), TEXT("-RandomFailures="), TEXT("-RunwayCondition="), TEXT("-GroundFog="), TEXT("-ApproachOffset="), TEXT("-Turbulence=") };
 		static const TCHAR* Session[] = { TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly"), TEXT("-FlightReplay="), TEXT("-Resume="), TEXT("-Scenario=") };
@@ -468,6 +469,21 @@ void AFlightSimGameMode::SetUpWorld()
 	}
 	// -LiveWeather adds the airport's METAR as -Wind=, -Clouds= and so on, before anything reads them.
 	LiveWeather::ApplyToCommandLine(Airport->Icao);
+	// -Weather= does the same with weather made up for the place and the season.
+	FlightWeather::ApplyToCommandLine(Airport->Lat);
+	TaxiSeed = 0;
+	ArrivalIcao.Reset();
+	ArrivalGate.Reset();
+	if (!FParse::Value(FCommandLine::Get(), TEXT("VaryTaxi="), TaxiSeed) && !FParse::Param(FCommandLine::Get(), TEXT("FlightTest")))
+	{
+		TaxiSeed = (FPlatformTime::Cycles() | 1u);
+	}
+	if (Ident.Equals(TEXT("AUTO"), ESearchCase::IgnoreCase))
+	{
+		Ident = PickRunway(*Airport);
+		// Everything after this, and a saved flight or a replay, sees the runway itself.
+		FCommandLine::Set(*FString(FCommandLine::Get()).Replace(TEXT("-Runway=AUTO"), *(TEXT("-Runway=") + Ident)));
+	}
 	FRunway* Rwy = nullptr;
 	int32 End = 0;
 	for (FRunway& R : Airport->Runways)
@@ -577,7 +593,9 @@ void AFlightSimGameMode::SetUpWorld()
 		Globe->SetMaximumScreenSpaceError(12.0);
 		const bool bOpenPictures = UseOpenImagery();
 		UCesiumUrlTemplateRasterOverlay* Imagery = NewObject<UCesiumUrlTemplateRasterOverlay>(Globe, bOpenPictures ? TEXT("OpenImagery") : TEXT("EsriWorldImagery"));
-		Imagery->TemplateUrl = bOpenPictures ? Terrain->ImageryUrl() : FString(TEXT("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{reverseY}/{x}"));
+		// blankTile=false: where there is no photo this close, Esri says so, and Cesium stretches the next
+		// one up. Without it a white tile reading "Map data not yet available" comes, and covered Sept-Iles.
+		Imagery->TemplateUrl = bOpenPictures ? Terrain->ImageryUrl() : FString(TEXT("https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{reverseY}/{x}?blankTile=false"));
 		Imagery->MaximumLevel = bOpenPictures ? FOpenImageryServer::MaxLevel : 19;
 		Imagery->SetMaximumScreenSpaceError(1.25);
 		if (bOpenPictures)
@@ -885,7 +903,7 @@ bool AFlightSimGameMode::PlanTaxi(double Lat, double Lon, TArray<FVector2D>& Lon
 {
 	const FAirport* A = FAirportDatabase::Get().Find(DepartureIcao);
 	TArray<FString> Via;
-	if (!A || !A->FindTaxiRoute(Lat, Lon, DepartureLat, DepartureLon, LonLatPath, Via))
+	if (!A || !A->FindTaxiRoute(Lat, Lon, DepartureLat, DepartureLon, LonLatPath, Via, TaxiSeed))
 	{
 		UE_LOG(LogFlightSimWorld, Log, TEXT("No taxi route to %s %s"), *DepartureIcao, *DepartureIdent);
 		return false;
@@ -922,9 +940,45 @@ bool AFlightSimGameMode::PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D
 	}
 	FString GateRef;
 	FParse::Value(FCommandLine::Get(), TEXT("Gate="), GateRef);
-	const FStand* Stand = GateRef.IsEmpty() ? nullptr : A->FindStand(GateRef);
 	FString PlayerId;
 	FParse::Value(FCommandLine::Get(), TEXT("Aircraft="), PlayerId);
+	const FStand* Stand = nullptr;
+	if (TaxiSeed == 0)
+	{
+		Stand = GateRef.IsEmpty() ? nullptr : A->FindStand(GateRef);
+	}
+	else if (ArrivalIcao == A->Icao && !ArrivalGate.IsEmpty())
+	{
+		Stand = A->FindStand(ArrivalGate);   // asked again: the gate given before
+	}
+	else
+	{
+		// Any free gate the aircraft fits, other than the one it left. A narrowbody goes to one its own
+		// size where there are some, and a light aircraft to the nearest stand below.
+		const FAircraftType& Type = FAircraftType::Find(PlayerId);
+		TArray<const FStand*> Free, Own;
+		for (const FStand& St : A->Stands)
+		{
+			if (Type.CodeLetter() != 'A' && St.bHasGate && !(A->Icao == DepartureIcao && St.Ref.Equals(GateRef, ESearchCase::IgnoreCase)) && !St.Ref.IsEmpty()
+				&& AAirportActor::FitsAmongParked(*A, St, Type) && !AAirportActor::IsStandTaken(*A, St))
+			{
+				Free.Add(&St);
+				if (St.Code <= 'D' || Type.CodeLetter() >= 'D')
+				{
+					Own.Add(&St);
+				}
+			}
+		}
+		FRandomStream Pick(int32(TaxiSeed ^ GetTypeHash(A->Icao)));
+		const TArray<const FStand*>& From = Own.Num() >= 3 ? Own : Free;
+		for (int32 Try = 0; Try < 8 && From.Num() && !Stand; ++Try)
+		{
+			const FStand* St = From[Pick.RandRange(0, From.Num() - 1)];
+			TArray<FVector2D> Path;
+			TArray<FString> Ways;
+			Stand = A->FindTaxiRoute(Lat, Lon, St->Lat, St->Lon, Path, Ways) ? St : nullptr;
+		}
+	}
 	for (int32 Pass = 0; Pass < 2 && !Stand; ++Pass)
 	{
 		Best = 1e30;
@@ -942,8 +996,13 @@ bool AFlightSimGameMode::PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D
 			}
 		}
 	}
+	if (Stand && TaxiSeed != 0)
+	{
+		ArrivalIcao = A->Icao;
+		ArrivalGate = Stand->Ref;
+	}
 	TArray<FString> Via;
-	if (!Stand || !A->FindTaxiRoute(Lat, Lon, Stand->Lat, Stand->Lon, LonLatPath, Via))
+	if (!Stand || !A->FindTaxiRoute(Lat, Lon, Stand->Lat, Stand->Lon, LonLatPath, Via, TaxiSeed))
 	{
 		UE_LOG(LogFlightSimWorld, Log, TEXT("No taxi route to a gate at %s"), *A->Icao);
 		return false;
@@ -1142,6 +1201,7 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 			const double DuskNight = 1.0 - FMath::SmoothStep(-6.0, 4.0, SunElevation);
 			const float OnSurfaces = float(FMath::Pow(2.0, -13.0 * DuskNight) * FMath::SmoothStep(-1.0, 0.5, SunElevation));
 			It->DirectionalLight->SetIntensity(float(FMath::Max(SunDayIntensity, 0.0) * CloudSunFactor * SkyUp));
+			It->DirectionalLight->SetForwardShadingPriority(1);   // over the night's faint light, or the engine prints a warning at dusk
 			It->DirectionalLight->SetLightingChannels(true, true, false);   // the flight deck is on channel 1
 			It->DirectionalLight->SetDiffuseScale(OnSurfaces);
 			It->DirectionalLight->SetSpecularScale(OnSurfaces);
@@ -1242,6 +1302,52 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 	}
 }
 
+FString AFlightSimGameMode::PickRunway(const FAirport& Airport)
+{
+	FString Wind, From, Kts, Id;
+	FParse::Value(FCommandLine::Get(), TEXT("Wind="), Wind);
+	FParse::Value(FCommandLine::Get(), TEXT("Aircraft="), Id);
+	const bool bWind = Wind.Split(TEXT("/"), &From, &Kts) && FCString::Atod(*Kts) >= 4.0;
+	const FAircraftType& Type = FAircraftType::Find(Id);
+	const double NeedM = Type.bPiston ? 600.0 : Type.SpanM() > 50.0 ? 2500.0 : 1900.0;
+	double Longest = 0;
+	for (const FRunway& R : Airport.Runways)
+	{
+		Longest = FMath::Max(Longest, R.LengthM);
+	}
+	// Any end long enough that faces within 60 degrees of the wind. With none so well placed, the one that
+	// faces it best.
+	TArray<FString> InUse;
+	FString Best;
+	double BestOff = 1e9;
+	for (const FRunway& R : Airport.Runways)
+	{
+		if (R.LengthM < FMath::Min(NeedM, Longest))
+		{
+			continue;
+		}
+		for (int32 E = 0; E < 2; ++E)
+		{
+			double Heading;
+			AAircraftPawn::GreatCircle(R.Ends[E].Lat, R.Ends[E].Lon, R.Ends[1 - E].Lat, R.Ends[1 - E].Lon, Heading);
+			const double Off = bWind ? FMath::Abs(FMath::FindDeltaAngleDegrees(Heading, FCString::Atod(*From))) : 0.0;
+			if (Off <= 60.0)
+			{
+				InUse.Add(R.Ends[E].Ident);
+			}
+			if (Off < BestOff)
+			{
+				BestOff = Off;
+				Best = R.Ends[E].Ident;
+			}
+		}
+	}
+	FRandomStream Pick{ static_cast<int32>(FPlatformTime::Cycles()) };
+	const FString Out = InUse.Num() ? InUse[Pick.RandRange(0, InUse.Num() - 1)] : Best;
+	UE_LOG(LogFlightSimWorld, Log, TEXT("Runway in use at %s: %s, of %s (wind %s)"), *Airport.Icao, *Out, *FString::Join(InUse, TEXT(" ")), Wind.IsEmpty() ? TEXT("calm") : *Wind);
+	return Out;
+}
+
 void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 {
 	UWorld* World = GetWorld();
@@ -1259,6 +1365,14 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 	static const TMap<FString, FCover> Covers = {
 		{ TEXT("FEW"), { -0.18, 1.0 } }, { TEXT("SCT"), { -0.07, 0.9 } }, { TEXT("BKN"), { 0.12, 0.55 } }, { TEXT("OVC"), { 1.0, 0.03 } } };
 	const FCover* Cover = Clouds.Len() >= 6 ? Covers.Find(Clouds.Left(3)) : nullptr;
+	AFlightWeatherActor* Wx = World->SpawnActor<AFlightWeatherActor>();
+	const bool bStorm = FlightWeather::Precip().Contains(TEXT("TS"));
+	// A storm's clouds are darker and much deeper.
+	static const FCover StormCover = { 0.4, 0.12 };
+	if (Cover && bStorm)
+	{
+		Cover = &StormCover;
+	}
 	if (Cover)
 	{
 		const double BaseM = FCString::Atod(*Clouds.Mid(3)) * 100.0 * 0.3048;
@@ -1274,7 +1388,8 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 			C->SetMaterial(M);
 			// Altitudes are in km above the sky atmosphere's ground, the WGS84 ellipsoid here.
 			C->SetLayerBottomAltitude(float((RunwayHeightM + BaseM) / 1000.0));
-			C->SetLayerHeight(bOvercast ? 0.6f : 1.5f);
+			C->SetLayerHeight(bStorm ? 3.5f : bOvercast ? 0.6f : 1.5f);
+			Wx->SetCloud(M, Cover->Coverage, BaseM);
 			C->SetTracingMaxDistance(80.0f);
 			// The sun's light is followed through the air to each part of the cloud, so it reddens as
 			// the sun sinks and goes out once the ground is in the way. Without this the clouds kept
@@ -1306,7 +1421,7 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 		// Under a thick deck the day is a few stops darker, so let the cameras expose for it.
 		CloudSunFactor = Cover->Sun;
 		SkyClear = FMath::Clamp(0.5 - Cover->Coverage / 0.6, 0.0, 1.0);
-		CloudEv = FMath::Log2(1.0 / FMath::Max(Cover->Sun, 0.25));
+		CloudEv = FMath::Log2(1.0 / FMath::Max(Cover->Sun, 0.1));
 		ApplySun(false);
 		UE_LOG(LogFlightSimWorld, Log, TEXT("Clouds %s: base %.0f m above the runway, coverage %.2f, sun %.0f%%"), *Clouds, BaseM, Cover->Coverage, Cover->Sun * 100.0);
 	}

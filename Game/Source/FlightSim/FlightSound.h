@@ -47,6 +47,8 @@ public:
 	void SetState(const FFlightSoundState& In) { Target = In; }
 	/** A touchdown at this sink rate (fpm). */
 	void Thump(float SinkFpm);
+	/** Thunder from a flash this far off: it arrives at the speed of sound, lower and longer with distance. */
+	void Thunder(float DistanceKm);
 	/** Fills Frames frames of interleaved audio with Channels channels (1 or 2). */
 	void Render(float* Out, int32 Frames, int32 Channels);
 
@@ -83,6 +85,7 @@ private:
 	bool bWasLit[2] = { false, false };
 	float RoarLp[2] = { 0, 0 }, RoarLp2[2] = { 0, 0 }, WindLp = 0, WindHp = 0, RumbleLp = 0, RumbleLp2 = 0, BumpLp = 0;
 	float ThumpAmp = 0;
+	float ThunderWait = -1, ThunderAmp = 0, ThunderHz = 90, ThunderFade = 2.5f, ThunderLp = 0, ThunderLp2 = 0, ThunderRoll = 0;
 	float SubLp[2] = { 0, 0 }, SubLp2[2] = { 0, 0 }, ThrobLp[2] = { 0, 0 }, FanBandLp[2] = { 0, 0 }, FanBandHp[2] = { 0, 0 }, ShelfL = 0, ShelfR = 0;
 	double ShakerPhase = 0, ClackPhase = 0;
 	float ShakerLp = 0, ClackEnv = 0, ClackTone = 0;
@@ -99,6 +102,7 @@ public:
 	/** Sends the state to the audio thread. */
 	void Update(const FFlightSoundState& State);
 	void Thump(float SinkFpm);
+	void Thunder(float DistanceKm);
 
 	/** Renders the synth through a scripted take-off, cruise and landing to a 16-bit WAV, for -SoundTest. */
 	static bool RenderTest(const FString& Path);

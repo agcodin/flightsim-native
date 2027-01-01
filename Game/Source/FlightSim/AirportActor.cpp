@@ -2291,8 +2291,9 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 
 	// Apron floodlights. Where a stand has a jet bridge, the lamp hangs on the terminal wall over the
 	// bridge's root, 9 m above the bridge floor, aimed down the stand. Elsewhere a mast goes at
-	// the head of the stand, between it and the next, if that spot is clear of stands, taxiways,
-	// bridges and the runways' transitional surface. Masts used to fall back to the stand's tail or
+	// the head of the stand, ahead of the noses, if that spot is clear of stands, their lead-in lines,
+	// taxiways, bridges and the runways' transitional surface. A mast on the tarmac between two stands
+	// stood against the wing of the bigger aircraft, so none goes there now. Masts used to fall back to the stand's tail or
 	// past the taxilane, which left poles standing in the open apron beside the taxiways.
 	for (USpotLightComponent* F : Floods)
 	{
@@ -2346,6 +2347,12 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			Floods.Add(Fl);
 		};
 		constexpr int32 MaxFloods = 800;
+		// The way in to each stand, where a tail swings on the turn.
+		TArray<TPair<FVector2D, FVector2D>> StandSegs;
+		for (const FStandInfo& S : StandInfo)
+		{
+			StandSegs.Add({ S.Nose, S.Nose - S.Fwd * (FStand::CodeLengthM(S.Code) + 45.0) });
+		}
 		// A mast at C up to MaxH high with its lamps turned towards Face, if it clears everything and
 		// stands Apart metres from the next.
 		auto AddMast = [&](const FVector2D& C, const FVector2D& Face, double MaxH, double MinH, double Apart, double TaxiClear)
@@ -2358,7 +2365,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			// Under the transitional surface, rising 1 in 7 from 140 m off the centreline.
 			const double MastH = FMath::Min(MaxH, (RunwayDist - 140.0) / 7.0 - 1.0);
 			if (MastH < MinH || Masts.ContainsByPredicate([&](const FVector2D& Mast) { return FVector2D::Distance(Mast, C) < Apart; })
-				|| InStand(C, 1.0) || NearAny(C, TaxiSegs, TaxiClear) || NearAny(C, BridgeSegs, 7.0) || InsideBuilding(C))
+				|| InStand(C, 14.0) || NearAny(C, StandSegs, 20.0) || NearAny(C, TaxiSegs, TaxiClear) || NearAny(C, BridgeSegs, 12.0) || InsideBuilding(C))
 			{
 				return;
 			}
@@ -2395,8 +2402,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				continue;
 			}
 			const double Half = S.Pitch > 0 ? S.Pitch / 2 : FStand::CodeSpanM(S.Code) / 2 + 6.0;
-			const FVector2D C = S.Nose + F * 6.0 + R * Half;
-			AddMast(C, -F, 25.0, 12.0, 50.0, 30.0);
+			for (const double Ahead : { 19.0, 28.0 })
+			{
+				AddMast(S.Nose + F * Ahead + R * Half, -F, 25.0, 12.0, 50.0, 45.0);
+			}
 		}
 		// Hangars light the ground in front of them from lamps over the doors, on the sides that face an
 		// apron or a taxiway (many small airfields have no aprons mapped). So do terminals, where no jet
@@ -2459,7 +2468,13 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				const FVector2D U = D / FMath::Max(Len, 0.01), In = FVector2D(-U.Y, U.X) * (Area > 0 ? 1.0 : -1.0);
 				for (; Next < Len; Next += 30.0)
 				{
-					AddMast(A + U * Next - In * 2.0, In, bBigField ? 22.0 : 12.0, 7.0, bBigField ? 85.0 : 60.0, bBigField ? 28.0 : 16.0);
+					// Aprons are often mapped in pieces, and the edge between two is open tarmac.
+					const FVector2D C = A + U * Next - In * 3.0;
+					if (InsideApron(C) || InsideApron(C - In * 12.0))
+					{
+						continue;
+					}
+					AddMast(C, In, bBigField ? 22.0 : 12.0, 7.0, bBigField ? 85.0 : 60.0, bBigField ? 28.0 : 16.0);
 				}
 				Next -= Len;
 			}
@@ -2915,6 +2930,21 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	{
 		const FLinearColor FenceGrey(0.32f, 0.33f, 0.33f);
 		const FLinearColor PerimeterRoad(0.06f, 0.06f, 0.062f, 0.5f);
+		// The landside of a terminal has streets of its own in the photo, not this road.
+		TArray<FBox2D> BuildingBoxes;
+		for (const FPavement& Pv : Airport.Pavements)
+		{
+			if (Pv.Kind == FPavement::EKind::Building)
+			{
+				FBox2D Box(ForceInit);
+				for (const FVector2D& LL : Pv.LonLat)
+				{
+					Box += Geo::ToLocal(Airport.Lat, Airport.Lon, LL.Y, LL.X);
+				}
+				BuildingBoxes.Add(Box.ExpandBy(25.0));
+			}
+		}
+		auto ByBuilding = [&](const FVector2D& X) { return BuildingBoxes.ContainsByPredicate([&](const FBox2D& Box) { return Box.IsInside(X); }); };
 		for (const TArray<FVector2D>& Ring : Airport.Boundary)
 		{
 			TArray<FVector2D> P;
@@ -2935,6 +2965,26 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				Area2 += FVector2D::CrossProduct(P[K], P[K + 1]);
 			}
 			const double Inward = Area2 > 0 ? 1.0 : -1.0;
+			// A stretch under 200 m leads nowhere and reads as a stray dark bar, so it is left out.
+			TArray<TPair<FVector2D, FVector2D>> Road;
+			auto LayRoad = [&]()
+			{
+				double Total = 0;
+				for (const TPair<FVector2D, FVector2D>& Piece : Road)
+				{
+					Total += FVector2D::Distance(Piece.Key, Piece.Value);
+				}
+				if (Total >= 200.0)
+				{
+					for (const TPair<FVector2D, FVector2D>& Piece : Road)
+					{
+						Surface.Band(Piece.Key, Piece.Value, 3.0, -0.12, PerimeterRoad);
+						Surface.Disc(Piece.Key, 3.0, -0.12, PerimeterRoad);
+						++NumRoadPieces;
+					}
+				}
+				Road.Reset();
+			};
 			for (int32 K = 0; K + 1 < P.Num() && NumFencePosts < 20000; ++K)
 			{
 				const double Len = FVector2D::Distance(P[K], P[K + 1]);
@@ -2955,11 +3005,13 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 					for (int32 J = 0; J < Pieces; ++J)
 					{
 						const FVector2D A = P[K] + Dir * (Len * J / Pieces) + In * 9.0, Bp = P[K] + Dir * (Len * (J + 1) / Pieces) + In * 9.0;
-						if (!Open(A) && !Open(Bp) && !InsideApron(A) && !InsideApron(Bp))
+						if (!Open(A) && !Open(Bp) && !InsideApron(A) && !InsideApron(Bp) && !ByBuilding((A + Bp) / 2))
 						{
-							Surface.Band(A, Bp, 3.0, -0.12, PerimeterRoad);
-							Surface.Disc(A, 3.0, -0.12, PerimeterRoad);
-							++NumRoadPieces;
+							Road.Add({ A, Bp });
+						}
+						else
+						{
+							LayRoad();
 						}
 					}
 				}
@@ -3002,6 +3054,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				}
 				Wires(Bays);
 			}
+			LayRoad();
 		}
 	}
 

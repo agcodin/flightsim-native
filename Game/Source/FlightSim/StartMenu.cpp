@@ -1,4 +1,5 @@
 #include "StartMenu.h"
+#include "FlightWeather.h"
 
 #include "GeoData.h"
 #include "AircraftTypes.h"
@@ -64,7 +65,8 @@ FFlightSetup FFlightSetup::FromCommandLine(const TCHAR* Cmd)
 	FParse::Value(Cmd, TEXT("Cruise="), S.Cruise);
 	S.bTraffic = !FParse::Param(Cmd, TEXT("NoTraffic"));
 	S.bParked = !FParse::Param(Cmd, TEXT("NoParked"));
-	S.bLiveWeather = FParse::Param(Cmd, TEXT("LiveWeather"));
+	FParse::Value(Cmd, TEXT("Weather="), S.Weather);
+	S.Weather = FParse::Param(Cmd, TEXT("LiveWeather")) ? FString(TEXT("LIVE")) : S.Weather.ToUpper();
 	S.bColdDark = FParse::Param(Cmd, TEXT("ColdDark"));
 	return S;
 }
@@ -98,7 +100,7 @@ FString FFlightSetup::ToArgs() const
 	Add(TEXT("Cruise"), Cruise.ToUpper());
 	A += bTraffic ? TEXT("") : TEXT(" -NoTraffic");
 	A += bParked ? TEXT("") : TEXT(" -NoParked");
-	A += bLiveWeather ? TEXT(" -LiveWeather") : TEXT("");
+	A += Weather == TEXT("LIVE") ? FString(TEXT(" -LiveWeather")) : TEXT(" -Weather=") + Weather;
 	A += bColdDark && Start == 1 && FAircraftType::Find(Aircraft).Id == TEXT("777") ? TEXT(" -ColdDark") : TEXT("");
 	return A;
 }
@@ -110,7 +112,7 @@ FString FFlightSetup::Problem() const
 	{
 		return FString::Printf(TEXT("There's no airport %s with a runway of 3,000 ft or more."), *Airport.ToUpper());
 	}
-	bool bRunway = false;
+	bool bRunway = Runway.TrimStartAndEnd().Equals(TEXT("AUTO"), ESearchCase::IgnoreCase);
 	for (const FRunway& R : A->Runways)
 	{
 		bRunway |= R.Ends[0].Ident.Equals(Runway.TrimStartAndEnd(), ESearchCase::IgnoreCase) || R.Ends[1].Ident.Equals(Runway.TrimStartAndEnd(), ESearchCase::IgnoreCase);
@@ -160,9 +162,8 @@ TSharedRef<SWidget> SFlightStartMenu::Field(const FText& Label, FString& Value, 
 
 namespace
 {
-	/** The airports flown so far, with OpenStreetMap gate data cached, and each one's usual runway. */
-	struct FMenuAirport { const TCHAR* Icao; const TCHAR* Runway; };
-	const FMenuAirport MenuAirports[] = { { TEXT("KSFO"), TEXT("28L") }, { TEXT("KJFK"), TEXT("31L") }, { TEXT("KOAK"), TEXT("30") }, { TEXT("KSJC"), TEXT("30L") } };
+	/** The airports flown so far, with OpenStreetMap gate data cached. */
+	const TCHAR* const MenuAirports[] = { TEXT("KSFO"), TEXT("KJFK"), TEXT("KOAK"), TEXT("KSJC") };
 
 	/** Gate refs in reading order: by their letters, then by number, so A2 comes before A10. */
 	bool GateBefore(const FString& A, const FString& B)
@@ -200,6 +201,7 @@ void SFlightStartMenu::LoadAirport()
 {
 	const FString Icao = Setup.Airport.TrimStartAndEnd().ToUpper();
 	RunwayItems.Reset();
+	RunwayItems.Add(MakeShared<FString>(TEXT("AUTO")));
 	if (const FAirport* A = FAirportDatabase::Get().Find(Icao))
 	{
 		for (const FRunway& R : A->Runways)
@@ -210,8 +212,7 @@ void SFlightStartMenu::LoadAirport()
 	}
 	if (!RunwayItems.ContainsByPredicate([&](const TSharedPtr<FString>& R) { return R->Equals(Setup.Runway, ESearchCase::IgnoreCase); }))
 	{
-		const FMenuAirport* Known = Algo::FindByPredicate(MenuAirports, [&](const FMenuAirport& M) { return Icao == M.Icao; });
-		Setup.Runway = Known ? Known->Runway : RunwayItems.Num() ? *RunwayItems[0] : FString();
+		Setup.Runway = TEXT("AUTO");
 	}
 	// The gates from the airport's cached OpenStreetMap stands (fetched the first time it is flown).
 	GateItems.Reset();
@@ -300,9 +301,13 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 {
 	Setup = InArgs._Setup;
 	OnFly = InArgs._OnFly;
-	for (const FMenuAirport& M : MenuAirports)
+	for (const TCHAR* M : MenuAirports)
 	{
-		AirportItems.Add(MakeShared<FString>(M.Icao));
+		AirportItems.Add(MakeShared<FString>(M));
+	}
+	for (const TCHAR* K : FlightWeather::Kinds)
+	{
+		WeatherItems.Add(MakeShared<FString>(K));
 	}
 	LoadAirport();
 	auto Check = [](const FText& Label, bool* Flag)
@@ -402,7 +407,7 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 			]
 			+ SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 14, 0)
 			[
-				Dropdown(LOCTEXT("RunwayLabel", "Runway"), RunwayItems, Setup.Runway, [](const FString& S) { return S; }, 100.0f, &RunwayCombo)
+				Dropdown(LOCTEXT("RunwayLabel", "Runway"), RunwayItems, Setup.Runway, [](const FString& S) { return S == TEXT("AUTO") ? FString(TEXT("Any")) : S; }, 110.0f, &RunwayCombo)
 			]
 			+ SHorizontalBox::Slot().AutoWidth()
 			[
@@ -464,7 +469,7 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 		]
 		+ SVerticalBox::Slot().AutoHeight()
 		[
-			Check(LOCTEXT("LiveWeather", "Fill the blanks from live weather (METAR)"), &Setup.bLiveWeather)
+			Dropdown(LOCTEXT("WeatherKind", "Weather   (fills whatever is left blank above)"), WeatherItems, Setup.Weather, [](const FString& S) { return FlightWeather::Label(S); }, 250.0f)
 		];
 
 	const TSharedRef<SWidget> Plan = SNew(SVerticalBox)

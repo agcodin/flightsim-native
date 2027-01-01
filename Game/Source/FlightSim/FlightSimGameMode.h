@@ -60,6 +60,8 @@ public:
 	 */
 	bool PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const;
 
+	/** The gate ground control has given the player at this airport, or empty. */
+	FString GetArrivalGate(const FString& Icao) const { return ArrivalIcao == Icao ? ArrivalGate : FString(); }
 	/** The departure airport and runway end that taxi routes and the take-off clearance use. */
 	void GetDeparture(FString& Icao, FString& Ident, double& Lat, double& Lon) const { Icao = DepartureIcao; Ident = DepartureIdent; Lat = DepartureLat; Lon = DepartureLon; }
 
@@ -71,6 +73,8 @@ public:
 	void Fly(const struct FFlightSetup& Setup);
 	/** The light level now: 400 by day, 2.5 at night. */
 	double GetLightBrightness() const { return LightBrightness; }
+	/** How many stops darker the day is under the clouds, 0 with a clear sky. */
+	double GetCloudEv() const { return CloudEv; }
 	/** Starts a new flight with these setup flags (a training scenario, a resumed flight or a replay) on the game's own command line. */
 	void FlyWith(const FString& SetupArgs);
 	/** The setup flags in a command line: what a replay or a saved flight needs to start the same way. */
@@ -153,7 +157,13 @@ private:
 	double ClockTimeZone = 0;
 	/** Clouds from -Clouds=BKN015 (METAR cover and base in hundreds of feet) and fog from -Visibility=metres. */
 	void SetUpWeather(double RunwayHeightM);
+	/** A runway end for -Runway=AUTO: one of those long enough for the aircraft and into the wind. */
+	static FString PickRunway(const struct FAirport& Airport);
 	double LightBrightness = 30;
+	/** Picks this flight's taxi routes and arrival gate (-VaryTaxi=N to set it). 0 takes the shortest way and the
+	 *  gate the flight left from, as the flight tests need. */
+	uint32 TaxiSeed = 0;
+	mutable FString ArrivalIcao, ArrivalGate;
 	/** The departure runway end, which taxi routes lead to. */
 	FString DepartureIcao, DepartureIdent;
 	double DepartureLat = 0, DepartureLon = 0;

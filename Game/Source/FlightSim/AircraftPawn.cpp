@@ -2302,6 +2302,17 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 				FDM->AircraftState.Latitude, FDM->AircraftState.Longitude);
 		}
 	}
+	if (Mesh && (BounceClock -= DeltaSeconds) < 0)
+	{
+		BounceClock = 0.2;
+		FLinearColor Bounce = FLinearColor::Transparent;
+		for (TActorIterator<AAirportActor> It(GetWorld()); It; ++It)
+		{
+			const FLinearColor Here = It->ApronBounceAt(GetActorLocation());
+			Bounce = Here.GetMax() > Bounce.GetMax() ? Here : Bounce;
+		}
+		AAirportActor::SetApronBounce(Mesh, Bounce);
+	}
 	// Every 5 s of real time: the frame rate, the slowest frame, and how much game time passed per
 	// real second (below 1 means the world is running slow), for chasing stutter and lag.
 	{

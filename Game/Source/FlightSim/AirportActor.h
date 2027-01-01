@@ -123,6 +123,9 @@ public:
 
 	/** How strongly the lights glow: high by day, low at night (set by the game mode). */
 	void SetLightBrightness(double Brightness);
+	/** The light a floodlit apron throws back up at an aircraft here, for its paint's ApronBounce. */
+	FLinearColor ApronBounceAt(const FVector& WorldPos) const;
+	static void SetApronBounce(class UPrimitiveComponent* Aircraft, const FLinearColor& Light);
 
 	/** Turns each PAPI light red or white for the camera's angle above it. */
 	virtual void Tick(float DeltaSeconds) override;

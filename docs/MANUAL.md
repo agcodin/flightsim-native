@@ -688,7 +688,7 @@ along both sides with gaps at the doors. L switches the two landing lights in th
 and off, and the approach test turns them on. All of these follow the time of day like the
 airport lights, so they glow faintly by day and stand out at night.
 
-![The 777 at B12 at 21:00, with its cabin windows, starboard nav light and beacon](screens/ksfo_b12_night_lights.png)
+![The 777 at B12 at 21:00 with its cabin windows lit, and a 737 on the next stand](screens/ksfo_b12_night_lights.png)
 
 The sun now fades out as it sets. Below the horizon Unreal's sun still lit every surface turned
 down towards it, such as the jet bridges and the aircraft's belly, and the night exposure turned
@@ -958,17 +958,21 @@ At night the airport is lit as well as dotted with lights.
   terminals have lamps on the walls that face an apron or a taxiway, so small fields without mapped
   stands are lit too. A mast is refused inside a building, near a taxiway, a jet bridge or another
   mast, and is cut down near a runway to stay under the 1:7 transitional surface. An airport has at
-  most 400 lights, and they fade out from 10 to 14 km away. Lamps close together are dimmed so a
+  most 800 lights, and they fade out from 10 to 14 km away. Lamps close together are dimmed so a
   widebody stand with two bridges isn't washed out. Each airport has white, neutral or sodium lamps,
   picked from its code. The lights cast no shadows.
   `r.UseClusteredDeferredShading_ToBeRemoved=1` draws them all in one pass. At KLAX from the air that
   took the view from 56 to 70 fps, the same as with the floodlights off.
+- **Light thrown back by the apron.** The lamps only reach an aircraft from one side, which left the
+  other side black beside a bright apron. The aircraft paint now has an `ApronBounce` light, strongest
+  on the belly and sides, that the game sets on parked aircraft and on yours. It is full within 45 m
+  of a lamp and gone by 90 m. `add_apron_bounce.py` adds it to an aircraft material built earlier.
 - **Glow on the ground.** Every runway edge, centreline, approach and taxiway light has a soft
   pool of its colour on the pavement under it (`M_LightPool`, additive quads). Together they make
   the lines of lights glow and look as though the pavement reflects them.
 - **Bloom.** The cameras use more bloom at night, so the lights bleed a little into the dark.
 
-![Pushing back from B12 at 21:00](screens/ksfo_apron_night.png)
+![Gate B12 at 21:00](screens/ksfo_apron_night.png)
 
 Stands whose gate is mapped on the terminal get a jet bridge, and code E and F stands get a second
 one to the aircraft's second door. Each bridge is a round hub on a column at the gate, a sloped
@@ -984,7 +988,7 @@ Their trucks drive off along the service road 50 s before pushback, their bridge
 pushes them back. AI arrivals are met by the bridge and the vehicles, which drive in one at a time.
 `-TrafficGate=B14` sends the first AI departure to that stand to watch it.
 
-![An A320 mid-turnaround at B12, with 737s and A320s on the stands beyond](screens/ksfo_stands_turnaround.png) Taxiway signs follow FAA colours. A red runway holding position sign such
+![The 777 mid-turnaround at B12, with a 737 on the next stand](screens/ksfo_stands_turnaround.png) Taxiway signs follow FAA colours. A red runway holding position sign such
 
 ![Stand names on the lead-in lines at SFO's B gates](screens/ksfo_stand_names.png)
 
@@ -1004,7 +1008,7 @@ threshold, and it looks at the second point.
 
 ![SFO's terminals from OpenStreetMap](screens/ksfo_terminals.png)
 
-| Jet bridges along SFO's B and C piers | A direction sign array at SFO |
+| Jet bridges at SFO's B gates | A direction sign array at SFO |
 | --- | --- |
 | ![](screens/ksfo_jet_bridges.png) | ![](screens/ksfo_taxiway_signs.png) |
 

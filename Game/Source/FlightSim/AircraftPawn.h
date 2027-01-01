@@ -625,7 +625,7 @@ private:
 	void UpdateFailures(float DeltaSeconds);
 	void UpdateBrakeTemps(float DeltaSeconds);
 	int32 XpdrCode = 2000, TunedRadio = 0, ChronoState = 0;
-	double MagVarDeg = 0, MagVarClock = -1;
+	double MagVarDeg = 0, MagVarClock = -1, BounceClock = 0;
 	double VhfActive[4] = { 118.300, 121.500, 131.550, 8.879 }, VhfStandby[4] = { 121.900, 121.500, 129.350, 5.598 };
 	double ChronoStart = 0, ChronoHeld = 0;
 	double LoadClock = 0, StateClock = 0;

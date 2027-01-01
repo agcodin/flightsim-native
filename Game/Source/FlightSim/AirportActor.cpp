@@ -231,6 +231,8 @@ AAirportActor::AAirportActor()
 
 // How brightly an apron floodlight lights the ground near it, in lux.
 static constexpr double FloodLux = 5.0;
+// How much of that light the concrete throws back at the aircraft standing on it.
+static constexpr double ApronBounce = 0.12;
 
 void AAirportActor::SetLightBrightness(double Brightness)
 {
@@ -266,10 +268,46 @@ void AAirportActor::SetLightBrightness(double Brightness)
 		F->SetIntensity(float(FloodLux * Night) * (FloodShare.IsValidIndex(K) ? FloodShare[K] : 1.0f));
 		F->SetVisibility(Night > 0.3);
 	}
+	for (USkeletalMeshComponent* P : Parked)
+	{
+		if (P)
+		{
+			SetApronBounce(P, ApronBounceAt(P->GetComponentLocation()));
+		}
+	}
 	for (UMaterialInstanceDynamic* Glow : LightMaterials)
 	{
 		Glow->SetScalarParameterValue(TEXT("Brightness"), float(Brightness));
 	}
+}
+
+FLinearColor AAirportActor::ApronBounceAt(const FVector& WorldPos) const
+{
+	const double Night = FMath::Clamp((400.0 - LightBrightness) / (400.0 - 2.5), 0.0, 1.0);
+	if (Night <= 0.3)
+	{
+		return FLinearColor::Transparent;
+	}
+	const FVector At = GetActorTransform().InverseTransformPosition(WorldPos);
+	const USpotLightComponent* Nearest = nullptr;
+	double Best = FMath::Square(9000.0);
+	for (const USpotLightComponent* F : Floods)
+	{
+		const double D = F ? FVector::DistSquared(F->GetRelativeLocation(), At) : Best;
+		if (D < Best)
+		{
+			Best = D;
+			Nearest = F;
+		}
+	}
+	// Full within 45 m of a lamp and gone by 90 m.
+	const double Share = Nearest ? FMath::Clamp(2.0 - FMath::Sqrt(Best) / 4500.0, 0.0, 1.0) : 0.0;
+	return Nearest ? Nearest->GetLightColor() * float(ApronBounce * Night * Share) : FLinearColor::Transparent;
+}
+
+void AAirportActor::SetApronBounce(UPrimitiveComponent* Aircraft, const FLinearColor& Light)
+{
+	Aircraft->SetCustomPrimitiveDataVector3(0, FVector(Light.R, Light.G, Light.B));
 }
 
 void AAirportActor::StepSignTexts()
@@ -2276,7 +2314,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			Fl->SetVisibility(false);
 			Floods.Add(Fl);
 		};
-		constexpr int32 MaxFloods = 400;
+		constexpr int32 MaxFloods = 800;
 		// A mast at C up to MaxH high with its lamps turned towards Face, if it clears everything and
 		// stands Apart metres from the next.
 		auto AddMast = [&](const FVector2D& C, const FVector2D& Face, double MaxH, double MinH, double Apart, double TaxiClear)

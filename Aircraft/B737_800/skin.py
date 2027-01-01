@@ -8,7 +8,7 @@ from livery import fill, stroke, polygon, F
 
 TEAL = (0.0, 0.18, 0.20)
 CORAL = (0.88, 0.33, 0.22)
-BELLY = (0.80, 0.81, 0.82)
+BELLY = (0.68, 0.69, 0.70)
 
 WING_WIN = (13.4, 26.2, 18.2)
 STAB_WIN = (33.4, 40.0, 7.4)

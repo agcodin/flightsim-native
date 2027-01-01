@@ -47,15 +47,15 @@ def fuselage(cfg, out, W=8192, H=2048):
     cols = lambda x0, x1: slice(max(0, int(x0 / du)), min(W, int(x1 / du) + 2))
     c = dict(X=X, Y=Y, Z=Z, A=A, aa=aa, aaz=aaz, du=du, dv=dv, right=right, cols=cols, xs=xs, H=H, W=W)
 
-    t = Tex(W, H, cfg.get('white', WHITE), rough=0.24)
+    t = Tex(W, H, cfg.get('white', WHITE), rough=0.13)
     n = fbm(X, A, 4.0, 3, seed=3)
-    t.rough += (n - 0.5) * 0.08
+    t.rough += (n - 0.5) * 0.05
     t.col *= (0.985 + 0.03 * n)[..., None]
     del n
     if cfg.get('belly'):
         zl, colour = cfg['belly']
         zl = zl(X) if callable(zl) else zl
-        t.paint(fill(Z - zl, aaz), colour, rough=0.32)
+        t.paint(fill(Z - zl, aaz), colour, rough=0.18)
     if cfg.get('livery'):
         cfg['livery'](t, c)
 

@@ -107,7 +107,14 @@ if not lib.does_asset_exist(MASTER) or '--rebuild-master' in sys.argv:
     metal = node(unreal.MaterialExpressionMultiply, -500, 300)
     link(orm, metal, 'A', 'B')
     link(ms, metal, 'B')
-    link(metal, attrs, 'Metallic')
+    # Body paint mirrors its surroundings more than plain plastic does: Gloss is the least metal the
+    # paint has, which trades some of its flat white for reflection. The coat's mask below still
+    # goes by the texture's own metal.
+    gloss = node(unreal.MaterialExpressionScalarParameter, -500, 420, parameter_name='Gloss', default_value=0.0)
+    shine = node(unreal.MaterialExpressionMax, -300, 320)
+    link(metal, shine, 'A')
+    link(gloss, shine, 'B')
+    link(shine, attrs, 'Metallic')
     link(orm, attrs, 'AmbientOcclusion', 'R')
     nrm = node(unreal.MaterialExpressionTextureSampleParameter2D, -900, 650, parameter_name='NormalTex', texture=defaults['N'], sampler_type=S.SAMPLERTYPE_NORMAL)
     # Thin skin ripples a little between its frames, which is what breaks up a reflection on a
@@ -175,6 +182,7 @@ for mname, m in mats.items():
     mel.set_material_instance_scalar_parameter_value(mic, 'RoughnessScale', 1.0 if 'ORM' in m else m['rough'])
     mel.set_material_instance_scalar_parameter_value(mic, 'MetallicScale', 1.0 if 'ORM' in m else m['metal'])
     mel.set_material_instance_scalar_parameter_value(mic, 'Coat', m.get('coat', 0.0))
+    mel.set_material_instance_scalar_parameter_value(mic, 'Gloss', m.get('gloss', 0.0))
     if 'ripple' in m:
         mel.set_material_instance_scalar_parameter_value(mic, 'Ripple', RIPPLE)
         mel.set_material_instance_vector_parameter_value(mic, 'RippleTile', unreal.LinearColor(m['ripple'][0], m['ripple'][1], 0, 0))

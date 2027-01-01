@@ -16,7 +16,7 @@ from livery import WHITE, WING_GREY, WING_LOWER, BARE, wing_paint, Tex, fill, st
 
 NAVY = (0.035, 0.105, 0.26)
 SKY = (0.20, 0.53, 0.85)
-BELLY = (0.75, 0.765, 0.78)
+BELLY = (0.68, 0.69, 0.70)
 GLASS = (0.04, 0.05, 0.065)
 
 # The texture windows the builder's planar UVs use (metres in the build frame).
@@ -54,14 +54,14 @@ def fuselage(B, out):
     del gZ, gY
     cols = lambda x0, x1: slice(max(0, int(x0 / du)), min(W, int(x1 / du) + 2))
 
-    t = Tex(W, H, WHITE, rough=0.24)
+    t = Tex(W, H, WHITE, rough=0.13)
     # Paint isn't perfectly even: a little roughness and shade variation over metres.
     n = fbm(X, A, 4.0, 3, seed=3)
-    t.rough += (n - 0.5) * 0.08
+    t.rough += (n - 0.5) * 0.05
     t.col *= (0.985 + 0.03 * n)[..., None]
     del n
     # Belly in light grey below the wing root line.
-    t.paint(fill(Z - (ZC - 1.62), aaz), BELLY, rough=0.32)
+    t.paint(fill(Z - (ZC - 1.62), aaz), BELLY, rough=0.18)
 
     # The navy band under the windows, which sweeps up the tail cone into the fin, with a sky-blue
     # pinstripe under it. It starts as a point just behind the flight deck.
@@ -115,7 +115,7 @@ def fuselage(B, out):
         x += P['window_pitch']
     # The radome, a shade off the fuselage's white and a little rougher.
     cs = cols(0, 2.3)
-    t.paint(fill(X[:, cs] - 2.1, du), (0.83, 0.835, 0.84), rough=0.3, sub=(slice(None), cs))
+    t.paint(fill(X[:, cs] - 2.1, du), (0.77, 0.775, 0.78), rough=0.2, sub=(slice(None), cs))
 
     # Doors (both sides): the gap round each, the seal line inside it, its window and handle.
     wz = P['window_z']
@@ -342,7 +342,7 @@ def nacelle(B, out):
     dv = np.abs(np.gradient(Srow))[:, None] + 1e-5
     top = np.minimum(U, 1 - U) * 2 * np.pi * Rrow[:, None]          # metres round from the top line
     bot = np.abs(U - 0.5) * 2 * np.pi * Rrow[:, None]               # from the bottom line
-    t = Tex(W, H, WHITE, rough=0.27)
+    t = Tex(W, H, WHITE, rough=0.15)
     n = fbm(U * 12.0, S, 1.5, 3, seed=41)
     t.rough += (n - 0.5) * 0.06
     t.paint(fill(S - 0.16, dv), (0.84, 0.85, 0.87), metal=1.0, rough=0.15)

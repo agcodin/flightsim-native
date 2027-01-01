@@ -232,7 +232,7 @@ def skin_ripple(out, N=1024, bays=8):
 
 
 # ------------------------------------------------------------------ wing paint
-WHITE = (0.85, 0.855, 0.86)            # about 0.69 of the light, as fresh white paint reflects in photographs
+WHITE = (0.79, 0.795, 0.80)             # about 0.59 of the light: any whiter and its own glare hides what it mirrors
 WING_GREY = (0.555, 0.57, 0.59)        # gloss grey on the edges, flaps and spoilers
 WING_BOX = (0.45, 0.465, 0.485)         # the darker, faintly metallic coating between the spars
 WING_LOWER = (0.58, 0.595, 0.61)

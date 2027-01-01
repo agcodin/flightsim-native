@@ -1,6 +1,6 @@
 # Handoff, 31 December 2026
 
-The aircraft now look painted instead of matte, and big gates have room for the wings. The meshes had never used their glossy materials because of a fault in `import_aircraft.py`, which is fixed. The paint also has a clear coat, better wing greys, polished slats and rivets on the C172. The manual has the details under wingtip room and in the section on the four aircraft. The imported assets are not in git, so a fresh clone has to build and import all four.
+The aircraft now look painted instead of matte, and big gates have room for the wings. The meshes had never used their glossy materials because of a fault in `import_aircraft.py`, which is fixed. The paint also has a clear coat, better wing greys, polished slats and rivets on the C172. The fuselage, engines and tail mirror the sky above and sunlit ground below. The manual has the details under wingtip room and in the section on the four aircraft. The imported assets are not in git, so a fresh clone has to build and import all four.
 
 Both stutter fixes and the shadow change are finished and pushed. Their causes, numbers and settings are in the Performance section of [MANUAL.md](MANUAL.md). On a KSFO take-off the shadow change took the median frame from 14.6 to 12.6 ms, about 68 to 79 fps.
 
@@ -12,7 +12,7 @@ The second stutter fix has two parts. A patch to Cesium stops it computing tange
 
 ## What is not known
 
-- Fuselages facing a high sun still come out almost pure white. The paint reflects 69% of the light, so the rest is the camera's exposure, which was left alone because it affects the whole scene.
+- The ground colour in the reflections fills everything below the world's own horizon. It fades out when a long flight has tilted the real horizon by more than about 11 to 26 degrees, and that has not been checked in a picture.
 - Nothing shows what asks for the 537 MB blocks of graphics memory. Garbage collection, AI traffic, the moving sun, Metal heaps, the Metal interrupt thread, GPU timing samples, the CSV profiler, single pass shadow drawing, the culled instance buffer and large city tiles were each ruled out. It needs both the city and the shadows to be on.
 - The smaller terrain cache was not tested by itself. The older flights with the 1 GB cache had a second stall about 61 s after launch, and the flights with 512 MB and Nanite on did not.
 - The step still causes one freeze of about 0.1 s while the world loads, 5 to 6 s after the first frame. It has only been checked at KSFO, on the 777, for flights of about a minute.

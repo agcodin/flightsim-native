@@ -1343,6 +1343,13 @@ colour, roughness and metal, and normal maps:
   Bare metal has none, and it wears off where the texture is rough, as on walkways and soot. After
   changing the master in `import_aircraft.py`, import one aircraft with `--rebuild-master` at the end
   of the script's arguments.
+- `Gloss` (0.3 on the fuselage, engines and tail, `GLOSSY` in `kit.py`) is the least metal the body
+  paint has. It trades some of the flat white for a reflection, so the body matches the wings. At
+  0.4 and above a white aircraft turns to dark silver. The white itself reflects 59% of the light,
+  because at 69% its own glare hid what it mirrored.
+- The sky light's lower half shows sunlit ground (`ApplySun`). The captured sky has only near darkness
+  below the horizon, so bellies, slats and engines used to mirror black. The colour is a fifth of the
+  light falling on the ground, and follows the sun, the clouds and dusk. It also lights the undersides and shaded walls of everything else.
 - `T_SkinRipple_N` is a tiling normal map of thin skin between frames, scaled to about a degree at most. It
   bends reflections a little, as real panels do.
 - Airliner wings have a gloss grey edge, a darker, faintly metallic box between the spars, polished

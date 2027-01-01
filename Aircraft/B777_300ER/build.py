@@ -1010,7 +1010,7 @@ def main():
         K.material(name, base=(1, 1, 1), rough=1.0, metal=1.0, tex=maps['BC'], orm=maps['ORM'], normal=maps['N'],
                    address=address.get(name, ('clamp', 'clamp')), coat=1.0, ripple=ripple.get(name))
     K.material('WingPaint', base=(0.27, 0.286, 0.308), rough=0.4, metal=0.04)
-    K.material('EnginePaint', base=(0.69, 0.70, 0.71), rough=0.3)
+    K.material('EnginePaint', base=(0.587, 0.595, 0.604), rough=0.15)
     K.material('BareMetal', base=(0.62, 0.63, 0.66), rough=0.3, metal=0.9)
     K.material('Inlet', base=(0.5, 0.52, 0.55), rough=0.35, metal=0.7)
     K.material('DarkMetal', base=(0.03, 0.03, 0.035), rough=0.5, metal=0.6)

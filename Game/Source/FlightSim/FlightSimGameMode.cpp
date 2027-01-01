@@ -1124,6 +1124,23 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 			It->DirectionalLight->SetDiffuseScale(OnSurfaces);
 			It->DirectionalLight->SetSpecularScale(OnSurfaces);
 			It->DirectionalLight->SetVisibility(SkyUp > 0.0);
+			// The captured sky has no ground in it, only near darkness, so white bellies and engines
+			// mirrored black. Below the horizon it shows sunlit ground instead (a fifth of the light
+			// falling on it, the sky adding a tenth to the sun's). The colour fills the half below
+			// the world's own horizon, so it fades out where a long flight has tilted the real one.
+			if (It->SkyLight)
+			{
+				const double Lit = FMath::Max(SunDayIntensity, 0.0) * CloudSunFactor * SkyUp * OnSurfaces * (FMath::Max(FMath::Sin(FMath::DegreesToRadians(SunElevation)), 0.0) + 0.1);
+				FLinearColor Ground = FLinearColor(0.21f, 0.20f, 0.18f) * float(Lit / UE_DOUBLE_PI);
+				Ground.A = float(FMath::SmoothStep(0.90, 0.98, Up.Z));
+				const FLinearColor Was = It->SkyLight->LowerHemisphereColor;
+				if (!It->SkyLight->bLowerHemisphereIsBlack || FMath::Abs(Ground.G - Was.G) > 0.03f * FMath::Max(Was.G, 1.0f) || FMath::Abs(Ground.A - Was.A) > 0.02f)
+				{
+					It->SkyLight->bLowerHemisphereIsBlack = true;   // the engine's name for "use the colour below"
+					It->SkyLight->LowerHemisphereColor = Ground;
+					It->SkyLight->MarkRenderStateDirty();
+				}
+			}
 		}
 	}
 	// From day to night as the sun goes from 4 degrees above the horizon to 6 below (civil dusk):

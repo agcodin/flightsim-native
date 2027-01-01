@@ -185,7 +185,11 @@ class Part:
 
 
 # ------------------------------------------------------------------ materials
-def make_material(name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, tex=None, orm=None, emit=None, alpha=None, normal=None, address=None, coat=None, ripple=None):
+# The slots painted in body colours. The wings have their own greys, painted with some metal in them.
+GLOSSY = ('Paint', 'TailPaint', 'EnginePaint', 'BellyPaint', 'Nacelle', 'WingSkin', 'StabSkin', 'FinSkin', 'Accent')
+
+
+def make_material(name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, tex=None, orm=None, emit=None, alpha=None, normal=None, address=None, coat=None, ripple=None, gloss=None):
     m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -358,6 +362,8 @@ class Kit:
                 m['emit'] = list(kw['emit'])
             # Clear coat over the paint, and how many times the skin ripple repeats over the UVs.
             m['coat'] = kw.get('coat', 1.0 if 'Paint' in n else 0.0)
+            # How strongly the body paint mirrors its surroundings (see Gloss in import_aircraft.py).
+            m['gloss'] = kw.get('gloss', 0.3 if n in GLOSSY else 0.0)
             if kw.get('ripple'):
                 m['ripple'] = list(kw['ripple'])
             if kw.get('address'):

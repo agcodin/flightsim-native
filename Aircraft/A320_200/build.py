@@ -764,7 +764,7 @@ def main():
     K.material('WingPaint', base=(0.27, 0.286, 0.308), rough=0.4, metal=0.04)
     # Flat colours are linear; the texture's teal (0.02, 0.27, 0.30) is sRGB.
     K.material('BellyPaint', base=(0.0015, 0.06, 0.074), rough=0.32, metal=0.0)
-    K.material('EnginePaint', base=(0.69, 0.70, 0.71), rough=0.3)
+    K.material('EnginePaint', base=(0.587, 0.595, 0.604), rough=0.15)
     K.material('BareMetal', base=(0.8, 0.81, 0.83), rough=0.22, metal=1.0)
     K.material('Inlet', base=(0.7, 0.72, 0.74), rough=0.35, metal=0.6)
     K.material('DarkMetal', base=(0.12, 0.12, 0.13), rough=0.5, metal=0.6)

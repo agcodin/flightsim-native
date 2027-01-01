@@ -869,7 +869,7 @@ def paint_textures(xs):
     W, H = 4096, 2048
     x0, x1 = xs[0], xs[-1]
     col = np.ones((H, W, 3), np.float32) * np.array(WHITE, np.float32)
-    orm = np.zeros((H, W, 3), np.float32); orm[..., 0] = 1.0; orm[..., 1] = 0.30
+    orm = np.zeros((H, W, 3), np.float32); orm[..., 0] = 1.0; orm[..., 1] = 0.18
     us = (np.arange(W) + 0.5) / W
     vs = (np.arange(H) + 0.5) / H
     X = np.zeros((H, W), np.float32); Y = np.zeros((H, W), np.float32); Z = np.zeros((H, W), np.float32)
@@ -948,9 +948,9 @@ def sheet(win, name, draw, W=2048, H=2048):
     x0, x1, y0, y1 = win
     du, dv = (x1 - x0) / W, (y1 - y0) / H
     X, V = np.meshgrid((x0 + (np.arange(W) + 0.5) * du).astype(np.float32), (y0 + (np.arange(H) + 0.5) * dv).astype(np.float32))
-    t = Tex(W, H, WHITE, rough=0.32)
+    t = Tex(W, H, WHITE, rough=0.18)
     n = fbm(X, V, 1.0, 3, seed=len(name))
-    t.rough += (n - 0.5) * 0.1
+    t.rough += (n - 0.5) * 0.06
     t.col *= (0.97 + 0.05 * n)[..., None]
     draw(t, X, V, max(du, dv))
     return t.save(OUT, f'T_C172S_{name}', du, dv, bump=3.0)
@@ -1126,8 +1126,8 @@ def main():
     for name, maps, ripple in (('Paint', fus, (3, 2)), ('WingSkin', skins['WingSkin'], per(WING_WIN)),
                                ('StabSkin', skins['StabSkin'], per(STAB_WIN)), ('FinSkin', skins['FinSkin'], per(FIN_WIN))):
         K.material(name, base=(1, 1, 1), rough=1.0, metal=1.0, tex=maps['BC'], orm=maps['ORM'], normal=maps['N'], coat=1.0, ripple=ripple)
-    K.material('WingPaint', base=(0.69, 0.70, 0.71), rough=0.32)
-    K.material('TailPaint', base=(0.69, 0.70, 0.71), rough=0.32)
+    K.material('WingPaint', base=(0.587, 0.595, 0.604), rough=0.2, gloss=0.3)
+    K.material('TailPaint', base=(0.587, 0.595, 0.604), rough=0.2)
     K.material('Accent', base=(0.04, 0.10, 0.27), rough=0.3, coat=1.0)
     K.material('Glass', base=(0.06, 0.08, 0.09), rough=0.04, alpha=0.3)
     K.material('WindowFrame', base=(0.05, 0.05, 0.055), rough=0.6)
@@ -1138,7 +1138,7 @@ def main():
     K.material('PropBlade', base=(0.10, 0.10, 0.11), rough=0.45, metal=0.6)
     K.material('PropTip', base=(0.95, 0.95, 0.95), rough=0.4)
     K.material('Metal', base=(0.7, 0.71, 0.72), rough=0.3, metal=1.0)
-    K.material('GearPaint', base=(0.69, 0.70, 0.71), rough=0.35)
+    K.material('GearPaint', base=(0.587, 0.595, 0.604), rough=0.35)
     K.material('Chrome', base=(0.95, 0.95, 0.96), rough=0.08, metal=1.0)
     K.material('Tyre', base=(0.03, 0.03, 0.03), rough=0.85)
     K.material('Hub', base=(0.6, 0.62, 0.64), rough=0.35, metal=0.9)

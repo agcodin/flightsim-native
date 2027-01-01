@@ -106,7 +106,9 @@ namespace
 		double Reach;   // half width plus the flat margin beside it
 		FBox2D Box;     // where it can affect the terrain
 	};
-	constexpr double PavedMargin = 8.0, PavedBlend = 60.0;
+	// Aprons are flat further out than taxiways, since the gaps between them are paved too
+	// (AAirportActor) and the ground stood through that paving.
+	constexpr double PavedMargin = 8.0, ApronMargin = 25.0, PavedBlend = 60.0;
 
 	double SegmentDistance(const FVector2D& P, const FVector2D& A, const FVector2D& B)
 	{
@@ -219,7 +221,7 @@ namespace
 			const FAirport& A = Paved[Ai];
 			for (const FPavement& P : A.Pavements)
 			{
-				FFlatShape S{ Ai, {}, P.IsArea(), (P.IsArea() ? 0.0 : P.WidthM / 2) + PavedMargin, FBox2D(ForceInit) };
+				FFlatShape S{ Ai, {}, P.IsArea(), P.Kind == FPavement::EKind::Apron ? ApronMargin : (P.IsArea() ? 0.0 : P.WidthM / 2) + PavedMargin, FBox2D(ForceInit) };
 				for (const FVector2D& LL : P.LonLat)
 				{
 					S.Pts.Add(Geo::ToLocal(A.Lat, A.Lon, LL.Y, LL.X));
@@ -1741,23 +1743,27 @@ void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, T
 		{
 			bMapped = OnApron(Ahead, -Half) && OnApron(Ahead, 0.0) && OnApron(Ahead, Half);
 		}
-		// Back to the taxiway behind, if there is one. Otherwise over any gap to an apron 85 m back.
+		// Back to the taxiway behind, if there is one within 115 m. Otherwise over any gap to an apron
+		// 85 m back.
 		double Back = 20.0;
-		while (Back < 85.0 && !OnTaxiway(-Back))
+		while (Back < 115.0 && !OnTaxiway(-Back))
 		{
 			Back += 2.0;
 		}
-		if (Back >= 85.0)
+		if (Back < 115.0)
+		{
+			Back += 2.0;
+		}
+		else if (OnApron(-85.0, 0.0))
 		{
 			Back = 85.0;
-			if (!OnApron(-85.0, 0.0))
+		}
+		else
+		{
+			for (Back = Length; Back < 85.0 && !bMapped && !OnApron(-Back, 0.0); Back += 3.0)
 			{
-				for (Back = Length; Back < 85.0 && !OnApron(-Back, 0.0) && !bMapped; Back += 3.0)
-				{
-				}
 			}
 		}
-		Back = FMath::Min(Back + 2.0, 85.0);
 		// Out to 35 m on a side where there is apron again, which closes the gaps between stands.
 		auto Side = [&](double Sign)
 		{

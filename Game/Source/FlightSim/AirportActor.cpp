@@ -1199,6 +1199,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// Which taxiways meet at each mapped point, and every paved area.
 	TaxiwayShape::FNodes TaxiNodes;
 	TaxiwayShape::FAreas PavedAreas;
+	TaxiwayShape::FAreas Walled;   // the buildings that stand on the ground
 	for (const FPavement& Pv : Airport.Pavements)
 	{
 		if (Pv.Kind == FPavement::EKind::Building)
@@ -1268,6 +1269,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		if (Pv.Kind == FPavement::EKind::Building)
 		{
 			BuildingOutlines.Add(P);
+			if (Pv.MinHeightM <= 2.0 && P.Num() >= 3)
+			{
+				Walled.Add(P);
+			}
 			if (Pv.Use == FPavement::EUse::FireStation && P.Num() >= 3)
 			{
 				FireStations.Add({ P, FMath::Max(Pv.HeightM, 6.0) });
@@ -1709,12 +1714,13 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		PavedAreas.Add(MoveTemp(Quad));   // so the search below sees only what is still bare
 	}
 	// What is left are slivers shut in between aprons and taxiways. They are found on a 4 m grid by
-	// spreading out from the aprons' edges, and paved if they are under about 7,000 m2 and a third or
-	// more of their edge is apron, or under about 1,000 m2 and any of it is. Anything bigger, or a grass island among taxiways, is left alone.
+	// spreading out from the aprons' edges, with buildings as walls. One is paved if most of its edge
+	// is apron and it is under about 19,000 m2, if a third is and it is under about 7,000 m2, or if any
+	// is and it is under about 1,000 m2. Anything bigger, or a grass island among taxiways, is left.
 	{
 		constexpr double Cell = 4.0;
-		constexpr int32 MostCells = 450;
-		enum EGround : uint8 { Open, Apron, Lane, Outside };
+		constexpr int32 MostCells = 1200;
+		enum EGround : uint8 { Open, Apron, Lane, Outside, Wall };
 		TMap<FIntPoint, uint8> Ground;
 		auto At = [&](const FIntPoint& C) -> uint8&
 		{
@@ -1723,8 +1729,9 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				return *Known;
 			}
 			const FVector2D X((C.X + 0.5) * Cell, (C.Y + 0.5) * Cell);
-			return Ground.Add(C, PavedAreas.Contains(X) ? Apron : TaxiBands.Covers(X, INDEX_NONE, 0.0) ? Lane : Open);
+			return Ground.Add(C, PavedAreas.Contains(X) ? Apron : TaxiBands.Covers(X, INDEX_NONE, 0.0) ? Lane : Walled.Contains(X) ? Wall : Open);
 		};
+		const bool bLogHoles = FParse::Param(FCommandLine::Get(), TEXT("LogSigns"));
 		static const FIntPoint Sides[] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
 		for (const TArray<FVector2D>& Poly : ApronOutlines)
 		{
@@ -1739,7 +1746,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 					}
 					TArray<FIntPoint> Hole{ Here + Side };
 					TSet<FIntPoint> Seen{ Here + Side };
-					int32 ByApron = 0, ByLane = 0;
+					int32 ByApron = 0, ByLane = 0, ByWall = 0;
 					bool bShut = true;
 					for (int32 K = 0; K < Hole.Num() && bShut; ++K)
 					{
@@ -1749,6 +1756,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 							const uint8 G = At(C);
 							ByApron += G == Apron;
 							ByLane += G == Lane;
+							ByWall += G == Wall;
 							if (G == Outside || Hole.Num() > MostCells)
 							{
 								bShut = false;
@@ -1760,7 +1768,11 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 							}
 						}
 					}
-					const bool bPave = bShut && (ByApron * 2 > ByLane || (Hole.Num() <= 60 && ByApron > 0));
+					const bool bPave = bShut && (Hole.Num() > 450 ? ByApron > ByLane + ByWall : (ByApron * 2 > ByLane + ByWall || (Hole.Num() <= 60 && ByApron > 0)));
+					if (bLogHoles && Hole.Num() > 20)
+					{
+						UE_LOG(LogTemp, Log, TEXT("HOLE at %.0f east, %.0f north: %d cells, edges %d apron, %d taxiway, %d wall, %s"), Hole[0].X * Cell, Hole[0].Y * Cell, Hole.Num(), ByApron, ByLane, ByWall, !bShut ? TEXT("open") : bPave ? TEXT("paved") : TEXT("left"));
+					}
 					for (const FIntPoint& C : Hole)
 					{
 						Ground.Add(C, bPave ? Apron : Outside);

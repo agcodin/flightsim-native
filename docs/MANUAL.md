@@ -788,7 +788,7 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   next taxiway without a corner. Curves that cross a holding line together share one line, sign and
   stop bar. The outer edges have a double yellow line, and at the big airports yellow bars cross the
   shoulder every 30 m. Corners between taxiways are paved on a curve. Each stand's lead-in line joins
-  the taxilane behind it with a curve each way, where that lane is straight enough. Aprons are triangulated as concrete, and a gap of up to 30 m between an apron and the taxiway beside it is paved. So are holes under about 7,000 m² that aprons mostly enclose. Everything sits on one
+  the taxilane behind it with a curve each way, where that lane is straight enough. Aprons are triangulated as concrete, and a gap of up to 30 m between an apron and the taxiway beside it is paved. So are holes that aprons and buildings enclose, up to about 7,000 m², or 19,000 m² where the edge is mostly apron. The ground is level for 25 m round an apron, since it stood through that paving before. Everything sits on one
   surface height per airport, blended from the runways' profiles, a few centimetres below the
   runways so they stay on top. The terrain server flattens the ground under these too, from level
   12 tiles up, so only airports near the camera cost a query. The start waits up to 100 s for the
@@ -827,7 +827,8 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   faces along the last 15 m of the line. A stand mapped as a point faces its gate. SFO has 115
   stands. Each one also gets a concrete pad from 5 m ahead of the nose, because OpenStreetMap's
   aprons often stop short of the terminal. The pad is as wide as the aircraft the stand is for, up to
-  70 m wide or 85 m long where that reaches more apron, and it ends at the taxiway behind. A stand
+  70 m wide where that reaches more apron, and runs back to the taxiway behind if that is within
+  115 m. A stand
   wholly on a mapped apron with no gap to close gets none. Without the pad, the nose
   gear's ground trace found raw terrain a metre above the apron and threw the aircraft into the
   air as soon as the terrain tiles loaded.

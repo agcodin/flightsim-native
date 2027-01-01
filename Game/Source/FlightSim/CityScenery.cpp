@@ -141,11 +141,14 @@ void ACityScenery::Init(TSharedPtr<FOpenTerrainServer> InTerrain)
 		const FLinearColor Leaf = SeasonLeafColour(Lat, FDateTime::UtcNow().GetDayOfYear(), bSnow, Season);
 		LeafMaterial = UMaterialInstanceDynamic::Create(M, this);
 		LeafMaterial->SetVectorParameterValue(TEXT("Colour"), Leaf);
+		LeafMaterial->SetScalarParameterValue(TEXT("Bare"), Season.StartsWith(TEXT("bare")) && FMath::Abs(Lat) > 39.0 ? 1.0f : 0.0f);   // further south most keep their leaves
 		NeedleMaterial = UMaterialInstanceDynamic::Create(M, this);
+		NeedleMaterial->SetScalarParameterValue(TEXT("Tiers"), 1.0f);
 		NeedleMaterial->SetVectorParameterValue(TEXT("Colour"), bSnow ? FLinearColor(0.32f, 0.35f, 0.36f) : FLinearColor(0.045f, 0.08f, 0.045f));
 		UE_LOG(LogTemp, Log, TEXT("CITY trees: %s at %.1f %s, day %d (leaves %.3f, %.3f, %.3f)"), *Season, FMath::Abs(Lat), Lat >= 0 ? TEXT("N") : TEXT("S"),
 			FDateTime::UtcNow().GetDayOfYear(), Leaf.R, Leaf.G, Leaf.B);
 		BarkMaterial = UMaterialInstanceDynamic::Create(M, this);
+		BarkMaterial->SetScalarParameterValue(TEXT("Cut"), 0.0f);
 		BarkMaterial->SetVectorParameterValue(TEXT("Colour"), FLinearColor(0.055f, 0.04f, 0.028f));
 	}
 	SetLightBrightness(400);
@@ -813,14 +816,16 @@ void ACityScenery::Place(int64 TileKey, TSharedRef<FCityParsed> P)
 							{
 								// The engine's sphere and cone are 1 m across with the pivot in the middle.
 								const FVector Scale = bConifer ? FVector(Tr.Size * 0.55, Tr.Size * 0.55, Tr.Size * 1.4) : FVector(Tr.Size, Tr.Size, Tr.Size * 0.9);
-								Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, Scale.Z * 50.0 + (bConifer ? 50.0 : 120.0)), Scale));
+								// Each is turned its own way, so the lumps of one crown don't show again in the next.
+								const FQuat Turn(FVector::UpVector, (GetTypeHash(Tr.Pos) * 2654435761u % 628) / 100.0);
+								Xf.Add(FTransform(Turn, Tr.Pos + FVector(0, 0, Scale.Z * 50.0 + (bConifer ? 50.0 : 120.0)), Scale));
 								if (!bConifer)
 								{
 									// A second, smaller lobe off to one side and up, so the crown isn't a perfect ball.
 									const uint32 H = GetTypeHash(Tr.Pos) * 2654435761u;
 									const double A = (H % 360) * UE_DOUBLE_PI / 180.0, K = 0.55 + 0.2 * ((H >> 9) % 100) / 100.0;
 									const FVector Off(FMath::Cos(A) * Tr.Size * 30.0, FMath::Sin(A) * Tr.Size * 30.0, Scale.Z * 50.0 + Tr.Size * 15.0);
-									Xf.Add(FTransform(FQuat::Identity, Tr.Pos + FVector(0, 0, 120.0) + Off, Scale * K));
+									Xf.Add(FTransform(Turn.Inverse(), Tr.Pos + FVector(0, 0, 120.0) + Off, Scale * K));
 								}
 							}
 						}

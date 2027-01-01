@@ -436,7 +436,153 @@ TArray<FVector2D> FAirport::ParseHelipads(const FString& Json)
 	return Out;
 }
 
-TArray<FStand> FAirport::ParseStands(const FString& Json)
+namespace
+{
+	struct FStandLine { FString Ref; TArray<FVector2D> LonLat; };
+
+	// Stands whose gate isn't mapped (see ParseStands).
+	void FaceStands(const TArray<FStandLine>& Lines, TArray<FPavement>& Pavements, TArray<FStand>& Out)
+	{
+		if (Lines.IsEmpty())
+		{
+			return;
+		}
+		const FVector2D O = Lines[0].LonLat[0];
+		auto Local = [&](const FVector2D& LL) { return Geo::ToLocal(O.Y, O.X, LL.Y, LL.X); };
+		struct FRing { int32 Index; TArray<FVector2D> P; FBox2D Box = FBox2D(ForceInit); double Area = 0; };
+		TArray<FRing> Walls, Lanes;
+		for (int32 I = 0; I < Pavements.Num(); ++I)
+		{
+			const FPavement& Pv = Pavements[I];
+			const bool bWall = Pv.Kind == FPavement::EKind::Building && Pv.MinHeightM <= 12.0;
+			if ((!bWall && Pv.Kind != FPavement::EKind::Taxiway) || Pv.LonLat.Num() < 2)
+			{
+				continue;
+			}
+			FRing& R = (bWall ? Walls : Lanes).AddDefaulted_GetRef();
+			R.Index = I;
+			for (const FVector2D& LL : Pv.LonLat)
+			{
+				R.P.Add(Local(LL));
+				R.Box += R.P.Last();
+			}
+			for (int32 K = 0; K + 1 < R.P.Num(); ++K)
+			{
+				R.Area += FVector2D::CrossProduct(R.P[K], R.P[K + 1]) / 2;
+			}
+			R.Area = FMath::Abs(R.Area);
+		}
+		// The nearest point on any of them within MaxM, and whose it is.
+		auto Nearest = [](const TArray<FRing>& Rings, const FVector2D& Q, double MaxM, double MinArea, FVector2D& At, int32& Which)
+		{
+			double Best = MaxM;
+			Which = INDEX_NONE;
+			for (int32 I = 0; I < Rings.Num(); ++I)
+			{
+				const FRing& R = Rings[I];
+				if (R.Area < MinArea || !R.Box.ExpandBy(Best).IsInside(Q))
+				{
+					continue;
+				}
+				for (int32 K = 0; K + 1 < R.P.Num(); ++K)
+				{
+					const FVector2D E = R.P[K + 1] - R.P[K];
+					const double T = E.SizeSquared() > 0 ? FMath::Clamp(FVector2D::DotProduct(Q - R.P[K], E) / E.SizeSquared(), 0.0, 1.0) : 0.0;
+					const FVector2D F = R.P[K] + E * T;
+					if (const double D = FVector2D::Distance(Q, F); D < Best)
+					{
+						Best = D;
+						At = F;
+						Which = I;
+					}
+				}
+			}
+			return Best;
+		};
+		struct FNosed { int32 Stand, Wall; FVector2D Gate; };
+		TArray<FNosed> Nosed;
+		TMap<int32, int32> AtWall;
+		int32 Added = 0;
+		for (const FStandLine& L : Lines)
+		{
+			TArray<FVector2D> P;
+			for (const FVector2D& LL : L.LonLat)
+			{
+				P.Add(Local(LL));
+			}
+			FVector2D At, Fwd;
+			int32 W0, W1;
+			if (P.Num() == 1)
+			{
+				if (Nearest(Walls, P[0], 60.0, 150.0, At, W0) >= 60.0 || (At - P[0]).Size() < 2.0)
+				{
+					continue;   // a spot in the open could face any way
+				}
+				Fwd = (At - P[0]).GetSafeNormal();
+			}
+			else
+			{
+				// The nose end is the one by a wall, else the one away from the taxiway, else the last drawn.
+				const double B0 = Nearest(Walls, P[0], 70.0, 150.0, At, W0), B1 = Nearest(Walls, P.Last(), 70.0, 150.0, At, W1);
+				const double T0 = Nearest(Lanes, P[0], 200.0, 0.0, At, W0), T1 = Nearest(Lanes, P.Last(), 200.0, 0.0, At, W1);
+				const bool bFlip = FMath::Abs(B0 - B1) > 4.0 ? B0 < B1 : FMath::Abs(T0 - T1) > 4.0 && T0 > T1;
+				if (bFlip)
+				{
+					Algo::Reverse(P);
+				}
+				FVector2D Back = P[0];
+				for (int32 K = P.Num() - 2; K >= 0; --K)
+				{
+					Back = P[K];
+					if (FVector2D::Distance(Back, P.Last()) >= 15.0)
+					{
+						break;
+					}
+				}
+				Fwd = (P.Last() - Back).GetSafeNormal();
+				if (Fwd.IsZero())
+				{
+					continue;
+				}
+			}
+			FStand S;
+			S.Ref = L.Ref;
+			const FVector2D Nose = P.Last(), LL = Geo::FromLocal(O.Y, O.X, Nose);
+			S.Lon = LL.X;
+			S.Lat = LL.Y;
+			S.HeadingDeg = FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Fwd.X, Fwd.Y)) + 360.0, 360.0);
+			// The gate: on the wall nearest to ahead and left of the nose, where a bridge comes from.
+			int32 W;
+			const FVector2D Left(-Fwd.Y, Fwd.X);
+			if (P.Num() > 1 && Nearest(Walls, Nose + Left * 12.0, 40.0, 800.0, At, W) < 40.0 && FVector2D::DotProduct(At - Nose, Fwd) > 2.0
+				&& Pavements[Walls[W].Index].Use != FPavement::EUse::Hangar)
+			{
+				Nosed.Add({ Out.Num(), W, At });
+				AtWall.FindOrAdd(W)++;
+			}
+			Out.Add(MoveTemp(S));
+			++Added;
+		}
+		int32 Gates = 0;
+		for (const FNosed& N : Nosed)
+		{
+			FPavement& B = Pavements[Walls[N.Wall].Index];
+			if (B.Use != FPavement::EUse::Terminal && AtWall[N.Wall] < 3)
+			{
+				continue;
+			}
+			B.Use = FPavement::EUse::Terminal;
+			const FVector2D LL = Geo::FromLocal(O.Y, O.X, N.Gate);
+			Out[N.Stand].bHasGate = true;
+			Out[N.Stand].GateLon = LL.X;
+			Out[N.Stand].GateLat = LL.Y;
+			++Gates;
+		}
+		UE_LOG(LogTemp, Log, TEXT("Stands without a mapped gate: %d of %d placed, %d of them at a terminal"), Added, Lines.Num(), Gates);
+	}
+}
+
+TArray<FStand> FAirport::ParseStands(const FString& Json, TArray<FPavement>* Pavements, int32* Unfaced)
 {
 	TArray<FStand> Out;
 	TSharedPtr<FJsonObject> Root;
@@ -446,7 +592,7 @@ TArray<FStand> FAirport::ParseStands(const FString& Json)
 		return Out;
 	}
 	struct FGateNode { FString Ref; FVector2D LonLat; };
-	struct FLine { FString Ref; TArray<FVector2D> LonLat; };
+	using FLine = FStandLine;
 	TArray<FGateNode> Gates;
 	TArray<FLine> Lines;
 	for (const TSharedPtr<FJsonValue>& V : *Elements)
@@ -513,6 +659,7 @@ TArray<FStand> FAirport::ParseStands(const FString& Json)
 		}
 		return Best;
 	};
+	TArray<FLine> NoGate;
 	for (FLine& L : Lines)
 	{
 		const FGateNode* Gate = nullptr;
@@ -524,6 +671,7 @@ TArray<FStand> FAirport::ParseStands(const FString& Json)
 			Gate = GateFor(L.Ref, L.LonLat[0], 80.0);
 			if (!Gate)
 			{
+				NoGate.Add(MoveTemp(L));
 				continue;
 			}
 			S.HeadingDeg = Geo::BearingDeg(L.LonLat[0].Y, L.LonLat[0].X, Gate->LonLat.Y, Gate->LonLat.X);
@@ -536,6 +684,7 @@ TArray<FStand> FAirport::ParseStands(const FString& Json)
 			const double D0 = G0 ? Dist(G0->LonLat, L.LonLat[0]) : 1e9, D1 = G1 ? Dist(G1->LonLat, L.LonLat.Last()) : 1e9;
 			if (!G0 && !G1)
 			{
+				NoGate.Add(MoveTemp(L));
 				continue;
 			}
 			if (D0 < D1)
@@ -565,6 +714,14 @@ TArray<FStand> FAirport::ParseStands(const FString& Json)
 			S.GateLat = Gate->LonLat.Y;
 		}
 		Out.Add(MoveTemp(S));
+	}
+	if (Unfaced)
+	{
+		*Unfaced = NoGate.Num();
+	}
+	if (Pavements)
+	{
+		FaceStands(NoGate, *Pavements, Out);
 	}
 
 	AssignStandCodes(Out);

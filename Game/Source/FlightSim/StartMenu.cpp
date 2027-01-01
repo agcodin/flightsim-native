@@ -219,7 +219,14 @@ void SFlightStartMenu::LoadAirport()
 	FString Json;
 	if (FFileHelper::LoadFileToString(Json, *(FPaths::ProjectSavedDir() / TEXT("OsmCache") / (Icao + TEXT(".stands.json")))))
 	{
-		for (const FStand& S : FAirport::ParseStands(Json))
+		int32 Unfaced = 0;
+		TArray<FStand> Stands = FAirport::ParseStands(Json, nullptr, &Unfaced);
+		if (FString Ground; Unfaced > 0 && FFileHelper::LoadFileToString(Ground, *(FPaths::ProjectSavedDir() / TEXT("OsmCache") / (Icao + TEXT(".v2.json")))))
+		{
+			TArray<FPavement> Pavements = FAirport::ParseOverpass(Ground, 15.0);
+			Stands = FAirport::ParseStands(Json, &Pavements);
+		}
+		for (const FStand& S : Stands)
 		{
 			if (!S.Ref.IsEmpty() && !GateCodes.Contains(S.Ref))
 			{

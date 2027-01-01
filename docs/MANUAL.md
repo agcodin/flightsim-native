@@ -892,6 +892,12 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   110 m to the side, with a third near the middle of runways of 2,400 m or more. It blows downwind
   and hangs lower in light wind, from the `-Wind=` setting, and has a light on top. The beacon flashes white and green in turn on top of the tower, or on the
   tallest building if the tower isn't mapped (as at SFO).
+- **Stands without mapped gates.** Many airports have their stands on the map but not the gates in
+  the terminal. Hartford has 46 stands and Liverpool 61, and the game used to drop them all. Such
+  a stand now faces the nearest wall within 70 m, or away from the taxiway where no wall is near. A
+  building with three or more stands nosed up to it is taken for a terminal and gets jet bridges.
+  The start menu lists these stands too. A stand mapped as a lone point in the open is still left
+  out, as it could face any way.
 - **Stand names.** Each stand's name from OpenStreetMap is painted in yellow on a black box across
   its lead-in line, where a pilot turns in from the taxilane. The painted font now covers the whole
   alphabet as well as the digits.
@@ -1544,6 +1550,12 @@ good to medium", and the landing clearance passes on the braking action. The pav
 has `Wet` and `Snow` parameters. Wet pavement is darker and glossy, with shinier puddles, and
 snow covers it in patches. `Game/Scripts/make_pavement_material.py` makes the material. These
 parameters have not been seen on screen yet, because the Metal toolchain is missing.
+
+**Tree shapes.** A crown is a lumpy 80-triangle ball and a conifer is a cone, and `M_Foliage` cuts
+them into trees. Leaves get ragged edges and gaps, conifers hang in tiers, and north or south of 39
+degrees bare winter trees are open twigs. Far off, the grain coarsens to the size of the pixels so
+it doesn't shimmer. Flying out of Trenton and New Haven it costs about 3 to 5 fps of 75 to 80.
+Moving the surface in the material as well cost about 20, so the lumps are in the mesh.
 
 **Seasons.** The broadleaf trees take their colour from the date and the departure airport's
 latitude. They are spring green, summer green, autumn colours or bare brown branches, and the

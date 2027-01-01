@@ -141,8 +141,13 @@ struct FAirport
 	/** Moves stands for wide bodies up to 8 m sideways, and the taxilane to them, away from a building closer than 7.5 m to the wingtip. */
 	static void ClearStandsOfBuildings(TArray<FStand>& Stands, TArray<FPavement>& Pavements);
 	static void ParseGreenery(const FString& Json, TArray<TArray<FVector2D>>& Woods, TArray<TArray<FVector2D>>& Parks, TArray<FVector2D>& Trees);
-	/** Stands and their gates from the same answer. Any thread. */
-	static TArray<FStand> ParseStands(const FString& Json);
+	/**
+	 * Stands and their gates from the same answer. Any thread. Many airports have their stands mapped
+	 * but no gates to face. With the pavements such a stand faces the nearest wall, or away from the
+	 * taxiway, and a building three of them nose up to is made a terminal, with a gate for each.
+	 * Without them those stands are left out, and Unfaced says how many.
+	 */
+	static TArray<FStand> ParseStands(const FString& Json, TArray<FPavement>* Pavements = nullptr, int32* Unfaced = nullptr);
 	/** The aerodrome outlines (aeroway=aerodrome ways and the outer ways of relations) as lon/lat rings. Any thread. */
 	static TArray<TArray<FVector2D>> ParseBoundary(const FString& Json);
 	/** The helipads in the same answer: nodes, or the middle of a mapped outline. */

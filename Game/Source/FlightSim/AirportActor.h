@@ -44,6 +44,8 @@ public:
 	/** Whether this type at the stand is clear of every parked airliner and of the player's gate. */
 	static bool FitsAmongParked(const FAirport& Airport, const FStand& Stand, const struct FAircraftType& Type);
 	/** The control tower camera's position at the airport nearest Near (within 15 km), if it has a tower or a tall building. */
+	/** Puts the beacon and the tower camera on a control tower drawn with the obstacles, if the airport draws none itself. */
+	void UseTower(const FVector& CabFloor, const FVector& Up);
 	static bool FindTowerEye(const UWorld* World, const FVector& Near, FVector& Eye);
 
 	/**
@@ -251,6 +253,8 @@ private:
 	};
 	/** The board's display, moved to whichever stand the player is pulling into. */
 	TObjectPtr<class UTextRenderComponent> DockText;
+	bool bOwnTower = false;
+	int32 BeaconFlash = INDEX_NONE;   // the beacon's white flash in Flashes, with the green one after it
 	FVector TowerEyeLocal = FVector::ZeroVector;   // in the actor's frame; zero if it has no tower
 	int32 DockStand = -1;
 	float LightZoom = 1.0f;

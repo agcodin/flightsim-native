@@ -1,4 +1,6 @@
 #include "Obstacles.h"
+#include "AirportActor.h"
+#include "EngineUtils.h"
 #include "GeoData.h"
 #include "MeshBuild.h"
 #include "TowerBuild.h"
@@ -188,6 +190,7 @@ void AObstacleActor::Build()
 	FlightMesh::FMeshBuilder Out;
 	FlightMesh::FMeshBuilder Control;
 	TArray<FTransform> SteadyAt, FlashAt;
+	TowerTops.Reset();
 	const FLinearColor Orange(0.75f, 0.12f, 0.02f), White(0.75f, 0.75f, 0.72f), Steel(0.35f, 0.36f, 0.37f), Brick(0.32f, 0.16f, 0.1f), Turbine(0.8f, 0.8f, 0.8f);
 	// A box standing on the ground: half-width W metres, from Z0 to Z1 metres up, each face both
 	// ways round so it shows whichever way the material culls.
@@ -237,6 +240,7 @@ void AObstacleActor::Build()
 			Tower.OsmId = int64(O.Lon * 1e5);
 			const double R = FMath::Clamp(O.HeightM * 0.07, 3.0, 5.5);
 			AddControlTower(B, { { -R, -R }, { R, -R }, { R, R }, { -R, R } }, Tower);
+			TowerTops.Add({ GetActorTransform().InverseTransformPosition(Base + U * Tower.HeightM * 100.0), GetActorTransform().InverseTransformVector(U) });
 			if (O.HeightM > 45.0)
 			{
 				SteadyAt.Add(FTransform(FQuat::Identity, Base + U * (Tower.HeightM + 13.3) * 100.0, FVector(1.0)));
@@ -365,6 +369,31 @@ void AObstacleActor::SetLightBrightness(double InBrightness)
 void AObstacleActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	// An airport within 4 km that draws no tower of its own puts its beacon and tower camera on one
+	// drawn here. Asked again every few seconds, as airports can come, or be rebuilt, after this.
+	if (!TowerTops.IsEmpty() && (TowerClock -= DeltaSeconds) < 0)
+	{
+		TowerClock = 3.0;
+		for (const FTowerTop& T : TowerTops)
+		{
+			const FVector At = GetActorTransform().TransformPosition(T.CabFloor);
+			AAirportActor* Nearest = nullptr;
+			double Best = 400000.0;
+			for (TActorIterator<AAirportActor> It(GetWorld()); It; ++It)
+			{
+				const double D = FVector::Dist(It->GetActorLocation(), At);
+				if (D < Best)
+				{
+					Best = D;
+					Nearest = *It;
+				}
+			}
+			if (Nearest)
+			{
+				Nearest->UseTower(At, GetActorTransform().TransformVector(T.Up));
+			}
+		}
+	}
 	// The flashing lights: 30 a minute, all together, on for a third of each.
 	Clock += DeltaSeconds;
 	const bool bOn = FMath::Fmod(Clock, 2.0) < 0.67;

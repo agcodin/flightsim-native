@@ -42,6 +42,9 @@ private:
 	void Build();
 	TWeakPtr<FOpenTerrainServer> Terrain;
 	TArray<FObstacle> Obstacles;
+	struct FTowerTop { FVector CabFloor, Up; };
+	TArray<FTowerTop> TowerTops;     // the ones drawn here, in the actor's frame
+	double TowerClock = 0;
 	TArray<FVector2D> DrawnTowers;   // longitude and latitude of the control towers the airport draws
 	UPROPERTY(Transient)
 	TObjectPtr<UProceduralMeshComponent> Mesh;

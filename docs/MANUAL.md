@@ -903,8 +903,11 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   and nine trucks. An airport with a runway of 2,400 m or more and no station mapped gets one of
   its own 250 m beside the longest runway's middle.
 - **Tower camera.** V's third view watches from the nearest airport's control tower cab roof,
-  or from the corner of its tallest building nearest the runways when no tower is mapped (as at
-  SFO). It turns to follow the aircraft and zooms so it stays about the same size on screen.
+  or from the corner of its tallest building nearest the runways when no tower is mapped. At SFO
+  the tower is drawn from the obstacle data, and the beacon and this camera use that one. It turns
+  to follow the aircraft and zooms so it stays about the same size on screen. Full ground detail
+  through so narrow a lens is about 14 times the tiles of the chase view and never finished
+  loading, so Cesium is given a smaller screen size there. The ground is then complete in about 5 s.
   `-TowerCam` starts in it.
 
 ![A 777 rotating off 28L, seen from SFO's tower camera](screens/ksfo_tower_view.png)

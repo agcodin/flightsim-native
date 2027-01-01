@@ -422,6 +422,9 @@ public:
 	void PaxEye(int32 View, FVector& At, FRotator& Look) const;
 	bool HasCabinWindows() const;
 	bool bWantTowerView = false;   // -TowerCam: switch to it once a tower is found
+	float ExtLightZoom = 1.0f;
+	bool bTowerDetail = false;   // Cesium has the tower view's own camera
+	void UpdateTowerDetail();
 	void SetView(int32 View);      // 0 chase, 1 flight deck, 2 tower, 3 to 5 passenger windows
 
 	/** The 3D flight deck round the nose camera, shown (and the outside model hidden) in that view. */

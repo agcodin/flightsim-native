@@ -1,4 +1,7 @@
 #include "AircraftPawn.h"
+#include "Cesium3DTileset.h"
+#include "CesiumCameraManager.h"
+#include "EngineUtils.h"
 #include "Misc/App.h"
 #include "RenderTimer.h"
 #include "RHI.h"
@@ -2026,12 +2029,27 @@ void AAircraftPawn::SetLightBrightness(double Brightness)
 	}
 	for (int32 K = 0; K < ExtLightMaterials.Num(); ++K)
 	{
-		ExtLightMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(Brightness * (K >= StrobeLeft && K <= StrobeTail ? 4.0 : 1.0)));
+		// By day they have to outshine sunlit ground, or they show as black balls.
+		ExtLightMaterials[K]->SetScalarParameterValue(TEXT("Brightness"), float(Brightness * FMath::Lerp(40.0, 1.0, Night) * (K >= StrobeLeft && K <= StrobeTail ? 4.0 : 1.0)));
 	}
 }
 
 void AAircraftPawn::UpdateLights(float DeltaSeconds)
 {
+	// They grow with distance to keep their size on screen. The tower's narrow view needs less.
+	const APlayerController* Viewer = GetWorld()->GetFirstPlayerController();
+	if (Viewer && Viewer->PlayerCameraManager)
+	{
+		const float Zoom = FMath::Tan(FMath::DegreesToRadians(Viewer->PlayerCameraManager->GetFOVAngle()) / 2.0f);
+		if (FMath::Abs(Zoom - ExtLightZoom) > 0.01f * ExtLightZoom)
+		{
+			ExtLightZoom = Zoom;
+			for (UMaterialInstanceDynamic* M : ExtLightMaterials)
+			{
+				M->SetScalarParameterValue(TEXT("Zoom"), Zoom);
+			}
+		}
+	}
 	// Strobes: a double flash every 1.2 s once on the runway (above 30 kt) or flying. Beacons:
 	// one flash a second whenever the aircraft is powered, top and bottom half a second apart.
 	LightClock += DeltaSeconds;
@@ -2288,6 +2306,39 @@ double AAircraftPawn::ReadProperty(const TCHAR* Name)
 	return FCString::Atod(*Out);
 }
 
+void AAircraftPawn::UpdateTowerDetail()
+{
+	// Seen through the tower's 4 degree lens the ground at full detail is some 14 times the tiles of
+	// the chase view, which never finished loading, so the runway stayed under the coarse ground
+	// that stood in for it. Cesium is shown a smaller screen there, and leaves out the tiles next door.
+	ACesiumCameraManager* Cameras = ACesiumCameraManager::GetDefaultCameraManager(this);
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!Cameras)
+	{
+		return;
+	}
+	const bool bLens = TowerCamera->IsActive() && PC;
+	if (bLens != bTowerDetail)
+	{
+		bTowerDetail = bLens;
+		Cameras->UsePlayerCameras = !bLens;
+		Cameras->AdditionalCameras.Reset();
+		for (TActorIterator<ACesium3DTileset> It(GetWorld()); It; ++It)
+		{
+			It->PreloadSiblings = !bLens;
+		}
+	}
+	if (bLens)
+	{
+		int32 W = 0, H = 0;
+		PC->GetViewportSize(W, H);
+		const double Fov = TowerCamera->FieldOfView;
+		const double Share = FMath::Min(FMath::Sqrt(Fov / 60.0), 1.0);
+		Cameras->AdditionalCameras.SetNum(1);
+		Cameras->AdditionalCameras[0] = FCesiumCamera(FVector2D(FMath::Max(W, 1), FMath::Max(H, 1)) * Share, TowerCamera->GetComponentLocation(), TowerCamera->GetComponentRotation(), Fov);
+	}
+}
+
 void AAircraftPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -2391,10 +2442,13 @@ void AAircraftPawn::Tick(float DeltaSeconds)
 			SetView(2);
 		}
 		const FVector Target = GetActorLocation() - GetActorForwardVector() * GetType().LengthM() * 50.0;
+		// Beside the mast in the middle of the cab's roof, on the aircraft's side, not inside it.
+		TowerEye += FVector::VectorPlaneProject(Target - TowerEye, GetActorUpVector()).GetSafeNormal() * 200.0;
 		const double Dist = FVector::Dist(TowerEye, Target) / 100.0;
 		TowerCamera->SetWorldLocationAndRotation(TowerEye, (Target - TowerEye).Rotation());
 		TowerCamera->SetFieldOfView(float(FMath::Clamp(FMath::RadiansToDegrees(2.0 * FMath::Atan(GetType().SpanM() * 1.6 / Dist)), 4.0, 60.0)));
 	}
+	UpdateTowerDetail();
 	FFlightJoystick::Get().Update();   // binds new devices and finishes a Bind from the Controls panel, even when paused
 	UpdateSound(DeltaSeconds);
 	if (DeltaSeconds <= 0.0f)

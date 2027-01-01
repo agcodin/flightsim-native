@@ -3154,9 +3154,12 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// The tower camera: on the cab roof, or where no tower is mapped at the corner of the tallest
 	// building nearest the runways' middle, 2 m out past its edge so its roof doesn't block the view.
 	TowerEyeLocal = FVector::ZeroVector;
+	bOwnTower = false;
+	BeaconFlash = INDEX_NONE;
 	if (TowerTop > 0 && bTowerMapped && TowerTop >= 15.0)
 	{
-		TowerEyeLocal = World(TowerAt, TowerTop + 7.0);
+		bOwnTower = true;
+		TowerEyeLocal = World(TowerAt, TowerTop + 9.0);
 	}
 	else if (TowerTop > 0 && !RunwayAxes.IsEmpty())
 	{
@@ -3177,9 +3180,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	}
 	if (TowerTop > 0)
 	{
+		BeaconFlash = Flashes.Num();
 		for (const bool bGreen : { false, true })
 		{
-			const FVector Pos = World(TowerAt, TowerTop + 1.5);
+			const FVector Pos = World(TowerAt, TowerTop + (bOwnTower ? 6.5 : 1.5));   // on the cab's roof, 5.5 m above its floor
 			const int32 Index = (bGreen ? FlashGreen : FlashWhite)->AddInstance(FTransform(FQuat::Identity, Pos, FVector(0.0)), false);
 			Flashes.Add({ Index, Pos, 1.2f, 5.0, bGreen ? 0.5 : 0.0, 0.35, bGreen });
 		}
@@ -4000,6 +4004,25 @@ void AAirportActor::UpdateDockingBoard()
 		DockText->SetText(FText::FromString(Show));
 		DockText->SetTextRenderColor(Go > 0.3 ? FColor(255, 190, 20) : FColor(255, 40, 30));
 	}
+}
+
+void AAirportActor::UseTower(const FVector& CabFloor, const FVector& Up)
+{
+	if (bOwnTower || !Mesh)
+	{
+		return;
+	}
+	bOwnTower = true;
+	const FTransform& Here = GetActorTransform();
+	TowerEyeLocal = Here.InverseTransformPosition(CabFloor + Up * 900.0);
+	for (int32 K = BeaconFlash; K >= 0 && K < FMath::Min(BeaconFlash + 2, Flashes.Num()); ++K)
+	{
+		FFlash& Fl = Flashes[K];
+		Fl.Pos = Here.InverseTransformPosition(CabFloor + Up * 650.0);
+		Fl.bOn = false;
+		(Fl.bGreen ? FlashGreen : FlashWhite)->UpdateInstanceTransform(Fl.Index, FTransform(FQuat::Identity, Fl.Pos, FVector(0.0)), false, true);
+	}
+	UE_LOG(LogTemp, Log, TEXT("%s: beacon and tower camera moved to the tower from the obstacle data"), *Icao);
 }
 
 bool AAirportActor::FindTowerEye(const UWorld* InWorld, const FVector& Near, FVector& Eye)

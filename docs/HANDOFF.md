@@ -4,6 +4,8 @@ Overnight work on every airport is under way, with the night lighting as part of
 
 The aircraft now look painted instead of matte, and big gates have room for the wings. The meshes had never used their glossy materials because of a fault in `import_aircraft.py`, which is fixed. The paint also has a clear coat, better wing greys, polished slats and rivets on the C172. The fuselage, engines and tail mirror the sky above and sunlit ground below. The manual has the details under wingtip room and in the section on the four aircraft. The imported assets are not in git, so a fresh clone has to build and import all four.
 
+Gates are built for large, small or light aircraft, and the menu, ground control, AI traffic and parked aircraft all keep to that. The layout is in `StandLayout.cpp`. The same day every situation measured came out above 60 fps at the median, mostly by drawing the HUD in batches. The Performance section of the manual has the figures. Still over 16.7 ms now and then are the outside view on approach with cloud and a low sun (about 10% of frames) and the first seconds after loading.
+
 Both stutter fixes and the shadow change are finished and pushed. Their causes, numbers and settings are in the Performance section of [MANUAL.md](MANUAL.md). On a KSFO take-off the shadow change took the median frame from 14.6 to 12.6 ms, about 68 to 79 fps.
 
 The ground is Esri World Imagery again, because the user wants sharp ground detail. The USGS and Sentinel-2 pictures that replaced it for part of 25 December are still there with `-OpenImagery`. Clouds now redden at sunset.

@@ -62,11 +62,11 @@ struct FAircraftType
 	double NoseGearX() const { return MainGearX - Wheelbase; }
 	/** The ICAO code letter from the wingspan: A under 15 m, C under 36 m, E under 65 m. */
 	TCHAR CodeLetter() const;
-	bool FitsStand(TCHAR StandCode) const { return CodeLetter() <= StandCode && (StandCode == 'A') == (CodeLetter() == 'A'); }
+	/** True at a stand built for this aircraft's size: large, small or light. A narrowbody does not use a large one. */
+	bool FitsStand(TCHAR StandCode) const { return StandCode == CodeLetter(); }
 	/**
 	 * A type to park at or send to a stand of this code letter: the C172 at light aircraft stands,
-	 * the 737 or A320 at code C and D, and mostly the 777 at E and F, where a quarter of the time a
-	 * narrowbody uses the big stand as real airlines do. Seed picks among them.
+	 * the 737 or A320 at small ones and the 777 at large ones. Seed picks among them.
 	 */
 	static const FAircraftType& ForStand(TCHAR StandCode, uint32 Seed);
 

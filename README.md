@@ -13,8 +13,8 @@ Blender. JSBSim, Cesium and Unreal are other people's work and are credited belo
 | --- | --- |
 | ![The 777 over San Francisco Bay](docs/screens/b777_front.jpg) | ![The A320 over San Francisco Bay](docs/screens/a320_final.jpg) |
 | ![Runway 28L at night from the 777's flight deck](docs/screens/deck_777_night.jpg) | ![The 777 crossing the approach lights of runway 28L at night](docs/screens/final_28L_night.jpg) |
-| ![A 777 at San Francisco's gate B12](docs/screens/gate_b12.jpg) | ![The same gate at night](docs/screens/gate_b12_night.jpg) |
-| ![Lightning beyond the terminal in a thunderstorm](docs/screens/gate_b12_storm.jpg) | ![The start menu](docs/screens/start_menu.png) |
+| ![A 777 at San Francisco's gate B11, built for large aircraft](docs/screens/gate_b11.jpg) | ![The same gate at night](docs/screens/gate_b11_night.jpg) |
+| ![Lightning beyond the terminal in a thunderstorm](docs/screens/gate_b11_storm.jpg) | ![The start menu](docs/screens/start_menu.png) |
 | ![The 777 flight deck on final](docs/screens/deck_777_final.jpg) | ![The Cessna 172 over the bay with SFO ahead](docs/screens/c172_bay.jpg) |
 
 ## What is in it

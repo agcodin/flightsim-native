@@ -55,10 +55,12 @@ public:
 	 */
 	bool PlanTaxi(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const;
 	/**
-	 * After landing: the route from here to a gate at the nearest airport, the -Gate= stand if it
-	 * is there, else the nearest free stand with a jet bridge (or any stand if none has one).
+	 * After landing: the route from here to a free gate at the nearest airport built for the player's
+	 * aircraft, or to a remote stand of its size. False if it has neither.
 	 */
 	bool PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const;
+	/** Changes -Gate= to the nearest stand built for the player's aircraft if it names one that is not. */
+	void FitStartGate(const FAirport& Airport);
 
 	/** The gate ground control has given the player at this airport, or empty. */
 	FString GetArrivalGate(const FString& Icao) const { return ArrivalIcao == Icao ? ArrivalGate : FString(); }
@@ -128,7 +130,13 @@ private:
 	/** Points the sun for the clock and sets the light levels for its height at the aircraft. With
 	 *  bPush the new levels go out to the aircraft, the airports and the city. */
 	void ApplySun(bool bPush);
-	FTimerHandle DayTimer;
+	/** Draws the world at fewer pixels while the GPU can't keep up 60 fps. On a timer ten times a second. */
+	void HoldFrameRate();
+	double GpuMs = 10.0, ResolutionSince = 0.0;
+	int32 ResolutionStep = 0;
+	UPROPERTY()
+	TObjectPtr<class UVolumetricCloudComponent> CloudLayer;
+	FTimerHandle DayTimer, ResolutionTimer;
 	bool bDayCycle = true;
 	double DayLastReal = -1, DayLogClock = 1800;   // the first Day line at the start
 	double SunDayIntensity = -1, CloudSunFactor = 1, CloudEv = 0;

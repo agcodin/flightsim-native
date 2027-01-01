@@ -246,6 +246,5 @@ const FAircraftType& FAircraftType::ForStand(TCHAR StandCode, uint32 Seed)
 	{
 		return Find(TEXT("C172"));
 	}
-	const bool bNarrow = StandCode < 'E' || Seed % 100 < 25;
-	return bNarrow ? Find((Seed / 100) % 2 ? TEXT("737") : TEXT("A320")) : Find(TEXT("777"));
+	return StandCode < 'E' ? Find((Seed / 100) % 2 ? TEXT("737") : TEXT("A320")) : Find(TEXT("777"));
 }

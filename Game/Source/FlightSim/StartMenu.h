@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GeoData.h"
 #include "Widgets/SCompoundWidget.h"
 #include "Widgets/Input/SComboBox.h"
 
@@ -62,6 +63,8 @@ private:
 	TArray<TSharedPtr<FString>> WeatherItems;
 	TArray<TSharedPtr<FString>> AirportItems, RunwayItems, GateItems;
 	TMap<FString, TCHAR> GateCodes;
+	TArray<FStand> Stands;   // of the airport StandsFor
+	FString StandsFor;
 	TSharedPtr<SComboBox<TSharedPtr<FString>>> RunwayCombo, GateCombo;
 	FReply Fly();
 };

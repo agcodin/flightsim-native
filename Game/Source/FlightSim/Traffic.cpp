@@ -176,8 +176,7 @@ const FAircraftType& ATrafficActor::TypeFor(int32 Stand)
 	const TCHAR Code = Airport->Stands.IsValidIndex(Stand) ? Airport->Stands[Stand].Code : 'C';
 	const uint32 Seed = uint32(Rng.RandRange(0, 9999));
 	const FAircraftType& First = FAircraftType::ForStand(Code, Seed);
-	// PickStand made sure a narrowbody has room.
-	return Code < 'C' || !Airport->Stands.IsValidIndex(Stand) || HasRoom(Stand, First) ? First : FAircraftType::Find(Seed % 2 ? TEXT("737") : TEXT("A320"));
+	return First;
 }
 
 bool ATrafficActor::HasRoom(int32 Stand, const FAircraftType& Type) const
@@ -405,7 +404,7 @@ int32 ATrafficActor::PickFreeStand() const
 		auto Busy = [&](int32 I) { return AAirportActor::IsStandTaken(*Airport, Airport->Stands[I]) || Airport->Stands[I].Ref.Equals(PlayerGate, ESearchCase::IgnoreCase)
 			|| (!GivenGate.IsEmpty() && Airport->Stands[I].Ref.Equals(GivenGate, ESearchCase::IgnoreCase))
 			|| Planes.ContainsByPredicate([&](const FPlane& Pl) { return Pl.Stand == I; }); };
-		if (!St.bHasGate || Busy(K) || St.Overlaps.ContainsByPredicate(Busy) || !HasRoom(K, FAircraftType::Find(TEXT("737"))))
+		if (!St.bHasGate || Busy(K) || St.Overlaps.ContainsByPredicate(Busy) || !HasRoom(K, FAircraftType::ForStand(St.Code, 0)))
 		{
 			continue;
 		}
@@ -984,8 +983,8 @@ void ATrafficActor::Step(FPlane& Pl, double Dt)
 			{
 				ViaSpoken += (ViaSpoken.IsEmpty() ? TEXT("") : TEXT(", ")) + FlightRadio::Phonetic(W);
 			}
-			Radio(Ground, FString::Printf(TEXT("%s, taxi to gate %s via %s."), *Pl.Callsign, *St.Ref, *Via),
-				FString::Printf(TEXT("%s, taxi to gate %s via %s."), *Pl.Spoken, *FlightRadio::Phonetic(St.Ref), *ViaSpoken));
+			Radio(Ground, FString::Printf(TEXT("%s, taxi to gate %s via %s."), *Pl.Callsign, *St.Name(), *Via),
+				FString::Printf(TEXT("%s, taxi to gate %s via %s."), *Pl.Spoken, *FlightRadio::Phonetic(St.Name()), *ViaSpoken));
 		}
 		break;
 	case EPhase::TaxiIn:

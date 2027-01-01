@@ -188,13 +188,15 @@ namespace
 
 FString SFlightStartMenu::GateLabel(const FString& Ref) const
 {
+	// Another terminal's gate with the same number ("3#2") reads "3 (number 2)".
+	int32 At;
+	const FString Name = Ref.FindChar(TEXT('#'), At) ? Ref.Left(At) + TEXT(" (number ") + Ref.Mid(At + 1) + TEXT(")") : Ref;
 	const TCHAR* Code = GateCodes.Find(Ref);
 	if (!Code)
 	{
-		return Ref;
+		return Name;
 	}
-	// Code D, E and F stands take wide bodies like the 777; A and C take the 737 and A320.
-	return Ref + (*Code >= 'D' ? TEXT("   L") : TEXT("   S"));
+	return Name + (*Code == 'E' ? TEXT("   large") : *Code == 'A' ? TEXT("   light aircraft") : TEXT("   small"));
 }
 
 void SFlightStartMenu::LoadAirport()
@@ -215,41 +217,31 @@ void SFlightStartMenu::LoadAirport()
 		Setup.Runway = TEXT("AUTO");
 	}
 	// The gates from the airport's cached OpenStreetMap stands (fetched the first time it is flown).
+	if (StandsFor != Icao)
+	{
+		StandsFor = Icao;
+		Stands = FAirport::LoadCachedStands(Icao);
+	}
+	// Only those built for the chosen aircraft.
 	GateItems.Reset();
 	GateCodes.Reset();
-	FString Json;
-	if (FFileHelper::LoadFileToString(Json, *(FPaths::ProjectSavedDir() / TEXT("OsmCache") / (Icao + TEXT(".stands.json")))))
+	int32 Mapped = 0;
+	const FAircraftType& Type = FAircraftType::Find(Setup.Aircraft);
+	for (const FStand& S : Stands)
 	{
-		int32 Unfaced = 0;
-		TArray<FStand> Stands = FAirport::ParseStands(Json, nullptr, &Unfaced);
-		if (FString Ground; Unfaced > 0 && FFileHelper::LoadFileToString(Ground, *(FPaths::ProjectSavedDir() / TEXT("OsmCache") / (Icao + TEXT(".v2.json")))))
+		Mapped += !S.Ref.IsEmpty();
+		if (!S.Ref.IsEmpty() && FAirport::StandTakes(Stands, S, Type) && !GateCodes.Contains(S.Ref))
 		{
-			TArray<FPavement> Pavements = FAirport::ParseOverpass(Ground, 15.0);
-			Stands = FAirport::ParseStands(Json, &Pavements);
-		}
-		for (const FStand& S : Stands)
-		{
-			if (!S.Ref.IsEmpty() && !GateCodes.Contains(S.Ref))
-			{
-				GateCodes.Add(S.Ref, S.Code);
-				GateItems.Add(MakeShared<FString>(S.Ref));
-			}
+			GateCodes.Add(S.Ref, S.Code);
+			GateItems.Add(MakeShared<FString>(S.Ref));
 		}
 	}
 	GateItems.Sort([](const TSharedPtr<FString>& A, const TSharedPtr<FString>& B) { return GateBefore(*A, *B); });
-	int32 Large = 0;
-	for (const TPair<FString, TCHAR>& G : GateCodes)
-	{
-		Large += G.Value >= 'D';
-	}
-	UE_LOG(LogTemp, Log, TEXT("Menu: %s has %d runway ends and %d gates (%d L, %d S), first %s, last %s"), *Icao, RunwayItems.Num(), GateItems.Num(), Large, GateItems.Num() - Large,
+	UE_LOG(LogTemp, Log, TEXT("Menu: %s has %d runway ends and %d of %d gates for the %s, first %s, last %s"), *Icao, RunwayItems.Num(), GateItems.Num(), Mapped, *Type.Id,
 		GateItems.Num() ? **GateItems[0] : TEXT("-"), GateItems.Num() ? **GateItems.Last() : TEXT("-"));
-	if (!GateCodes.Contains(Setup.Gate) && GateItems.Num())
+	if (!GateCodes.Contains(Setup.Gate) && Mapped > 0)
 	{
-		// The first gate that fits the aircraft: a big one for the 777, a small one for the rest.
-		const bool bWide = FAircraftType::Find(Setup.Aircraft).Id == TEXT("777");
-		const TSharedPtr<FString>* Fit = GateItems.FindByPredicate([&](const TSharedPtr<FString>& G) { return (GateCodes[*G] >= 'D') == bWide; });
-		Setup.Gate = Fit ? **Fit : *GateItems[0];
+		Setup.Gate = GateItems.Num() ? *GateItems[0] : FString();
 	}
 	for (const TSharedPtr<SComboBox<TSharedPtr<FString>>>& C : { RunwayCombo, GateCombo })
 	{
@@ -376,6 +368,7 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 			.OnClicked_Lambda([this, Id]
 			{
 				Setup.Aircraft = Id;
+				LoadAirport();   // its own size of gates
 				if (!HasSystems())
 				{
 					Setup.bColdDark = false;
@@ -411,7 +404,7 @@ void SFlightStartMenu::Construct(const FArguments& InArgs)
 			]
 			+ SHorizontalBox::Slot().AutoWidth()
 			[
-				Dropdown(LOCTEXT("GateLabel", "Gate   (L wide body, S narrow body)"), GateItems, Setup.Gate, [this](const FString& S) { return GateLabel(S); }, 250.0f, &GateCombo,
+				Dropdown(LOCTEXT("GateLabel", "Gate   (only those built for this aircraft)"), GateItems, Setup.Gate, [this](const FString& S) { return GateLabel(S); }, 250.0f, &GateCombo,
 					[this] { Setup.Start = 1; })
 			]
 		]
@@ -590,7 +583,11 @@ bool SFlightStartMenu::HasSystems() const
 
 FReply SFlightStartMenu::Fly()
 {
-	const FString Problem = Setup.Problem();
+	FString Problem = Setup.Problem();
+	if (Problem.IsEmpty() && Setup.Start == 1 && Stands.Num() && GateItems.IsEmpty())
+	{
+		Problem = FString::Printf(TEXT("%s has no gate built for the %s. Start on the runway, or pick another aircraft."), *Setup.Airport.ToUpper(), *FAircraftType::Find(Setup.Aircraft).Name);
+	}
 	Error = FText::FromString(Problem);
 	if (Problem.IsEmpty())
 	{

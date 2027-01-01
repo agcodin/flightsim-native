@@ -115,6 +115,8 @@ private:
 	void GetOsm(const FString& File, const FString& Query, const FString& Label, int32 Priority, TFunction<void(FString&&)> Done);
 	void NextOsm();
 	void FetchOsm(const FString& File, const FString& Query, const FString& Label, int32 Mirror, int32 Round, TFunction<void(FString&&)> Done);
+	/** Gives each stand a concrete pad where the map's aprons leave a gap under it. */
+	static void PaveStands(FAirport* A);
 	void FinishOsm(FAirport* Airport, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands, bool bFailed = false);
 	/** Fills an airport's pavements, buildings and stands from the vector tiles (unless map data is in), then Then. */
 	void ApplyVectorFallback(FAirport* Airport, TFunction<void()> Then);

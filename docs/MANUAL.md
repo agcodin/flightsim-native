@@ -677,7 +677,7 @@ about half and picks up again every six minutes. A thunderstorm adds lightning e
 strike the aircraft, and there is no icing. Broken and thinner cloud layers open and close slowly over
 about ten minutes. `-LightningTest` holds each flash, for pictures.
 
-![Lightning beyond gate B12 in a thunderstorm](screens/gate_b12_storm.jpg)
+![Lightning beyond gate B11 in a thunderstorm](screens/gate_b11_storm.jpg)
 
 `-LiveWeather` (or Live weather on the start menu) fetches the departure airport's latest
 METAR from aviationweather.gov and fills in the wind, gusts, cloud, visibility, altimeter and
@@ -855,15 +855,25 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   aprons often stop short of the terminal. The pad is as wide as the aircraft the stand is for, up to
   70 m wide where that reaches more apron, and runs back to the taxiway behind if that is within
   115 m. A stand
-  wholly on a mapped apron with no gap to close gets none. Without the pad, the nose
+  wholly on a mapped apron with no gap to close gets none. The vector tile stand-in gets the pads too. It
+  had none until 1 January 2027, and a 777 at KATL's T4 started 300 m under the ground. Without the pad, the nose
   gear's ground trace found raw terrain a metre above the apron and threw the aircraft into the
   air as soon as the terrain tiles loaded.
-- **Stand sizes.** Each stand gets an ICAO code letter from the distance to its nearest neighbour
-  on either side (under 48 m is code C, under 64 m D, under 82 m E, else F). Stands without a gate
-  that are closer than 24 m are code A, for light aircraft. Two stands with the same gate less than
-  24 m apart are taken as one stand mapped two ways (a wide-body stand that can also take two
-  narrow-bodies), so they don't count as each other's neighbours and only one of them is used at a
-  time. SFO's 115 stands come out as 72 C, 19 D, 19 E and 5 F.
+- **Stand sizes.** `FAirport::LayOutStands` in `StandLayout.cpp` makes every stand one of three sizes.
+  Large stands take the 777, small ones take a 737 or an A320, and light ones take the C172. A stand is
+  large only if a 777 parked on it clears its neighbours and the walls by 7.5 and 4.5 m and stays off
+  named taxiways. Stands drawn on top of each other become one, and pairs of small stands that are too
+  close move apart by up to 4 m each. Over the 43 saved airports that have gates, 5,147 mapped stands
+  became 1,424 large, 2,278 small and 368 light ones, with no pair too close. KSFO has 39 large and 62
+  small. `-StandReport` logs this for every saved airport.
+- **Who parks where.** The start menu lists only the stands built for the chosen aircraft. `-Gate=` with a stand of
+  another size starts at the nearest one that fits, and the log says so. After landing, ground sends the
+  aircraft only to a stand of its own size, or to the ramp if none is free. Both prefer a gate
+  whose jet bridge can reach the aircraft's door. AI and parked aircraft follow
+  the same rule.
+- **Repeated numbers.** Terminals at one airport reuse gate numbers, and JFK has ten stands called 3. The
+  repeats are `3#2`, `3#3` and so on in `-Gate=` and the log, with the ones at a gate counted first. The
+  menu shows "3 (number 2)". The paint, the signs and the radio just say 3.
 - **Wingtip room.** OpenStreetMap's stand lines are not always drawn for the aircraft the game puts
   on them. At JFK's gate 7 the 777's right wingtip was 2.6 m from Terminal 8, and the 777 at gate 5
   overlapped its left wing. `FAirport::ClearStandsOfBuildings` now moves a code E or F gate stand up
@@ -873,9 +883,8 @@ default: `xcodebuild -downloadComponent MetalToolchain`. Screenshots land in
   becomes a 737 or an A320, and if that doesn't fit either the stand stays empty. At JFK this moved 3 stands,
   gave 2 a smaller aircraft and left 5 empty, with 56 still parked. SFO keeps its 46.
 - **Parked airliners.** About 45% of the departure airport's gates (chosen by a hash of the stand
-  ref, so the same ones each time) get an aircraft that fits the stand. Code C and D stands get a 737
-  or an A320, and E and F stands mostly get a 777 with a narrow-body on a quarter of them. Code A
-  stands get the C172. None is scaled. The player's `-Gate=` stand stays empty. SFO gets 46 (17 737s,
+  ref, so the same ones each time) get an aircraft that fits the stand. Small stands get a 737
+  or an A320, large ones a 777 and light ones the C172. None is scaled. The player's `-Gate=` stand stays empty. SFO gets 46 (17 737s,
   4 777s and 25 A320s). They render as static meshes without shadows, and `-NoParked` leaves them
   out.
 - **Stand markings.** Each stand has its yellow lead-in line and a stop bar for each type that fits,
@@ -1097,7 +1106,7 @@ heights under the buildings match the globe. `-NoCity` turns it off.
 
 Started with no flags, the game opens on a start menu (`StartMenu.*`, a Slate widget) over a paused
 world. It asks for the airport by ICAO code and where to start, which can be a runway end, a gate
-or a distance out on final from 1 to 20 nm. It also takes the hour, a kind of weather, the wind and gusts, the clouds,
+built for the chosen aircraft or a distance out on final from 1 to 20 nm. It also takes the hour, a kind of weather, the wind and gusts, the clouds,
 the visibility, a `-Route=` and cruise level, and whether to have AI traffic and parked airliners.
 The menu checks the airport, the runway and the numbers before it lets you fly, and Fly turns the
 choices into the same command-line flags the rest of this README describes and reloads the level
@@ -1317,7 +1326,44 @@ where it narrows to the tail.
 
 ### Performance
 
-Measured at 1080p with AI traffic on a KSFO take-off, 23 December 2026, on the development MacBook. The GPU
+The target is 60 fps everywhere. These are medians on the development MacBook on 1 January 2027, over about
+10 s each with AI traffic on. The picture is 1512 by 982, which is as large as the laptop's screen lets
+the window get. The older figures further down say 1080p but were taken at this size too.
+
+| Where | Before | After |
+| --- | --- | --- |
+| KSFO gate, clear | 65 fps | 106 fps |
+| KSFO gate, scattered cloud | 53 | 89 |
+| KSFO gate, storm | 49 | 111 |
+| 777 flight deck at 4 nm, clear | 77 | 92 |
+| 777 flight deck at 4 nm, rain | 64 | 116 |
+| Outside view at 2 nm, scattered cloud, low sun | not measured | 68 |
+| KSFO take-off, 75 s, scattered cloud | not measured | 70 |
+| KATL, KORD and KJFK gates, cloud | not measured | 74, 87 and 92 |
+| KLAX gate at night | not measured | 103 |
+| KBOS gate, snow | not measured | 120 |
+
+The first few seconds after loading still have frames of 30 to 180 ms. After those, the 75 s take-off
+had two frames over 30 ms, and the worst was 59 ms. What changed:
+
+- The HUD drew each box, line and label as its own pass over the whole screen, 174 a frame, which took
+  about 5 ms. `AFlightSimHUD::BatchFor` gathers them into about 5 batches, and the flight deck's screens
+  use the same code. Anything new on the HUD should go through its `DrawLine`, `DrawRect` and `DrawText`,
+  not the canvas. `-HudBatches` logs the count.
+- Under a solid deck the sun casts no shadows, which saved 3 ms. Overcast, rain and storms are now
+  quicker to draw than a clear sky.
+- Clouds take at most 48 steps along each ray (1.5 ms), follow the sun's light through the air only
+  while the sun is below 15 degrees, and no longer have the engine's second map of blocked sky light (1 ms).
+- TSR keeps its history at the screen's size instead of twice that (1 ms).
+- `HoldFrameRate` is a safety net. When the GPU takes more than 16 ms a frame for a few seconds, the world
+  is drawn at 75% and then 55% of its usual pixels, and goes back once there is room. None of the situations
+  above needed it. At 4K it took the outside view from 59 to 63 fps. `-NoAutoRes` turns it off, and
+  test runs need `-AutoRes` to use it.
+
+To find what something costs, `fs.Hide ActorClass 1 [ComponentName]` hides part of the scene while a
+CSV profile runs.
+
+**Earlier measurements.** Measured at 1080p with AI traffic on a KSFO take-off, 23 December 2026, on the development MacBook. The GPU
 takes about 15 ms a frame and sets the frame rate, at a median near 62 fps. Shadow maps are the
 largest part of it at 5 ms. The game thread is idle for most of each frame. With graphics off, the
 flight model, systems, traffic and ATC together use under a tenth of a 60 fps frame, so moving

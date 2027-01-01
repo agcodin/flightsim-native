@@ -58,15 +58,21 @@ struct FPavement
  * faces there, from the end of the lead-in line nearer the terminal, and the gate (aeroway=gate)
  * on the terminal beside it, if one is mapped.
  */
+struct FAircraftType;
+
 struct FStand
 {
+	/** The stand's number on the map. Airports reuse them between terminals, so LayOutStands makes the repeats "3#2", "3#3". */
 	FString Ref;
+	/** The number as painted and spoken, without that "#2". */
+	FString Name() const { return Shown(Ref); }
+	static FString Shown(const FString& Ref) { int32 At; return Ref.FindChar(TEXT('#'), At) ? Ref.Left(At) : Ref; }
 	double Lat = 0, Lon = 0, HeadingDeg = 0;
 	bool bHasGate = false;
 	double GateLat = 0, GateLon = 0;
 	/**
-	 * The ICAO code letter of the biggest aircraft the stand takes, worked out from how far it is
-	 * from the stand beside it: 'A' light aircraft, 'C' 737 and A320, 'D', 'E' 777, 'F' A380 size.
+	 * The ICAO code letter the stand is built for: 'A' light aircraft, 'C' small airliners (737 and
+	 * A320), 'E' large ones (777). Before LayOutStands it is a first guess from the spacing, 'A' to 'F'.
 	 */
 	TCHAR Code = 'C';
 	/** Centre to centre distance to the stand beside it, metres (0 if it has none). */
@@ -111,6 +117,8 @@ struct FAirport
 	TArray<FVector2D> Helipads;
 	/** The stand with this ref (case ignored), or null. */
 	const FStand* FindStand(const FString& Ref) const;
+	/** Whether the stand's jet bridge can reach the type's first door. True for types that don't use one. */
+	static bool BridgeReaches(const FStand& Stand, const FAircraftType& Type);
 	/**
 	 * The shortest path along OpenStreetMap's taxiway centrelines (ways that share a node join
 	 * there) from the node nearest one point to the node nearest another. Via names the taxiways
@@ -140,6 +148,23 @@ struct FAirport
 	 * Woods and parks (closed outlines, X longitude, Y latitude) and single mapped trees from an
 	 * Overpass answer. Any thread.
 	 */
+	/** What LayOutStands did, for its report. */
+	struct FStandLayout { int32 Mapped = 0, Large = 0, Small = 0, Light = 0, Moved = 0, Dropped = 0, AtWall = 0; };
+	/**
+	 * Settles the stands once they are parsed and clear of buildings. Each is built for large airliners
+	 * (code 'E', the 777) or small ones (code 'C', the 737 and A320) with full wingtip clearance to every
+	 * neighbour. Stands a little too close are moved apart, and of stands drawn over each other some go.
+	 */
+	static void LayOutStands(TArray<FStand>& Stands, const TArray<FPavement>& Pavements, FStandLayout* Report = nullptr);
+	/** True if the stand is built for this aircraft's size. */
+	static bool StandTakes(const TArray<FStand>& Stands, const FStand& Stand, const FAircraftType& Type);
+	bool StandTakes(const FStand& Stand, const FAircraftType& Type) const;
+	/** The nearest stand built for this aircraft, a gate if there is one, or null. */
+	const FStand* NearestStandFor(const FAircraftType& Type, double FromLat, double FromLon) const;
+	/** The stands the game would build from the cached map data, or none if it has not been there. */
+	static TArray<FStand> LoadCachedStands(const FString& Icao, FStandLayout* Report = nullptr);
+	/** -StandReport: lays out every cached airport's stands and logs what came of it. */
+	static void ReportStands();
 	/** Each stand's code letter and pitch from its neighbours' spacing (see ParseStands). */
 	static void AssignStandCodes(TArray<FStand>& Stands);
 	/** Moves stands for wide bodies up to 8 m sideways, and the taxilane to them, away from a building closer than 7.5 m to the wingtip. */

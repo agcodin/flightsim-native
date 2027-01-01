@@ -1,4 +1,5 @@
 #include "FlightSimHUD.h"
+#include "Misc/ScopeExit.h"
 #include "FlightWeather.h"
 #include "Radio.h"
 #include "Traffic.h"
@@ -46,6 +47,7 @@ void AFlightSimHUD::DrawHUD()
 	{
 		return;
 	}
+	ON_SCOPE_EXIT { FlushDraws(); };
 	S = Canvas->ClipY / 1080.0;
 	const FAircraftState& St = Plane->FDM->AircraftState;
 
@@ -60,7 +62,7 @@ void AFlightSimHUD::DrawHUD()
 		{
 			TArray<FString> Lines;
 			Plane->GetCockpit()->DescribeControl(Plane->GetHoveredControl()).ParseIntoArrayLines(Lines);
-			const UFont* Font = GEngine->GetSmallFont();
+			UFont* Font = GEngine->GetSmallFont();
 			float W = 0, H = 0;
 			for (const FString& L : Lines)
 			{
@@ -70,16 +72,13 @@ void AFlightSimHUD::DrawHUD()
 				H += Lh;
 			}
 			const float X = Mx + 18, Y = My + 18;
-			FCanvasTileItem Back(FVector2D(X - 6, Y - 4), FVector2D(W + 12, H + 8), FLinearColor(0.f, 0.f, 0.f, 0.7f));
-			Back.BlendMode = SE_BLEND_Translucent;
-			Canvas->DrawItem(Back);
+			DrawRect(FLinearColor(0.f, 0.f, 0.f, 0.7f), X - 6, Y - 4, W + 12, H + 8);
 			float Ty = Y;
 			for (int32 K = 0; K < Lines.Num(); ++K)
 			{
 				float Lw, Lh;
 				Canvas->StrLen(Font, Lines[K], Lw, Lh);
-				Canvas->SetDrawColor(K == 0 ? FColor(255, 200, 90) : FColor(230, 230, 230));
-				Canvas->DrawText(Font, Lines[K], X, Ty);
+				DrawText(Lines[K], FLinearColor(K == 0 ? FColor(255, 200, 90) : FColor(230, 230, 230)), X, Ty, Font, 1.0f);
 				Ty += Lh;
 			}
 		}
@@ -313,6 +312,7 @@ void AFlightSimHUD::DrawDisplay(ECockpitDisplay Which, UCanvas* Target, const FV
 	// Draw with the HUD's own instruments, on the screen's canvas instead of the viewport's.
 	TGuardValue<TObjectPtr<UCanvas>> UseCanvas(Canvas, Target);
 	TGuardValue<bool> OnDisplay(bDrawingDisplay, true);
+	ON_SCOPE_EXIT { FlushDraws(); };   // before the HUD's own canvas comes back
 	Target->SetClip(Size.X, Size.Y);
 	DrawRect(FLinearColor::Black, 0, 0, Size.X, Size.Y);
 	// With the 777's systems each screen needs power: a pilot's PFD and ND run off their own
@@ -1004,8 +1004,8 @@ void AFlightSimHUD::DrawAtc(const AAircraftPawn* Plane)
 		{
 		case EReq::Push:
 			bAtcPush = true;
-			Pilot(FString::Printf(TEXT("%s ground, %s at gate %s%s, request pushback."), *Icao, CallsignText, *GateRef.ToUpper(), *WithInfo()),
-				FString::Printf(TEXT("%s ground, %s at gate %s%s, request pushback."), *Icao, Callsign, *Phonetic(GateRef), *WithInfo()));
+			Pilot(FString::Printf(TEXT("%s ground, %s at gate %s%s, request pushback."), *Icao, CallsignText, *FStand::Shown(GateRef).ToUpper(), *WithInfo()),
+				FString::Printf(TEXT("%s ground, %s at gate %s%s, request pushback."), *Icao, Callsign, *Phonetic(FStand::Shown(GateRef)), *WithInfo()));
 			Transmit(GroundStn, FString::Printf(TEXT("%s, pushback approved, expect runway %s."), CallsignText, *Ident),
 				FString::Printf(TEXT("%s, pushback approved, expect runway %s."), Callsign, *Digits(Ident)));
 			Pilot(FString::Printf(TEXT("Pushback approved, %s."), CallsignText), FString::Printf(TEXT("Pushback approved, %s."), Callsign));
@@ -1834,7 +1834,6 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 		: FBox2D(FVector2D(Canvas->ClipX - Size - 24 * S, 24 * S), FVector2D(Canvas->ClipX - 24 * S, 24 * S + Size));
 	Frame(Box, FLinearColor(0.02f, 0.03f, 0.05f, 0.82f));
 	// The map's thousand-odd lines go to the canvas as one batch (see ClippedLine).
-	bBatchLines = true;
 	// The aircraft sits a quarter of the way up, so most of the map is ahead of it. CTR, PLN and the
 	// big map put the middle of the picture at the centre. PLN is north up round the active waypoint
 	// (or the aircraft without a route); the others are heading up round the aircraft.
@@ -1934,11 +1933,15 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 				const FVector2D P = ToScreen(Sd.Lat, Sd.Lon);
 				if (Inside(P))
 				{
-					FlushLines();
-					Canvas->K2_DrawBox(P - FVector2D(2, 2) * S, FVector2D(4, 4) * S, 1.0f, FLinearColor(0.4f, 0.8f, 1.0f));
+					const FVector2D Lo = P - FVector2D(2, 2) * S, Hi = P + FVector2D(2, 2) * S;
+					const FLinearColor Dot(0.4f, 0.8f, 1.0f);
+					DrawLine(Lo.X, Lo.Y, Hi.X, Lo.Y, Dot, 1.0f);
+					DrawLine(Hi.X, Lo.Y, Hi.X, Hi.Y, Dot, 1.0f);
+					DrawLine(Hi.X, Hi.Y, Lo.X, Hi.Y, Dot, 1.0f);
+					DrawLine(Lo.X, Hi.Y, Lo.X, Lo.Y, Dot, 1.0f);
 					if (PxPerM * 1000.0 > 250 * S)
 					{
-						Text(Sd.Ref, FLinearColor(0.5f, 0.8f, 1.0f, 0.8f), P.X, P.Y + 3 * S, Tiny, true);
+						Text(Sd.Name(), FLinearColor(0.5f, 0.8f, 1.0f, 0.8f), P.X, P.Y + 3 * S, Tiny, true);
 					}
 				}
 			}
@@ -2174,8 +2177,6 @@ void AFlightSimHUD::DrawMap(const AAircraftPawn* Plane, const FBox2D* Fixed, int
 	{
 		DrawVsd(Plane, Side, Box, RangeM);
 	}
-	FlushLines();
-	bBatchLines = false;
 }
 
 void AFlightSimHUD::DrawVsd(const AAircraftPawn* Plane, int32 Side, const FBox2D& Box, double RangeM)
@@ -2369,8 +2370,8 @@ void AFlightSimHUD::DrawAttitude(const AAircraftPawn* Plane, const FBox2D& Box)
 		// Left of the split is sky when "up" points left.
 		const bool bLeftSky = FMath::Abs(Up.X) < 1e-6 ? true : Up.X < 0;
 		const double Top = Box.Min.Y + i * Hh;
-		DrawRect(bLeftSky ? Sky : Ground, Box.Min.X, Top, Split - Box.Min.X, Hh + 0.5);
-		DrawRect(bLeftSky ? Ground : Sky, Split, Top, Box.Max.X - Split, Hh + 0.5);
+		DrawRect(bLeftSky ? Sky : Ground, Box.Min.X, Top, Split - Box.Min.X, Hh);
+		DrawRect(bLeftSky ? Ground : Sky, Split, Top, Box.Max.X - Split, Hh);
 	}
 	ClippedLine(Place(-400 * S, Pitch * PxPerDeg), Place(400 * S, Pitch * PxPerDeg), Box, White, 2.0f * S);
 	// Pitch ladder every 2.5 degrees, labelled every 10.
@@ -2638,42 +2639,102 @@ void AFlightSimHUD::ClippedLine(FVector2D A, FVector2D B, const FBox2D& Box, con
 		}
 	}
 	const FVector2D A2 = A + D * T0, B2 = A + D * T1;
-	// Each line becomes two triangles in one batch. Canvas draws thick lines one at a time, and the
-	// ~650 taxiway and runway lines of a big airport on the ground map cost about 100 ms of render
-	// time per redraw of the cockpit ND, which took the flight deck from 80 fps to 35 once powered.
-	const FVector2D Dir = (B2 - A2).GetSafeNormal();
-	if (Dir.IsZero())
+	DrawThick(A2, B2, Color, Thickness);
+}
+
+// The canvas draws each box, line and label as its own pass over the whole screen unless the one before
+// was of the same kind. The HUD's 174 of them took 5 ms a frame. So they are gathered here, and each
+// joins the earliest batch of its kind that has nothing drawn over it since, which keeps what covers what.
+AFlightSimHUD::FDrawBatch& AFlightSimHUD::BatchFor(const UFont* Font, const FBox2D& Box)
+{
+	int32 Found = INDEX_NONE;
+	for (int32 K = Batches.Num() - 1; K >= 0; --K)
 	{
-		return;
+		const FDrawBatch& B = Batches[K];
+		if (B.Font == Font)
+		{
+			Found = K;
+		}
+		if (B.Bounds.Intersect(Box) && B.Boxes.ContainsByPredicate([&](const FBox2D& O) { return O.Intersect(Box); }))
+		{
+			break;
+		}
 	}
-	const FVector2D Side = FVector2D(-Dir.Y, Dir.X) * (FMath::Max(Thickness, 1.0f) * 0.5);
-	const FVector2D C[4] = { A2 - Side, A2 + Side, B2 + Side, B2 - Side };
-	const int32 First = LineTris.AddDefaulted(2);
-	FCanvasUVTri* T = &LineTris[First];
+	FDrawBatch& Batch = Found != INDEX_NONE ? Batches[Found] : Batches.AddDefaulted_GetRef();
+	Batch.Font = Font;
+	Batch.Boxes.Add(Box);
+	Batch.Bounds += Box;
+	return Batch;
+}
+
+void AFlightSimHUD::DrawQuad(const FVector2D (&C)[4], const FLinearColor& Color)
+{
+	FBox2D Box(ForceInit);
+	for (const FVector2D& P : C)
+	{
+		Box += P;
+	}
+	FDrawBatch& Batch = BatchFor(nullptr, Box);
+	const int32 First = Batch.Tris.AddDefaulted(2);
+	FCanvasUVTri* T = &Batch.Tris[First];
 	T[0].V0_Pos = C[0]; T[0].V1_Pos = C[1]; T[0].V2_Pos = C[2];
 	T[1].V0_Pos = C[0]; T[1].V1_Pos = C[2]; T[1].V2_Pos = C[3];
 	T[0].V0_Color = T[0].V1_Color = T[0].V2_Color = T[1].V0_Color = T[1].V1_Color = T[1].V2_Color = Color;
-	if (!bBatchLines)
+}
+
+void AFlightSimHUD::DrawThick(const FVector2D& A, const FVector2D& B, const FLinearColor& Color, double Thickness)
+{
+	const FVector2D Dir = (B - A).GetSafeNormal();
+	if (!Dir.IsZero())
 	{
-		FlushLines();
+		const FVector2D Side = FVector2D(-Dir.Y, Dir.X) * (FMath::Max(Thickness, 1.0) * 0.5);
+		DrawQuad({ A - Side, A + Side, B + Side, B - Side }, Color);
 	}
 }
 
-void AFlightSimHUD::FlushLines()
+void AFlightSimHUD::DrawLine(double X0, double Y0, double X1, double Y1, const FLinearColor& Color, double Thickness)
 {
-	if (LineTris.IsEmpty())
+	// Solid whatever the colour's alpha, as the canvas's own lines are.
+	DrawThick(FVector2D(X0, Y0), FVector2D(X1, Y1), Color.CopyWithNewOpacity(1.0f), Thickness);
+}
+
+void AFlightSimHUD::DrawRect(const FLinearColor& Color, double X, double Y, double W, double H)
+{
+	DrawQuad({ FVector2D(X, Y), FVector2D(X + W, Y), FVector2D(X + W, Y + H), FVector2D(X, Y + H) }, Color);
+}
+
+void AFlightSimHUD::DrawText(const FString& Str, const FLinearColor& Color, double X, double Y, UFont* Font, float Scale)
+{
+	float W = 0, H = 0;
+	GetTextSize(Str, W, H, Font, Scale);
+	BatchFor(Font, FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + H))).Texts.Add({ Str, Color, FVector2D(X, Y), Scale });
+}
+
+void AFlightSimHUD::FlushDraws()
+{
+	for (const FDrawBatch& B : Batches)
 	{
-		return;
+		if (!B.Tris.IsEmpty())
+		{
+			FCanvasTriangleItem Item(B.Tris, GWhiteTexture);
+			Item.BlendMode = SE_BLEND_Translucent;
+			Canvas->DrawItem(Item);
+		}
+		for (const FDrawText& T : B.Texts)
+		{
+			Super::DrawText(T.Str, T.Color, T.At.X, T.At.Y, const_cast<UFont*>(B.Font), T.Scale);
+		}
 	}
-	FCanvasTriangleItem Item(LineTris, GWhiteTexture);
-	Item.BlendMode = SE_BLEND_Translucent;
-	Canvas->DrawItem(Item);
-	LineTris.Reset();
+	static const bool bCount = FParse::Param(FCommandLine::Get(), TEXT("HudBatches"));
+	if (bCount && GFrameCounter % 300 < 2)
+	{
+		UE_LOG(LogTemp, Log, TEXT("HUD: %d batches%s"), Batches.Num(), bDrawingDisplay ? TEXT(" on a cockpit screen") : TEXT(""));
+	}
+	Batches.Reset();
 }
 
 void AFlightSimHUD::Text(const FString& Str, const FLinearColor& Color, double X, double Y, UFont* Font, bool bCentre, bool bRight)
 {
-	FlushLines();   // text goes over the lines gathered so far
 	float W = 0, H = 0;
 	const float Scale = float(S);
 	GetTextSize(Str, W, H, Font, Scale);

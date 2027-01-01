@@ -1145,6 +1145,7 @@ void FOpenTerrainServer::RequestOsm(FAirport& A, TFunction<void()> OnReady)
 				FAirport::FindUnmarkedTower(P);
 				TArray<FStand> St = FAirport::ParseStands(Parts->Json[1], &P);
 				FAirport::ClearStandsOfBuildings(St, P);
+				FAirport::LayOutStands(St, P);
 				TArray<TArray<FVector2D>> Bd = FAirport::ParseBoundary(Parts->Json[2]);
 				TArray<FVector2D> Heli = FAirport::ParseHelipads(Parts->Json[2]);
 				AsyncTask(ENamedThreads::GameThread, [Weak, Ap, bFailed, P = MoveTemp(P), St = MoveTemp(St), Bd = MoveTemp(Bd), Heli = MoveTemp(Heli)]() mutable
@@ -1636,11 +1637,13 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 		}
 		UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d buildings joined to terminals, %d taken for hangars"), *Ap->Icao, Joined, Hangars);
 		FAirport::AssignStandCodes(St);
+		FAirport::LayOutStands(St, P);
 		if (!P.IsEmpty() && !Ap->bVectorPavements && Ap->Osm != FAirport::EOsm::Loaded)
 		{
 			Ap->Pavements = MoveTemp(P);
 			Ap->Stands = MoveTemp(St);
 			Ap->bVectorPavements = true;
+			PaveStands(Ap);
 			++Ap->PavementsVersion;
 			UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d taxiways, aprons and buildings and %d stands from the vector tiles while Overpass is unreachable"), *Ap->Icao, Ap->Pavements.Num(), Ap->Stands.Num());
 		}
@@ -1648,31 +1651,8 @@ void FOpenTerrainServer::ApplyVectorFallback(FAirport* Ap, TFunction<void()> The
 	});
 }
 
-void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands, bool bFailed)
+void FOpenTerrainServer::PaveStands(FAirport* A)
 {
-	if (bFailed)
-	{
-		// No server answered: build without the map data for now (or with the vector tiles' stand-in,
-		// if that came) and try again after 1, 2, 4 and then every 10 minutes. The game
-		// mode rebuilds the airport when a retry succeeds.
-		A->bOsmFailed = true;
-		++A->OsmFailures;
-		A->OsmRetryAt = FPlatformTime::Seconds() + FMath::Min(60.0 * FMath::Pow(2.0, A->OsmFailures - 1.0), 600.0);
-		A->Osm = FAirport::EOsm::NotLoaded;
-		UE_LOG(LogOpenTerrain, Warning, TEXT("%s: OpenStreetMap data didn't load (attempt %d); trying again in %.0f s"), *A->Icao, A->OsmFailures, A->OsmRetryAt - FPlatformTime::Seconds());
-		TArray<TFunction<void()>> Callers;
-		OsmWaiting.RemoveAndCopyValue(A, Callers);
-		for (TFunction<void()>& F : Callers)
-		{
-			F();
-		}
-		return;
-	}
-	A->bOsmFailed = false;
-	A->OsmFailures = 0;
-	A->bVectorPavements = false;
-	A->Pavements = MoveTemp(Pavements);
-	A->Stands = MoveTemp(Stands);
 	// OpenStreetMap's aprons often stop short of the terminal, and an aircraft parked off them would
 	// stand on raw terrain. So each stand gets a concrete pad from 5 m ahead of the nose, as wide as
 	// the aircraft it is for and its clearance, wider or longer only where that reaches more apron, and
@@ -1781,6 +1761,34 @@ void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, T
 	}
 	UE_LOG(LogOpenTerrain, Log, TEXT("%s: %d of %d stands got a concrete pad"), *A->Icao, Pads.Num(), A->Stands.Num());
 	A->Pavements.Append(MoveTemp(Pads));
+}
+
+void FOpenTerrainServer::FinishOsm(FAirport* A, TArray<FPavement>&& Pavements, TArray<FStand>&& Stands, bool bFailed)
+{
+	if (bFailed)
+	{
+		// No server answered: build without the map data for now (or with the vector tiles' stand-in,
+		// if that came) and try again after 1, 2, 4 and then every 10 minutes. The game
+		// mode rebuilds the airport when a retry succeeds.
+		A->bOsmFailed = true;
+		++A->OsmFailures;
+		A->OsmRetryAt = FPlatformTime::Seconds() + FMath::Min(60.0 * FMath::Pow(2.0, A->OsmFailures - 1.0), 600.0);
+		A->Osm = FAirport::EOsm::NotLoaded;
+		UE_LOG(LogOpenTerrain, Warning, TEXT("%s: OpenStreetMap data didn't load (attempt %d); trying again in %.0f s"), *A->Icao, A->OsmFailures, A->OsmRetryAt - FPlatformTime::Seconds());
+		TArray<TFunction<void()>> Callers;
+		OsmWaiting.RemoveAndCopyValue(A, Callers);
+		for (TFunction<void()>& F : Callers)
+		{
+			F();
+		}
+		return;
+	}
+	A->bOsmFailed = false;
+	A->OsmFailures = 0;
+	A->bVectorPavements = false;
+	A->Pavements = MoveTemp(Pavements);
+	A->Stands = MoveTemp(Stands);
+	PaveStands(A);
 	A->Osm = FAirport::EOsm::Loaded;
 	int32 Ways = 0, Areas = 0, Buildings = 0;
 	for (const FPavement& P : A->Pavements)

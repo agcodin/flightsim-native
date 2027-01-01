@@ -654,7 +654,7 @@ const FAircraftType* AAirportActor::ParkedType(const FAirport& Airport, const FS
 			{
 				Types[K] = &First;
 			}
-			else if (S.Code >= 'C' && Fits(Narrow))
+			else if (S.Code == 'C' && Fits(Narrow))
 			{
 				Types[K] = &Narrow;
 				++Smaller;
@@ -1950,7 +1950,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		Info.Fwd = FVector2D(FMath::Sin(H), FMath::Cos(H));
 		Info.Code = St.Code;
 		Info.Pitch = St.PitchM;
-		Info.Ref = St.Ref;
+		Info.Ref = St.Name();
 		Info.Frame = FrameAt(Info.Nose);
 		{
 			// The map keeps some stands whose terminal is gone (JFK's Terminal 7 among them), which
@@ -2211,13 +2211,13 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 		// The stand's name on the lead-in line where it leaves the taxilane, yellow on a black box,
 		// reading the right way for a pilot turning in.
-		if (!St.Ref.IsEmpty() && St.Ref.Len() <= 4)
+		if (!S.Ref.IsEmpty() && S.Ref.Len() <= 4)
 		{
-			const FString Name = St.Ref.ToUpper();
+			const FString Name = S.Ref.ToUpper();
 			const double H = S.Code >= 'D' ? 2.4 : 1.8, Wide = Name.Len() * H * 0.8 + 0.8;
 			const FVector2D At = P(CL + 6.0, 0);
-			Lines.Band(At - F * (H / 2 + 0.4), At + F * (H / 2 + 0.4), Wide / 2, -0.038, FLinearColor(0.01f, 0.01f, 0.01f));
-			PaintText(Name, At, F, H, 0.28, Yellow, -0.036);
+			Lines.Band(At - F * (H / 2 + 0.4), At + F * (H / 2 + 0.4), Wide / 2, -0.034, FLinearColor(0.01f, 0.01f, 0.01f));   // over the line, which hid the middle digit
+			PaintText(Name, At, F, H, 0.28, Yellow, -0.031);
 		}
 		int32 Side = 0;
 		for (const FAircraftType& T : FAircraftType::All())

@@ -194,10 +194,26 @@ private:
 	void ClippedLine(FVector2D A, FVector2D B, const FBox2D& Box, const FLinearColor& Color, float Thickness);
 	void Text(const FString& S, const FLinearColor& Color, double X, double Y, UFont* Font, bool bCentre = false, bool bRight = false);
 	void Frame(const FBox2D& Box, const FLinearColor& Fill);
-	/** Draws the lines ClippedLine gathered while bBatchLines was set, as one canvas item. */
-	void FlushLines();
-	bool bBatchLines = false;
-	TArray<FCanvasUVTri> LineTris;
+	// These hide the engine's own, to gather what they draw into as few batches as the overlaps allow.
+	void DrawLine(double X0, double Y0, double X1, double Y1, const FLinearColor& Color, double Thickness = 1.0);
+	void DrawThick(const FVector2D& A, const FVector2D& B, const FLinearColor& Color, double Thickness);
+	void DrawRect(const FLinearColor& Color, double X, double Y, double W, double H);
+	void DrawText(const FString& Str, const FLinearColor& Color, double X, double Y, UFont* Font, float Scale);
+	void DrawQuad(const FVector2D (&Corners)[4], const FLinearColor& Color);
+	struct FDrawText { FString Str; FLinearColor Color; FVector2D At; float Scale; };
+	/** Boxes and lines (no font), or labels in one font. */
+	struct FDrawBatch
+	{
+		const UFont* Font = nullptr;
+		FBox2D Bounds = FBox2D(ForceInit);
+		TArray<FBox2D> Boxes;
+		TArray<FCanvasUVTri> Tris;
+		TArray<FDrawText> Texts;
+	};
+	FDrawBatch& BatchFor(const UFont* Font, const FBox2D& Box);
+	/** Draws what was gathered on the present canvas. */
+	void FlushDraws();
+	TArray<FDrawBatch> Batches;
 
 	double S = 1.0; // pixels per design pixel (the layout is drawn for 1080 lines)
 };

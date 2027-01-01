@@ -30,6 +30,7 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Components/VolumetricCloudComponent.h"
+#include "DynamicRHI.h"
 #include "FlightWeather.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
@@ -463,6 +464,10 @@ void AFlightSimGameMode::SetUpWorld()
 		UE_LOG(LogFlightSimWorld, Error, TEXT("No airport data or no georeference; leaving the level as it is"));
 		return;
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("StandReport")))
+	{
+		FAirport::ReportStands();
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("MetarTest")))
 	{
 		LiveWeather::SelfTest();
@@ -614,6 +619,7 @@ void AFlightSimGameMode::SetUpWorld()
 
 	SetUpTimeOfDay(Start.Lon);
 	SetUpWeather(StartH);
+	FitStartGate(*Airport);
 	SpawnAirport(*Airport);
 	// The city around the airports (-NoCity leaves it out). Cesium ion's terrain isn't the one its
 	// heights come from, so only in the open world.
@@ -919,6 +925,24 @@ bool AFlightSimGameMode::PlanTaxi(double Lat, double Lon, TArray<FVector2D>& Lon
 	return true;
 }
 
+void AFlightSimGameMode::FitStartGate(const FAirport& Airport)
+{
+	FString Ref, Id;
+	FParse::Value(FCommandLine::Get(), TEXT("Gate="), Ref);
+	FParse::Value(FCommandLine::Get(), TEXT("Aircraft="), Id);
+	const FAircraftType& Type = FAircraftType::Find(Id);
+	const FStand* Stand = Ref.IsEmpty() ? nullptr : Airport.FindStand(Ref);
+	if (!Stand || Airport.StandTakes(*Stand, Type))
+	{
+		return;
+	}
+	// The flag is rewritten, as the parked aircraft, the AI traffic and the radio calls read it too.
+	const FStand* Other = Airport.NearestStandFor(Type, Stand->Lat, Stand->Lon);
+	FCommandLine::Set(*FString(FCommandLine::Get()).Replace(*(TEXT("-Gate=") + Ref), Other ? *(TEXT("-Gate=") + Other->Ref) : TEXT("")));
+	UE_LOG(LogFlightSimWorld, Log, TEXT("%s stand %s is not built for the %s; %s"), *Airport.Icao, *Ref, *Type.Id,
+		Other ? *FString::Printf(TEXT("using %s, %.0f m away"), *Other->Ref, Geo::DistanceM(Stand->Lat, Stand->Lon, Other->Lat, Other->Lon)) : TEXT("no stand here is, so starting on the runway"));
+}
+
 bool AFlightSimGameMode::PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D>& LonLatPath, FString& Text) const
 {
 	double Brg;
@@ -942,6 +966,7 @@ bool AFlightSimGameMode::PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D
 	FParse::Value(FCommandLine::Get(), TEXT("Gate="), GateRef);
 	FString PlayerId;
 	FParse::Value(FCommandLine::Get(), TEXT("Aircraft="), PlayerId);
+	const FAircraftType& Type = FAircraftType::Find(PlayerId);
 	const FStand* Stand = nullptr;
 	if (TaxiSeed == 0)
 	{
@@ -953,38 +978,37 @@ bool AFlightSimGameMode::PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D
 	}
 	else
 	{
-		// Any free gate the aircraft fits, other than the one it left. A narrowbody goes to one its own
-		// size where there are some, and a light aircraft to the nearest stand below.
-		const FAircraftType& Type = FAircraftType::Find(PlayerId);
-		TArray<const FStand*> Free, Own;
+		// Any free gate built for the aircraft's size, other than the one it left.
+		TArray<const FStand*> Free;
 		for (const FStand& St : A->Stands)
 		{
-			if (Type.CodeLetter() != 'A' && St.bHasGate && !(A->Icao == DepartureIcao && St.Ref.Equals(GateRef, ESearchCase::IgnoreCase)) && !St.Ref.IsEmpty()
+			if (St.bHasGate && A->StandTakes(St, Type) && !(A->Icao == DepartureIcao && St.Ref.Equals(GateRef, ESearchCase::IgnoreCase)) && !St.Ref.IsEmpty()
 				&& AAirportActor::FitsAmongParked(*A, St, Type) && !AAirportActor::IsStandTaken(*A, St))
 			{
 				Free.Add(&St);
-				if (St.Code <= 'D' || Type.CodeLetter() >= 'D')
-				{
-					Own.Add(&St);
-				}
 			}
 		}
-		FRandomStream Pick(int32(TaxiSeed ^ GetTypeHash(A->Icao)));
-		const TArray<const FStand*>& From = Own.Num() >= 3 ? Own : Free;
-		for (int32 Try = 0; Try < 8 && From.Num() && !Stand; ++Try)
+		// One whose bridge reaches the door, if there is any.
+		if (Free.ContainsByPredicate([&](const FStand* St) { return FAirport::BridgeReaches(*St, Type); }))
 		{
-			const FStand* St = From[Pick.RandRange(0, From.Num() - 1)];
+			Free.RemoveAll([&](const FStand* St) { return !FAirport::BridgeReaches(*St, Type); });
+		}
+		FRandomStream Pick(int32(TaxiSeed ^ GetTypeHash(A->Icao)));
+		for (int32 Try = 0; Try < 8 && Free.Num() && !Stand; ++Try)
+		{
+			const FStand* St = Free[Pick.RandRange(0, Free.Num() - 1)];
 			TArray<FVector2D> Path;
 			TArray<FString> Ways;
 			Stand = A->FindTaxiRoute(Lat, Lon, St->Lat, St->Lon, Path, Ways) ? St : nullptr;
 		}
 	}
+	// Else the nearest, and a remote stand of the right size where no gate is free.
 	for (int32 Pass = 0; Pass < 2 && !Stand; ++Pass)
 	{
 		Best = 1e30;
 		for (const FStand& St : A->Stands)
 		{
-			if ((Pass == 0 && (!St.bHasGate || !AAirportActor::FitsAmongParked(*A, St, FAircraftType::Find(PlayerId)))) || AAirportActor::IsStandTaken(*A, St))
+			if ((Pass == 0 && !St.bHasGate) || !A->StandTakes(St, Type) || !AAirportActor::FitsAmongParked(*A, St, Type) || AAirportActor::IsStandTaken(*A, St))
 			{
 				continue;
 			}
@@ -1004,10 +1028,10 @@ bool AFlightSimGameMode::PlanTaxiToGate(double Lat, double Lon, TArray<FVector2D
 	TArray<FString> Via;
 	if (!Stand || !A->FindTaxiRoute(Lat, Lon, Stand->Lat, Stand->Lon, LonLatPath, Via, TaxiSeed))
 	{
-		UE_LOG(LogFlightSimWorld, Log, TEXT("No taxi route to a gate at %s"), *A->Icao);
+		UE_LOG(LogFlightSimWorld, Log, TEXT("No taxi route to a gate at %s%s"), *A->Icao, Stand ? TEXT("") : *FString::Printf(TEXT(", none free is built for the %s"), *Type.Id));
 		return false;
 	}
-	Text = TEXT("GATE ") + Stand->Ref + (Via.IsEmpty() ? FString() : TEXT(" VIA ") + FString::Join(Via, TEXT(" ")));
+	Text = TEXT("GATE ") + Stand->Name() + (Via.IsEmpty() ? FString() : TEXT(" VIA ") + FString::Join(Via, TEXT(" ")));
 	UE_LOG(LogFlightSimWorld, Log, TEXT("Taxi route to %s gate %s: %s"), *A->Icao, *Stand->Ref, *Text);
 	return true;
 }
@@ -1063,7 +1087,35 @@ void AFlightSimGameMode::SetUpTimeOfDay(double Lon)
 	}
 	UE_LOG(LogFlightSimWorld, Log, TEXT("Lights at %.0f, exposure EV %.1f to %.1f, day-night cycle %s"), LightBrightness, ExposureMin, ExposureMax, bDayCycle ? TEXT("on") : TEXT("frozen"));
 	GetWorldTimerManager().SetTimer(DayTimer, this, &AFlightSimGameMode::UpdateDayCycle, 1.0f, true, 1.0f);
+	GetWorldTimerManager().SetTimer(ResolutionTimer, this, &AFlightSimGameMode::HoldFrameRate, 0.1f, true);
 }
+
+// fs.Hide City 1 hides every actor whose class name contains City, and fs.Hide City 0 shows them again, to
+// see what each part of the scene costs a frame. With a component's name after it, only those components.
+static FAutoConsoleCommandWithWorldAndArgs HideCommand(TEXT("fs.Hide"), TEXT("fs.Hide ActorClass 0|1 [ComponentName]: hide part of the scene to measure it"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		if (Args.Num() < 2 || !World)
+		{
+			return;
+		}
+		int32 Actors = 0;
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (It->GetClass()->GetName().Contains(Args[0]))
+			{
+				It->ForEachComponent<UPrimitiveComponent>(false, [&](UPrimitiveComponent* C)
+				{
+					if (Args.Num() < 3 || C->GetName().Contains(Args[2]))
+					{
+						C->SetHiddenInGame(Args[1] == TEXT("1"));
+						++Actors;
+					}
+				});
+			}
+		}
+		UE_LOG(LogFlightSimWorld, Log, TEXT("fs.Hide %s: %d components"), *FString::Join(Args, TEXT(" ")), Actors);
+	}));
 
 double AFlightSimGameMode::LocalSolarHours(double Lon) const
 {
@@ -1170,6 +1222,33 @@ void AFlightSimGameMode::UpdateNightSky(const FVector& Up, double Night)
 	NightSkyMaterial->SetScalarParameterValue(TEXT("Stars"), float(FMath::Pow(Dark, 3.0) * SkyClear));
 }
 
+void AFlightSimGameMode::HoldFrameRate()
+{
+	// 60 fps leaves the GPU 16.7 ms a frame. When it needs more, the world is drawn at fewer pixels and
+	// scaled up, one step at a time, and goes back once there is room. Test runs keep the full picture
+	// unless -AutoRes is given, so their pictures and timings compare.
+	static const bool bOn = FParse::Param(FCommandLine::Get(), TEXT("AutoRes")) || !(FApp::IsUnattended() || FParse::Param(FCommandLine::Get(), TEXT("NoAutoRes")));
+	static const float Steps[] = { 1.0f, 0.75f, 0.55f };   // of the pixels the engine would draw for this window
+	IConsoleVariable* Screen = bOn ? IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage.Auto.PixelCountMultiplier")) : nullptr;
+	if (!Screen)
+	{
+		return;
+	}
+	const double Now = FPlatformTime::Seconds(), Ms = FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+	// A frame spent loading says nothing of the next ones.
+	GpuMs += (FMath::Min(Ms, 25.0) - GpuMs) * 0.1;
+	const int32 Step = GpuMs > 16.0 ? FMath::Min(ResolutionStep + 1, int32(UE_ARRAY_COUNT(Steps)) - 1) : GpuMs < 12.0 ? FMath::Max(ResolutionStep - 1, 0) : ResolutionStep;
+	// Quick to help, slow to go back, so it doesn't hunt between two steps.
+	if (Step == ResolutionStep || Now - ResolutionSince < (Step > ResolutionStep ? 3.0 : 10.0) || GetWorld()->GetTimeSeconds() < 8.0)
+	{
+		return;
+	}
+	UE_LOG(LogFlightSimWorld, Log, TEXT("The GPU takes %.1f ms a frame, so the world is drawn at %.0f%% of its usual pixels"), GpuMs, Steps[Step] * 100.0f);
+	ResolutionStep = Step;
+	ResolutionSince = Now;
+	Screen->Set(Steps[Step], ECVF_SetByCode);
+}
+
 void AFlightSimGameMode::ApplySun(bool bPush)
 {
 	UWorld* World = GetWorld();
@@ -1203,8 +1282,12 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 			It->DirectionalLight->SetIntensity(float(FMath::Max(SunDayIntensity, 0.0) * CloudSunFactor * SkyUp));
 			It->DirectionalLight->SetForwardShadingPriority(1);   // over the night's faint light, or the engine prints a warning at dusk
 			It->DirectionalLight->SetLightingChannels(true, true, false);   // the flight deck is on channel 1
-			It->DirectionalLight->SetDiffuseScale(OnSurfaces);
-			It->DirectionalLight->SetSpecularScale(OnSurfaces);
+			// Under a solid deck what little sun comes through is spread out, with no glint and no shadows.
+			// Their maps cost 3 ms a frame all the same, so none is drawn.
+			const bool bHidden = CloudSunFactor < 0.2;
+			It->DirectionalLight->SetCastShadows(!bHidden);
+			It->DirectionalLight->SetDiffuseScale(bHidden ? 0.3f * OnSurfaces : OnSurfaces);
+			It->DirectionalLight->SetSpecularScale(bHidden ? 0.0f : OnSurfaces);
 			It->DirectionalLight->SetVisibility(SkyUp > 0.0);
 			// The captured sky has no ground in it, only near darkness, so white bellies and engines
 			// mirrored black. Below the horizon it shows sunlit ground instead (a fifth of the light
@@ -1255,6 +1338,10 @@ void AFlightSimGameMode::ApplySun(bool bPush)
 		{
 			Bias->Set(ShadowBias, ECVF_SetByCode);
 		}
+	}
+	if (CloudLayer && CloudLayer->bUsePerSampleAtmosphericLightTransmittance != (SunElevation < 15.0))
+	{
+		CloudLayer->SetbUsePerSampleAtmosphericLightTransmittance(SunElevation < 15.0);
 	}
 	UpdateNightSky(Up, Night);
 	if (!bPush || (FMath::Abs(LightBrightness - PushedBrightness) < 0.01 * FMath::Max(PushedBrightness, 1.0) && FMath::Abs(ExposureMin - PushedExposure) < 0.05))
@@ -1394,13 +1481,15 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 			// The sun's light is followed through the air to each part of the cloud, so it reddens as
 			// the sun sinks and goes out once the ground is in the way. Without this the clouds kept
 			// full daylight after sunset and turned solid white as the exposure opened up.
+			// ApplySun turns that off while the sun is high, when the air changes little between samples.
+			CloudLayer = C;
 			C->SetbUsePerSampleAtmosphericLightTransmittance(true);
 		}
 		for (TActorIterator<ACesiumSunSky> It(World); It; ++It)
 		{
 			if (It->DirectionalLight)
 			{
-				It->DirectionalLight->bCastCloudShadows = true;
+				It->DirectionalLight->bCastCloudShadows = Cover->Sun >= 0.2;
 				It->DirectionalLight->CloudShadowStrength = 1.0f;
 				// The engine's 512 pixels over 150 km each way took 5 ms a frame. A quarter of the pixels
 				// over 50 km are still finer on the ground (390 m), and half the samples look the same.
@@ -1411,10 +1500,9 @@ void AFlightSimGameMode::SetUpWeather(double RunwayHeightM)
 			}
 			if (It->SkyLight)
 			{
-				// Capturing the sky as it is rendered lets the clouds darken the ambient light too.
+				// Capturing the sky as it is rendered lets the clouds darken the ambient light too. The engine's
+				// cloud occlusion map would darken it again patch by patch, which cost 1 ms and hardly showed.
 				It->SkyLight->SetRealTimeCapture(true);
-				It->SkyLight->bCloudAmbientOcclusion = true;
-				It->SkyLight->CloudAmbientOcclusionMapResolutionScale = 0.5f;   // 2.5 ms at full size
 				It->SkyLight->MarkRenderStateDirty();
 			}
 		}

@@ -13,6 +13,10 @@
 #include "Landmarks.h"
 #include "CruiseTraffic.h"
 #include "StartMenu.h"
+#include "Engine/Engine.h"
+#include "Widgets/SWindow.h"
+#include "Widgets/SViewport.h"
+#include "Framework/Application/SlateApplication.h"
 #include "FlightPanels.h"
 #include "Engine/GameViewportClient.h"
 #include "Kismet/GameplayStatics.h"
@@ -111,7 +115,7 @@ namespace
 			TEXT("-Gust="), TEXT("-Clouds="), TEXT("-Visibility="), TEXT("-Weather="), TEXT("-Route="), TEXT("-Cruise="), TEXT("-NoTraffic"), TEXT("-NoParked"), TEXT("-ColdDark"),
 			TEXT("-LiveWeather"), TEXT("-Altimeter="), TEXT("-Temperature="), TEXT("-Precip="), TEXT("-Fail="), TEXT("-FailAfter="), TEXT("-Windshear"),
 			TEXT("-TcasTest"), TEXT("-RandomFailures="), TEXT("-RunwayCondition="), TEXT("-GroundFog="), TEXT("-ApproachOffset="), TEXT("-Turbulence=") };
-		static const TCHAR* Session[] = { TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly"), TEXT("-FlightReplay="), TEXT("-Resume="), TEXT("-Scenario=") };
+		static const TCHAR* Session[] = { TEXT("-MenuDone"), TEXT("-ShowMenu"), TEXT("-MenuAutoFly"), TEXT("-MenuTest="), TEXT("-FlightReplay="), TEXT("-Resume="), TEXT("-Scenario=") };
 		for (const TCHAR* F : Flags)
 		{
 			if (P.StartsWith(F, ESearchCase::IgnoreCase))
@@ -223,6 +227,76 @@ void AFlightSimGameMode::ShowMenu()
 	}
 	UGameplayStatics::SetGamePaused(this, true);
 	UE_LOG(LogFlightSimWorld, Log, TEXT("Start menu shown"));
+	// -MenuTest="click 0.3,0.2|type KORD|key Enter|wheel 0.8,0.8,3|shot name" works the menu through Slate's
+	// own input, a step every 0.6 s, as the mouse and keyboard would. Places are fractions of the window.
+	FString Steps;
+	if (FParse::Value(FCommandLine::Get(), TEXT("MenuTest="), Steps, false))
+	{
+		TArray<FString> List;
+		Steps.ParseIntoArray(List, TEXT("|"));
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([List, At = 0, Next = FPlatformTime::Seconds() + 2.0](float) mutable
+		{
+			if (FPlatformTime::Seconds() < Next)
+			{
+				return true;
+			}
+			Next = FPlatformTime::Seconds() + 0.6;
+			if (!List.IsValidIndex(At) || !GEngine || !GEngine->GameViewport)
+			{
+				FPlatformMisc::RequestExit(false, TEXT("MenuTest"));
+				return false;
+			}
+			FString Verb, Rest;
+			if (!List[At++].TrimStartAndEnd().Split(TEXT(" "), &Verb, &Rest))
+			{
+				return true;
+			}
+			FSlateApplication& Slate = FSlateApplication::Get();
+			TArray<FString> Num;
+			Rest.ParseIntoArray(Num, TEXT(","));
+			const TSharedPtr<SWindow> Window = GEngine->GameViewport->GetWindow();
+			const FGeometry View = GEngine->GameViewport->GetGameViewportWidget()->GetTickSpaceGeometry();
+			const FVector2D Pos = Num.Num() >= 2 ? FVector2D(View.LocalToAbsolute(FVector2D(View.GetLocalSize()) * FVector2D(FCString::Atod(*Num[0]), FCString::Atod(*Num[1])))) : FVector2D::ZeroVector;
+			const TSet<FKey> Down{ EKeys::LeftMouseButton };
+			if (Verb == TEXT("click") || Verb == TEXT("move"))
+			{
+				FPointerEvent Move(0, Pos, Pos, TSet<FKey>(), EKeys::Invalid, 0, FModifierKeysState());
+				Slate.ProcessMouseMoveEvent(Move, true);
+				if (Verb == TEXT("click"))
+				{
+					FPointerEvent Press(0, Pos, Pos, Down, EKeys::LeftMouseButton, 0, FModifierKeysState());
+					Slate.ProcessMouseButtonDownEvent(Window->GetNativeWindow(), Press);
+					FPointerEvent Release(0, Pos, Pos, TSet<FKey>(), EKeys::LeftMouseButton, 0, FModifierKeysState());
+					Slate.ProcessMouseButtonUpEvent(Release);
+				}
+			}
+			else if (Verb == TEXT("wheel"))
+			{
+				FPointerEvent Wheel(0, Pos, Pos, TSet<FKey>(), EKeys::Invalid, Num.Num() > 2 ? FCString::Atof(*Num[2]) : 1.0f, FModifierKeysState());
+				Slate.ProcessMouseWheelOrGestureEvent(Wheel, nullptr);
+			}
+			else if (Verb == TEXT("type"))
+			{
+				for (const TCHAR C : Rest)
+				{
+					FCharacterEvent Typed(C, FModifierKeysState(), 0, false);
+					Slate.ProcessKeyCharEvent(Typed);
+				}
+			}
+			else if (Verb == TEXT("key"))
+			{
+				FKeyEvent Key(FKey(*Rest), FModifierKeysState(), 0, false, 0, 0);
+				Slate.ProcessKeyDownEvent(Key);
+				Slate.ProcessKeyUpEvent(Key);
+			}
+			else if (Verb == TEXT("shot"))
+			{
+				FScreenshotRequest::RequestScreenshot(Rest + TEXT(".png"), true, false);
+			}
+			UE_LOG(LogFlightSimWorld, Log, TEXT("MenuTest: %s %s"), *Verb, *Rest);
+			return true;
+		}));
+	}
 	// -MenuAutoFly presses Fly after 3 s, and the menu is captured to Menu.png first, for testing.
 	if (FParse::Param(FCommandLine::Get(), TEXT("MenuAutoFly")))
 	{

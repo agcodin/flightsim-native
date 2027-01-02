@@ -1110,17 +1110,34 @@ heights under the buildings match the globe. `-NoCity` turns it off.
 ## Start menu
 
 Started with no flags, the game opens on a start menu (`StartMenu.*`, a Slate widget) over a paused
-world. It asks for the airport by ICAO code and where to start, which can be a runway end, a gate
-built for the chosen aircraft or a distance out on final from 1 to 20 nm. It also takes the hour, a kind of weather, the wind and gusts, the clouds,
-the visibility, a `-Route=` and cruise level, and whether to have AI traffic and parked airliners.
-The menu checks the airport, the runway and the numbers before it lets you fly, and Fly turns the
-choices into the same command-line flags the rest of this README describes and reloads the level
-with them. F10 in flight comes back to the menu with the last flight's settings filled in.
-`-ShowMenu` forces the menu even when other flags are given, and `-NoMenu` skips it. Test runs
-(`-FlightTest`, `-unattended`) never show it unless asked. `-MenuAutoFly` takes a screenshot of
-the menu and presses Fly by itself, which is how it was tested.
+world. It fills the screen with a picture of the chosen aircraft, taken in the game.
 
-![The start menu, with any runway and random weather](screens/start_menu.png)
+- **Airport.** The list holds every airport with saved gates, the biggest first. Typing searches all
+  the airports by code, name or city, and Enter takes the first one found.
+- **Start from.** A runway, a gate built for the chosen aircraft, a gate cold and dark (the 777) or
+  1 to 20 nm out on final.
+- **Map.** It draws the runways, taxiways and terminals (`MenuMap.*`), with a dot for each gate the
+  aircraft can use. Click a gate to start there or a runway number to use it, and click the number
+  again to go back to any runway. The wheel zooms and a drag moves the map.
+- **Time and weather.** Buttons for now, sunrise, midday, sunset and night with a slider for any
+  other hour, and a button for each kind of weather.
+- **More options.** The wind, gusts, clouds, visibility, a `-Route=` and a cruise level. Whatever is
+  left blank comes from the kind of weather picked.
+
+Enter flies, and the left and right arrows change the aircraft. The menu checks the airport, the
+runway and the numbers first, then turns the choices into the same command-line flags the rest of
+this manual describes and reloads the level with them. F10 in flight comes back to the menu with the
+last flight's settings filled in. `-ShowMenu` forces the menu even when other flags are given, and
+`-NoMenu` skips it. Test runs (`-FlightTest`, `-unattended`) never show it unless asked.
+
+`-MenuAutoFly` takes a screenshot of the menu and presses Fly by itself. `-MenuTest=` works it through
+Slate's own input, such as `-MenuTest="click 0.17,0.14|type KORD|key Enter|shot list"`, with places as
+fractions of the window. It can also `move`, and `wheel 0.8,0.8,3` scrolls.
+
+The pictures are in `Game/Data/menu`, one for each aircraft. They were taken with `-OpenImagery`, and
+the menu carries the credit line.
+
+![The start menu, with a 777 at a San Francisco gate](screens/start_menu.png)
 
 ## Cockpit
 

@@ -162,7 +162,7 @@ struct FAirport
 	/** The nearest stand built for this aircraft, a gate if there is one, or null. */
 	const FStand* NearestStandFor(const FAircraftType& Type, double FromLat, double FromLon) const;
 	/** The stands the game would build from the cached map data, or none if it has not been there. */
-	static TArray<FStand> LoadCachedStands(const FString& Icao, FStandLayout* Report = nullptr);
+	static TArray<FStand> LoadCachedStands(const FString& Icao, FStandLayout* Report = nullptr, TArray<FPavement>* OutPavements = nullptr);
 	/** -StandReport: lays out every cached airport's stands and logs what came of it. */
 	static void ReportStands();
 	/** Each stand's code letter and pitch from its neighbours' spacing (see ParseStands). */

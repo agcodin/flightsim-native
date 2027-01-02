@@ -355,7 +355,7 @@ bool FAirport::StandTakes(const TArray<FStand>& Stands, const FStand& Stand, con
 	return Type.CodeLetter() == 'A' && Stand.Code == 'C' && !Stands.ContainsByPredicate([](const FStand& S) { return S.Code == 'A'; });
 }
 
-TArray<FStand> FAirport::LoadCachedStands(const FString& Icao, FStandLayout* Report)
+TArray<FStand> FAirport::LoadCachedStands(const FString& Icao, FStandLayout* Report, TArray<FPavement>* OutPavements)
 {
 	const FString Base = FPaths::ProjectSavedDir() / TEXT("OsmCache") / Icao;
 	FString Json, Ground;
@@ -368,6 +368,10 @@ TArray<FStand> FAirport::LoadCachedStands(const FString& Icao, FStandLayout* Rep
 	TArray<FStand> Stands = ParseStands(Json, &Pavements);
 	ClearStandsOfBuildings(Stands, Pavements);
 	LayOutStands(Stands, Pavements, Report);
+	if (OutPavements)
+	{
+		*OutPavements = MoveTemp(Pavements);
+	}
 	return Stands;
 }
 

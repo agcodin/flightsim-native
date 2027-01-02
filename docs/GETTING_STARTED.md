@@ -12,15 +12,16 @@ Run the game from the project folder with this command.
 "/Users/Shared/Epic Games/UE_5.8/Engine/Binaries/Mac/UnrealEditor" "$PWD/Game/FlightSim.uproject" -game
 ```
 
-The start menu opens over a paused world. Type an airport's ICAO code, such as KSFO for San
-Francisco, and pick the aircraft. The 737-800 is the easiest airliner to start with, and the
-Cessna 172 is slower and more forgiving still. Then choose where to start. A runway puts you
-lined up for take-off, a gate puts you at a stand with the jet bridge on, and a distance on final
-puts you on the approach with the gear down.
+The start menu opens over a paused world. Click the airport to choose another from the list, or type
+part of its code, name or city to search for it. Pick the aircraft at the bottom. The 737-800 is the
+easiest airliner to start with, and the Cessna 172 is slower and more forgiving still. Then choose
+where to start. A runway puts you lined up for take-off, a gate puts you at a stand with the jet
+bridge on, and On final puts you on the approach with the gear down. You can also click a gate or a
+runway number on the map.
 
-If you leave the time blank, the flight starts at the real local time at that airport. Tick Live
-weather to use the airport's latest METAR for the wind, cloud and visibility. Press Fly when the
-menu is happy with everything, and F10 brings you back to it at any time.
+Now starts the flight at the real local time at that airport, and Live uses the airport's latest
+METAR for the wind, cloud and visibility. Press Fly when you are ready, and F10 brings you back to
+the menu at any time.
 
 ## Your first take-off
 

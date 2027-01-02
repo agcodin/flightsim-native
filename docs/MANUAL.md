@@ -1000,12 +1000,17 @@ At night the airport is lit as well as dotted with lights.
   Jet bridge windows glow warm. Offices light some of their windows, mostly warm and some cool white.
   The walls' vertex alpha carries the kind of wall to the material, and the `Spill` parameter, which
   only airports set, adds a little of the lamps' light to their walls and roofs.
-- **Apron floodlights.** Each jet bridge stand has a lamp over its gate. Stands without a bridge get
-  a mast with three lamps, and so do the edges of aprons with no stands mapped (22 m tall and 85 m
-  apart where a runway is 45 m wide or more, 12 m tall and 60 m apart elsewhere). Hangars and
-  terminals have lamps on the walls that face an apron or a taxiway, so small fields without mapped
-  stands are lit too. A mast is refused inside a building, near a taxiway, a jet bridge or another
-  mast, within 14 m of a stand or 20 m of its lead-in line, and is cut down near a runway to stay under the 1:7 transitional surface. An airport has at
+- **Apron floodlights.** Each jet bridge stand has a lamp over its gate that reaches out to the tail.
+  Hangars and terminals have lamps on the walls that face an apron or a taxiway, and so does any other
+  building right on an apron, such as a cargo shed. Stands without a bridge get a mast with three
+  lamps at the nose end, and aprons with no stands mapped get masts round their edges (22 m tall and
+  85 m apart where a runway is 45 m wide or more, 12 m tall and 60 m apart elsewhere). A mast is only
+  built with its back to a building or to open ground. It is refused with a taxiway or runway within
+  150 m behind it, and out on an apron with no building within 50 m behind it, because those masts
+  shone at the terminal from behind the aircraft. The middle of a wide apron is darker for it. A mast
+  is also refused inside a building, near a taxiway, a jet bridge or another mast, and within 14 m of
+  a stand or 20 m of its lead-in line. Near a runway it is cut down to stay under the 1:7
+  transitional surface. An airport has at
   most 800 lights, and they fade out from 10 to 14 km away. Lamps close together are dimmed so a
   widebody stand with two bridges isn't washed out. Each airport has white, neutral or sodium lamps,
   picked from its code. The lights cast no shadows.

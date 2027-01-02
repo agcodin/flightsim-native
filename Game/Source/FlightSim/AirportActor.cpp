@@ -2293,8 +2293,8 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	// bridge's root, 9 m above the bridge floor, aimed down the stand. Elsewhere a mast goes at
 	// the head of the stand, ahead of the noses, if that spot is clear of stands, their lead-in lines,
 	// taxiways, bridges and the runways' transitional surface. A mast on the tarmac between two stands
-	// stood against the wing of the bigger aircraft, so none goes there now. Masts used to fall back to the stand's tail or
-	// past the taxilane, which left poles standing in the open apron beside the taxiways.
+	// stood against the wing of the bigger aircraft, so none goes there now. Nor does one stand in the
+	// open apron or between it and a taxiway, where it shone at the terminal from behind the aircraft.
 	for (USpotLightComponent* F : Floods)
 	{
 		if (F)
@@ -2305,20 +2305,21 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 	Floods.Reset();
 	{
 		TArray<FVector2D> Masts;
+		auto InPoly = [](const TArray<FVector2D>& P, const FVector2D& X)
+		{
+			bool bIn = false;
+			for (int32 I = 0, J = P.Num() - 1; I < P.Num(); J = I++)
+			{
+				if ((P[I].Y > X.Y) != (P[J].Y > X.Y) && X.X < (P[J].X - P[I].X) * (X.Y - P[I].Y) / (P[J].Y - P[I].Y) + P[I].X)
+				{
+					bIn = !bIn;
+				}
+			}
+			return bIn;
+		};
 		auto InsideBuilding = [&](const FVector2D& X)
 		{
-			return BuildingOutlines.ContainsByPredicate([&](const TArray<FVector2D>& P)
-			{
-				bool bIn = false;
-				for (int32 I = 0, J = P.Num() - 1; I < P.Num(); J = I++)
-				{
-					if ((P[I].Y > X.Y) != (P[J].Y > X.Y) && X.X < (P[J].X - P[I].X) * (X.Y - P[I].Y) / (P[J].Y - P[I].Y) + P[I].X)
-					{
-						bIn = !bIn;
-					}
-				}
-				return bIn;
-			});
+			return BuildingOutlines.ContainsByPredicate([&](const TArray<FVector2D>& P) { return InPoly(P, X); });
 		};
 		// Lamps are LED white, neutral or the older sodium orange, one kind to an airport.
 		static const FLinearColor Lamps[] = { FLinearColor(1.0f, 0.93f, 0.82f), FLinearColor(1.0f, 0.86f, 0.68f), FLinearColor(1.0f, 0.93f, 0.82f), FLinearColor(1.0f, 0.74f, 0.45f) };
@@ -2353,6 +2354,22 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		{
 			StandSegs.Add({ S.Nose, S.Nose - S.Fwd * (FStand::CodeLengthM(S.Code) + 45.0) });
 		}
+		// Whether a mast at C would have a taxiway or runway at its back, or stand out on the tarmac
+		// with no building close behind it.
+		auto BackIsOpen = [&](const FVector2D& C, const FVector2D& Face)
+		{
+			bool bWall = false;
+			for (double D = 5.0; D <= 150.0 && !bWall; D += 5.0)
+			{
+				const FVector2D X = C - Face * D;
+				bWall = InsideBuilding(X);
+				if (!bWall && (NearAny(X, TaxiSegs, 20.0) || NearAny(X, RunwayAxes, 40.0) || (D > 50.0 && InsideApron(C))))
+				{
+					return true;
+				}
+			}
+			return !bWall && InsideApron(C);
+		};
 		// A mast at C up to MaxH high with its lamps turned towards Face, if it clears everything and
 		// stands Apart metres from the next.
 		auto AddMast = [&](const FVector2D& C, const FVector2D& Face, double MaxH, double MinH, double Apart, double TaxiClear)
@@ -2365,7 +2382,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			// Under the transitional surface, rising 1 in 7 from 140 m off the centreline.
 			const double MastH = FMath::Min(MaxH, (RunwayDist - 140.0) / 7.0 - 1.0);
 			if (MastH < MinH || Masts.ContainsByPredicate([&](const FVector2D& Mast) { return FVector2D::Distance(Mast, C) < Apart; })
-				|| InStand(C, 14.0) || NearAny(C, StandSegs, 20.0) || NearAny(C, TaxiSegs, TaxiClear) || NearAny(C, BridgeSegs, 12.0) || InsideBuilding(C))
+				|| InStand(C, 14.0) || NearAny(C, StandSegs, 20.0) || NearAny(C, TaxiSegs, TaxiClear) || NearAny(C, BridgeSegs, 12.0) || InsideBuilding(C) || BackIsOpen(C, Face))
 			{
 				return;
 			}
@@ -2399,6 +2416,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				AddBox(Roofs, At, Out, 0.9, 0.5, H - 0.35, H + 0.35, FLinearColor(0.18f, 0.18f, 0.18f));
 				Light(White, World(At + Out * 0.3, H - 0.4), 0.45);
 				AddFlood(World(At + Out * 0.4, H - 0.5), World(StandMid, 0.0), 72.0f);
+				Floods.Last()->SetLightFalloffExponent(1.8f);   // it lights the stand alone, out to the tail
 				continue;
 			}
 			const double Half = S.Pitch > 0 ? S.Pitch / 2 : FStand::CodeSpanM(S.Code) / 2 + 6.0;
@@ -2409,10 +2427,10 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 		}
 		// Hangars light the ground in front of them from lamps over the doors, on the sides that face an
 		// apron or a taxiway (many small airfields have no aprons mapped). So do terminals, where no jet
-		// bridge's lamp is near.
+		// bridge's lamp is near, and any other building right on an apron, such as a cargo shed.
 		for (const FPavement& Pv : Airport.Pavements)
 		{
-			if (Pv.Kind != FPavement::EKind::Building || (Pv.Use != FPavement::EUse::Hangar && Pv.Use != FPavement::EUse::Terminal) || Pv.HeightM < 4.0 || Pv.MinHeightM > 0.5 || Pv.LonLat.Num() < 4)
+			if (Pv.Kind != FPavement::EKind::Building || Pv.bHouse || Pv.HeightM < 4.0 || Pv.MinHeightM > 0.5 || Pv.LonLat.Num() < 4)
 			{
 				continue;
 			}
@@ -2427,14 +2445,14 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				Area += FVector2D::CrossProduct(P[K], P[(K + 1) % P.Num()]) / 2;
 			}
 			// Over the doors on a hangar, which reach nearly to the eaves.
-			const bool bHangar = Pv.Use == FPavement::EUse::Hangar;
+			const bool bHangar = Pv.Use == FPavement::EUse::Hangar, bOther = !bHangar && Pv.Use != FPavement::EUse::Terminal;
 			const double LampH = bHangar ? FMath::Min(Pv.HeightM - 0.35, 20.0) : FMath::Min(Pv.HeightM - 0.8, 11.0);
 			for (int32 K = 0; K < P.Num() && Floods.Num() < MaxFloods; ++K)
 			{
 				const FVector2D A = P[K], D = P[(K + 1) % P.Num()] - A;
 				const double Len = D.Size();
 				const FVector2D Face = FVector2D(D.Y, -D.X) / FMath::Max(Len, 0.01) * (Area > 0 ? 1.0 : -1.0), At = A + D / 2 + Face * (bHangar ? 1.0 : 0.5);
-				if (Len < 14.0 || InsideBuilding(At + Face * 9.0) || !(InsideApron(At + Face * 9.0) || NearAny(At + Face * 25.0, TaxiSegs, 30.0))
+				if (Len < 14.0 || InsideBuilding(At + Face * 9.0) || !(InsideApron(At + Face * 9.0) || (!bOther && NearAny(At + Face * 25.0, TaxiSegs, 30.0)))
 					|| NearAny(At, BridgeSegs, 40.0)
 					|| Masts.ContainsByPredicate([&](const FVector2D& Mast) { return FVector2D::Distance(Mast, At) < 45.0; }))
 				{
@@ -2446,6 +2464,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				AddFlood(World(At + Face * 0.5, LampH - 0.3), World(At + Face * LampH * 1.3, 0.0), 78.0f, 90.0f);
 			}
 		}
+		const int32 OnWalls = Floods.Num();
 		// Aprons with no stands mapped (cargo, maintenance, small airfields) get masts round their
 		// edges, shorter where the airport is small.
 		const bool bBigField = Airport.Runways.ContainsByPredicate([](const FRunway& R) { return R.WidthM >= 45; });
@@ -2456,7 +2475,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 			{
 				Area += FVector2D::CrossProduct(Poly[K], Poly[(K + 1) % Poly.Num()]) / 2;
 			}
-			if (FMath::Abs(Area) < 1500.0)
+			if (FMath::Abs(Area) < 1500.0 || StandInfo.ContainsByPredicate([&](const FStandInfo& S) { return S.Code != 'A' && InPoly(Poly, S.Nose - S.Fwd * 15.0); }))
 			{
 				continue;
 			}
@@ -2479,6 +2498,7 @@ void AAirportActor::Build(const FAirport& Airport, const ACesiumGeoreference* Ge
 				Next -= Len;
 			}
 		}
+		UE_LOG(LogTemp, Log, TEXT("%s: %d of the floodlights are masts on apron edges"), *Icao, Floods.Num() - OnWalls);
 	}
 
 	// Where gates are close together their pools overlap, so each lamp is dimmer.
